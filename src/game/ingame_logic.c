@@ -310,6 +310,7 @@ static void player_die(const char *reason) {
     if (g_player_dead) return;
     cancel_bow_use();
     cancel_sword_item_use();
+    cancel_food_use();
     g_right_use_button_down = 0;
     g_player_dead = 1;
     pex_stats_add_general(PEX_STAT_DEATHS, 1);
@@ -480,6 +481,7 @@ static void update_equipped_item(void) {
 static void player_respawn(void) {
     cancel_bow_use();
     cancel_sword_item_use();
+    cancel_food_use();
     g_right_use_button_down = 0;
     if (g_mp_connected) {
         g_chat_input[0] = 0;
@@ -1099,6 +1101,7 @@ static void ingame_tick(void) {
     update_held_map_item_tick();
     update_bow_item_use_tick();
     update_sword_item_use_tick();
+    update_food_use_tick();
 
     g_player_prev_x = g_player_x;
     g_player_prev_y = g_player_y;

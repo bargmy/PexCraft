@@ -9589,7 +9589,7 @@ static void draw_passive_mobs(float partial) {
                 passive_sheep_fleece_color(e->fleece_color, &fr, &fg, &fb);
                 glBindTexture(GL_TEXTURE_2D, tex_mob_sheep_fur.id);
                 passive_fast_set_texture_dims(&tex_mob_sheep_fur);
-                passive_fast_set_tint(fr, fg, fb);
+                passive_fast_set_tint(fr * entity_br, fg * entity_br, fb * entity_br);
                 glBegin(GL_QUADS);
                 passive_render_quad_model(e->type, 1, e->detail, e->limb, e->move, e->head_yaw, e->pitch, e->age, e->sitting, e->rideable, e->held_block, e->sheep_eat_amount, e->sheep_head_pitch, e->wolf_head_roll, e->wolf_mane_roll, e->wolf_body_roll, e->wolf_tail_roll, e->wolf_tail_pitch, e->ocelot_sneaking, e->ocelot_sprinting, e->is_child, e->is_riding,
                                           e->golem_attack_timer, e->golem_rose_timer, partial);

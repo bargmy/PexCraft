@@ -169,6 +169,8 @@ static const char *pex_sound_find_file(const char *key) {
         snprintf(fallback, sizeof(fallback), "step.%s", key + 4);
         return pex_sound_find_file(fallback);
     }
+    if (count <= 0 && (!strcmp(key, "damage.hurtflesh") || !strcmp(key, "random.hurt")))
+        return pex_sound_find_file("damage.hit");
     if (count <= 0 && !strcmp(key, "liquid.splash")) return pex_sound_find_file("random.splash");
     if (count <= 0) return NULL;
     int pick = matches[rand() % (count < (int)ARRAY_COUNT(matches) ? count : (int)ARRAY_COUNT(matches))];

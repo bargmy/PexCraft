@@ -1748,9 +1748,12 @@ static PEX_THREAD_LOCAL int g_world_style_z = 0;
 static PEX_THREAD_LOCAL int g_world_light_x = 0;
 static PEX_THREAD_LOCAL int g_world_light_y = 65;
 static PEX_THREAD_LOCAL int g_world_light_z = 0;
-/* GUI/in-hand block item models must be lit like Java RenderItem.func_1227_a:
-   fixed face shading only, not the last sampled world light cell.  Without this
-   a stale zero-light world coordinate can make inventory/held 3D blocks render black. */
+/* Model vertices are in local coordinates. Capture entity light before drawing
+   them and leave GUI models on their default full-bright setting. */
+static PEX_THREAD_LOCAL int g_item_model_light = -1;
+static uint32_t item_model_light(void) {
+    return g_item_model_light < 0 ? flat_fullbright_packed_light() : (uint32_t)g_item_model_light;
+}
 static PEX_THREAD_LOCAL int g_force_fullbright_item_model = 0;
 
 static void world_style_set_pos(int x, int y, int z) {
@@ -2968,7 +2971,7 @@ static void flat_direct_make_state(PexRenderState *st, int pass) {
 
 static void world_set_shade(float shade) {
     if (g_force_fullbright_item_model) {
-        flat_direct_set_color_light4f(shade, shade, shade, 1.0f, flat_fullbright_packed_light());
+        flat_direct_set_color_light4f(shade, shade, shade, 1.0f, item_model_light());
         return;
     }
     flat_direct_set_color_light4f(shade, shade, shade, 1.0f,
@@ -2979,7 +2982,7 @@ static void world_set_color_shade(int rgb, float shade) {
     float r = ((rgb >> 16) & 255) / 255.0f;
     float g = ((rgb >> 8) & 255) / 255.0f;
     float b = (rgb & 255) / 255.0f;
-    uint32_t packed = flat_fullbright_packed_light();
+    uint32_t packed = item_model_light();
     if (!g_force_fullbright_item_model) {
         packed = (uint32_t)flat_pack_sky_block_light(g_world_light_x, g_world_light_y, g_world_light_z, 0);
     }
@@ -3269,6 +3272,33 @@ static DigParticle *alloc_effect_particle(int kind, float x, float y, float z) {
     return p;
 }
 
+static void spawn_food_particles(int id, int count) {
+    float yaw = g_player_yaw * (float)M_PI / 180.0f;
+    float pitch = g_player_pitch * (float)M_PI / 180.0f;
+    float sy = sinf(yaw), cy = cosf(yaw), sp = sinf(pitch), cp = cosf(pitch);
+    for (int i = 0; i < count; ++i) {
+        float side = (frand01() - 0.5f) * 0.3f, up = -0.3f - frand01() * 0.6f;
+        float forward = 0.6f * cp + up * sp;
+        DigParticle *p = alloc_effect_particle(PARTICLE_FOOD,
+            g_player_x + side * cy - forward * sy, g_player_y + up * cp - 0.6f * sp,
+            g_player_z + side * sy + forward * cy);
+        if (!p) continue;
+        side = (frand01() - 0.5f) * 0.1f;
+        up = 0.1f + frand01() * 0.1f;
+        p->mx = side * cy - up * sp * sy;
+        p->my = up * cp + 0.05f;
+        p->mz = side * sy + up * sp * cy;
+        p->tile = item_icon_tile(id);
+        p->tex_u_jitter = frand01() * 3;
+        p->tex_v_jitter = frand01() * 3;
+        p->gravity = 1;
+        p->scale = 0.5f * (1 + frand01());
+        p->max_age = (int)(4 / (0.2f + frand01() * 0.8f));
+    }
+}
+
+static void item_tile_uv(int tile, float *u0, float *v0, float *u1, float *v1);
+
 static void add_crit_particle(float x, float y, float z, float mx, float my, float mz) {
     DigParticle *p = alloc_effect_particle(PARTICLE_CRIT, x, y, z);
     if (!p) return;
@@ -3464,42 +3494,49 @@ static void draw_dig_particles(float partial) {
     glAlphaFunc(GL_GREATER, 0.1f);
     glDisable(GL_CULL_FACE);
 
-    glBegin(GL_QUADS);
-    for (int i = 0; i < MAX_DIG_PARTICLES; i++) {
-        DigParticle *p = &g_dig_particles[i];
-        if (!p->active || p->kind != PARTICLE_DIG) continue;
+    for (int pass = 0; pass < 2; ++pass) {
+        int kind = pass ? PARTICLE_FOOD : PARTICLE_DIG;
+        if (pass && !tex_items.id) continue;
+        if (pass) glBindTexture(GL_TEXTURE_2D, tex_items.id);
+        glBegin(GL_QUADS);
+        for (int i = 0; i < MAX_DIG_PARTICLES; i++) {
+            DigParticle *p = &g_dig_particles[i];
+            if (!p->active || p->kind != kind) continue;
 
-        float u0, v0, u1, v1;
-        terrain_tile_uv(p->tile, &u0, &v0, &u1, &v1);
+            float u0, v0, u1, v1;
+            if (kind == PARTICLE_FOOD) item_tile_uv(p->tile, &u0, &v0, &u1, &v1);
+            else terrain_tile_uv(p->tile, &u0, &v0, &u1, &v1);
 
-        /* EntityDiggingFX draws a 1/4 sub-cell of the terrain tile. */
-        float tile_w = (u1 - u0);
-        float tile_h = (v1 - v0);
-        float su0 = u0 + tile_w * (p->tex_u_jitter / 4.0f);
-        float sv0 = v0 + tile_h * (p->tex_v_jitter / 4.0f);
-        float su1 = su0 + tile_w * (0.999f / 4.0f);
-        float sv1 = sv0 + tile_h * (0.999f / 4.0f);
+            /* EntityDiggingFX draws a 1/4 sub-cell of the terrain tile. */
+            float tile_w = (u1 - u0);
+            float tile_h = (v1 - v0);
+            float su0 = u0 + tile_w * (p->tex_u_jitter / 4.0f);
+            float sv0 = v0 + tile_h * (p->tex_v_jitter / 4.0f);
+            float su1 = su0 + tile_w * (0.999f / 4.0f);
+            float sv1 = sv0 + tile_h * (0.999f / 4.0f);
 
-        float px = p->prev_x + (p->x - p->prev_x) * partial;
-        float py = p->prev_y + (p->y - p->prev_y) * partial;
-        float pz = p->prev_z + (p->z - p->prev_z) * partial;
-        float q = 0.1f * p->scale;
-        float br = flat_light_brightness((int)floorf(px), (int)floorf(py), (int)floorf(pz));
+            float px = p->prev_x + (p->x - p->prev_x) * partial;
+            float py = p->prev_y + (p->y - p->prev_y) * partial;
+            float pz = p->prev_z + (p->z - p->prev_z) * partial;
+            float q = 0.1f * p->scale;
+            float br = flat_light_brightness((int)floorf(px), (int)floorf(py), (int)floorf(pz));
 
-        glColor4f(p->r * br, p->g * br, p->b * br, 1.0f);
-        world_tex_vertex(px - cos_yaw * q - x_rot * q, py - yz_rot * q, pz - sin_yaw * q - z_rot * q, su0, sv1);
-        world_tex_vertex(px - cos_yaw * q + x_rot * q, py + yz_rot * q, pz - sin_yaw * q + z_rot * q, su0, sv0);
-        world_tex_vertex(px + cos_yaw * q + x_rot * q, py + yz_rot * q, pz + sin_yaw * q + z_rot * q, su1, sv0);
-        world_tex_vertex(px + cos_yaw * q - x_rot * q, py - yz_rot * q, pz + sin_yaw * q - z_rot * q, su1, sv1);
+            glColor4f(p->r * br, p->g * br, p->b * br, 1.0f);
+            world_tex_vertex(px - cos_yaw * q - x_rot * q, py - yz_rot * q, pz - sin_yaw * q - z_rot * q, su0, sv1);
+            world_tex_vertex(px - cos_yaw * q + x_rot * q, py + yz_rot * q, pz - sin_yaw * q + z_rot * q, su0, sv0);
+            world_tex_vertex(px + cos_yaw * q + x_rot * q, py + yz_rot * q, pz + sin_yaw * q + z_rot * q, su1, sv0);
+            world_tex_vertex(px + cos_yaw * q - x_rot * q, py - yz_rot * q, pz + sin_yaw * q - z_rot * q, su1, sv1);
+        }
+        glEnd();
+
     }
-    glEnd();
 
     if (tex_particles.id) {
         glBindTexture(GL_TEXTURE_2D, tex_particles.id);
         glBegin(GL_QUADS);
         for (int i = 0; i < MAX_DIG_PARTICLES; i++) {
             DigParticle *p = &g_dig_particles[i];
-            if (!p->active || p->kind == PARTICLE_DIG) continue;
+            if (!p->active || p->kind == PARTICLE_DIG || p->kind == PARTICLE_FOOD) continue;
             float u0 = (float)(p->tile % 16) / 16.0f;
             float u1 = u0 + 0.999f / 16.0f;
             float v0 = (float)(p->tile / 16) / 16.0f;
@@ -4142,7 +4179,7 @@ static void draw_inventory_cuboid_model(int id, int meta, float bx, float by, fl
     float x0, float y0, float z0, float x1, float y1, float z1);
 static void draw_chest_item(float x, float y, float z);
 static void draw_block_item_model(int id, float x, float y, float z);
-static void draw_block_item_model_with_meta(int id, int meta, float x, float y, float z);
+static void draw_block_item_model_with_meta(int id, int meta, float x, float y, float z, int light);
 
 
 static void item_tile_uv(int tile, float *u0, float *v0, float *u1, float *v1) {
@@ -4222,35 +4259,35 @@ static void dropped_item_copy_offset(int copy, float amplitude, float divisor, f
     }
 }
 
-static void dropped_item_set_rgb(int rgb) {
-    glColor4f((float)((rgb >> 16) & 255) / 255.0f,
+static void dropped_item_set_rgb(int light, int rgb) {
+    flat_direct_set_color_light4f((float)((rgb >> 16) & 255) / 255.0f,
               (float)((rgb >> 8) & 255) / 255.0f,
-              (float)(rgb & 255) / 255.0f, 1.0f);
+              (float)(rgb & 255) / 255.0f, 1.0f, light);
 }
 
 /* RenderItem 1.2.5 supports two item passes for potion bottles and spawn eggs.
    Keep those layers coincident, and use metadata-aware icons/tints for normal
    items and flat block icons. */
-static void draw_dropped_flat_stack_125(const ItemStack *st, int terrain_icon) {
+static void draw_dropped_flat_stack_125(const ItemStack *st, int terrain_icon, int light) {
     if (!st || stack_empty(st)) return;
     if (terrain_icon) {
-        dropped_item_set_rgb(java125_item_block_tint(st));
+        dropped_item_set_rgb(light, java125_item_block_tint(st));
         draw_dropped_terrain_sprite(item_block_tile_for_stack(st));
         glColor4f(1,1,1,1);
         return;
     }
     if (st->id == ITEM_MONSTER_PLACER) {
-        dropped_item_set_rgb(spawn_egg_color(st->damage, 0));
+        dropped_item_set_rgb(light, spawn_egg_color(st->damage, 0));
         draw_dropped_item_sprite(item_icon_tile(st->id));
-        dropped_item_set_rgb(spawn_egg_color(st->damage, 1));
+        dropped_item_set_rgb(light, spawn_egg_color(st->damage, 1));
         draw_dropped_item_sprite(item_icon_tile(st->id) + 16);
     } else if (st->id == ITEM_POTION) {
-        dropped_item_set_rgb(pex_potion_color_from_damage(st->damage));
+        dropped_item_set_rgb(light, pex_potion_color_from_damage(st->damage));
         draw_dropped_item_sprite(141);
-        glColor4f(1,1,1,1);
+        dropped_item_set_rgb(light, 0xffffff);
         draw_dropped_item_sprite((st->damage & 16384) ? 154 : 140);
     } else {
-        glColor4f(1,1,1,1);
+        dropped_item_set_rgb(light, 0xffffff);
         draw_dropped_item_sprite(item_icon_tile_for_stack(st));
     }
     glColor4f(1,1,1,1);
@@ -4328,7 +4365,7 @@ static void draw_vehicles(float partial) {
     }
 }
 
-static void entity_item_light_prepare(float x, float y, float z);
+static int entity_item_light_prepare(float x, float y, float z);
 
 static void draw_projectile_fire_overlay_125(float x, float y, float z) {
     if (!tex_terrain.id) return;
@@ -4509,7 +4546,7 @@ static float entity_light_factor_at(float x, float y, float z) {
     return br;
 }
 
-static void entity_item_light_prepare(float x, float y, float z) {
+static int entity_item_light_prepare(float x, float y, float z) {
     float br = entity_light_factor_at(x, y, z);
     glColor4f(br, br, br, 1.0f);
     int lx = (int)floorf(x);
@@ -4517,6 +4554,7 @@ static void entity_item_light_prepare(float x, float y, float z) {
     int lz = (int)floorf(z);
     world_style_set_pos(lx, ly, lz);
     world_light_set_pos(lx, ly, lz);
+    return flat_pack_sky_block_light(lx, ly, lz, 0);
 }
 
 static void draw_dropped_items(void) {
@@ -4543,7 +4581,7 @@ static void draw_dropped_items(void) {
         draw_java_entity_shadow(x, y, z, 0.15f, 1.0f);
 
         glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-        entity_item_light_prepare(x, y + 0.5f, z);
+        int item_light = entity_item_light_prepare(x, y + 0.5f, z);
         glPushMatrix();
         glTranslatef(x, y + bob, z);
 
@@ -4557,7 +4595,7 @@ static void draw_dropped_items(void) {
                 float ox,oy,oz; dropped_item_copy_offset(c,0.20f,block_scale,&ox,&oy,&oz);
                 glTranslatef(ox,oy,oz);
                 glBindTexture(GL_TEXTURE_2D,tex_terrain.id);
-                draw_block_item_model_with_meta(e->stack.id, e->stack.damage, -0.5f,-0.5f,-0.5f);
+                draw_block_item_model_with_meta(e->stack.id, e->stack.damage, -0.5f,-0.5f,-0.5f, item_light);
                 glPopMatrix();
             }
         } else {
@@ -4568,7 +4606,7 @@ static void draw_dropped_items(void) {
                 float ox,oy,oz; dropped_item_copy_offset(c,0.30f,1.0f,&ox,&oy,&oz);
                 glTranslatef(ox,oy,oz);
                 glRotatef(180.0f-yaw,0,1,0);
-                draw_dropped_flat_stack_125(&e->stack, terrain_icon);
+                draw_dropped_flat_stack_125(&e->stack, terrain_icon, item_light);
                 glPopMatrix();
             }
         }
@@ -4593,18 +4631,18 @@ static void draw_pickup_fx_items(void) {
         float y = fx->start_y + (py - fx->start_y) * t;
         float z = fx->start_z + (pz - fx->start_z) * t;
 
-        entity_item_light_prepare(x, y + 0.5f, z);
+        int item_light = entity_item_light_prepare(x, y + 0.5f, z);
         glPushMatrix();
         glTranslatef(x, y, z);
         if (render_item_as_block_id(fx->stack.id) && tex_terrain.id) {
             glRotatef((((float)fx->age + g_frame_partial) / 20.0f + fx->rot) * 57.29578f, 0.0f, 1.0f, 0.0f);
             glScalef(0.25f, 0.25f, 0.25f);
             glBindTexture(GL_TEXTURE_2D, tex_terrain.id);
-            draw_block_item_model_with_meta(fx->stack.id, fx->stack.damage, -0.5f, -0.5f, -0.5f);
+            draw_block_item_model_with_meta(fx->stack.id, fx->stack.damage, -0.5f, -0.5f, -0.5f, item_light);
         } else {
             glRotatef(180.0f - yaw, 0.0f, 1.0f, 0.0f);
             glScalef(0.5f, 0.5f, 0.5f);
-            draw_dropped_flat_stack_125(&fx->stack, world_item_is_block_id(fx->stack.id));
+            draw_dropped_flat_stack_125(&fx->stack, world_item_is_block_id(fx->stack.id), item_light);
         }
         glPopMatrix();
     }
@@ -5930,7 +5968,9 @@ static void draw_cuboid_model_tile(float x, float y, float z,
     glEnd();
 }
 
-static void draw_block_item_model_with_meta(int id, int meta, float x, float y, float z) {
+static void draw_block_item_model_with_meta(int id, int meta, float x, float y, float z, int light) {
+    int previous_light = g_item_model_light;
+    g_item_model_light = light;
     int pushed_fullbright = 0;
     GLint old_shade_model = pex_gl_save_shade_model();
     if (g_force_fullbright_item_model <= 0) { g_force_fullbright_item_model++; pushed_fullbright = 1; }
@@ -6019,6 +6059,7 @@ static void draw_block_item_model_with_meta(int id, int meta, float x, float y, 
     draw_world_block_id(id, x, y, z);
     goto done;
 done:
+    g_item_model_light = previous_light;
     if (pushed_fullbright) g_force_fullbright_item_model--;
     pex_gl_restore_shade_model(old_shade_model);
     glDisable(GL_CULL_FACE);
@@ -6026,7 +6067,7 @@ done:
 }
 
 static void draw_block_item_model(int id, float x, float y, float z) {
-    draw_block_item_model_with_meta(id, 0, x, y, z);
+    draw_block_item_model_with_meta(id, 0, x, y, z, -1);
 }
 
 
@@ -9838,7 +9879,7 @@ static void draw_biped_held_item_125(int id, int count, int damage, float light_
                                        float arm_pitch, float arm_yaw, float arm_roll, int blocking) {
     if (id <= 0 || count <= 0) return;
 
-    entity_item_light_prepare(light_x, light_y, light_z);
+    int item_light = entity_item_light_prepare(light_x, light_y, light_z);
     glPushMatrix();
     multiplayer_apply_right_arm_postrender_125(arm_pitch, arm_yaw, arm_roll);
     glTranslatef(-1.0f / 16.0f, 7.0f / 16.0f, 1.0f / 16.0f);
@@ -9851,7 +9892,7 @@ static void draw_biped_held_item_125(int id, int count, int damage, float light_
         glRotatef(45.0f, 0.0f, 1.0f, 0.0f);
         glScalef(s, -s, s);
         glBindTexture(GL_TEXTURE_2D, tex_terrain.id);
-        draw_block_item_model_with_meta(id, damage, -0.5f, -0.5f, -0.5f);
+        draw_block_item_model_with_meta(id, damage, -0.5f, -0.5f, -0.5f, item_light);
     } else if (id == ITEM_BOW && tex_items.id) {
         float s = 10.0f / 16.0f;
         glTranslatef(0.0f, 2.0f / 16.0f, 5.0f / 16.0f);
@@ -10979,7 +11020,7 @@ static void draw_first_person_hand(void) {
     float equip = g_prev_equipped_progress + (g_equipped_progress - g_prev_equipped_progress) * g_frame_partial;
     if (equip < 0.0f) equip = 0.0f; if (equip > 1.0f) equip = 1.0f;
 
-    entity_item_light_prepare(g_player_x, g_player_y, g_player_z);
+    int item_light = entity_item_light_prepare(g_player_x, g_player_y, g_player_z);
 
     if (!stack_empty(held) && render_item_as_block_id(held->id) && tex_terrain.id) {
         /* ItemRenderer held-block branch: when a block is selected Java renders the
@@ -11000,7 +11041,7 @@ static void draw_first_person_hand(void) {
         glRotatef(-swing_sqrt_sin * 80.0f, 1.0f, 0.0f, 0.0f);
         glScalef(0.40f, 0.40f, 0.40f);
         glRotatef(90.0f, 0.0f, 1.0f, 0.0f);
-        draw_block_item_model_with_meta(held->id, held->damage, -0.5f, -0.5f, -0.5f);
+        draw_block_item_model_with_meta(held->id, held->damage, -0.5f, -0.5f, -0.5f, item_light);
         glPopMatrix();
     } else if (!stack_empty(held) && world_item_is_block_id(held->id) && tex_terrain.id) {
         int tile = item_block_tile_for_stack(held);
@@ -11017,26 +11058,28 @@ static void draw_first_person_hand(void) {
         glRotatef(-swing_sqrt_sin * 20.0f, 0.0f, 0.0f, 1.0f);
         glRotatef(-swing_sqrt_sin * 80.0f, 1.0f, 0.0f, 0.0f);
         glScalef(0.40f, 0.40f, 0.40f);
-        if (block_is_torch_id(held->id)) {
-            glBindTexture(GL_TEXTURE_2D, tex_terrain.id);
-            glScalef(1.45f, 1.45f, 1.45f);
-            glRotatef(-20.0f, 0,0,1);
-            g_force_fullbright_item_model++;
-            glBegin(GL_QUADS);
-            emit_torch_at_angle(held->id, -0.5, -0.18, -0.5, 0, 0);
-            glEnd();
-            g_force_fullbright_item_model--;
-        } else {
-            draw_item3d_from_texture(&tex_terrain, tile);
-        }
+        /* Torches also use their terrain icon with a thin pixel edge.
+           The angled world mesh is reserved for placed torches. */
+        draw_item3d_from_texture(&tex_terrain, tile);
         glPopMatrix();
     } else if (!stack_empty(held) && tex_items.id) {
         /* Non-block first-person item branch, using uploaded source lk.java
            lines 16-118 for the actual extruded item geometry. */
         int tile = item_icon_tile(held->id);
         glPushMatrix();
-        glTranslatef(0.0f, -0.6f * (1.0f - equip), 0.0f);
         float s = 0.8f;
+        if (g_food_ticks_left && held->id == g_food_id) {
+            float remaining = g_food_ticks_left + 1.0f - g_frame_partial;
+            float fraction = fminf(1.0f, remaining / FOOD_USE_TICKS);
+            float lift = 1.0f - powf(fraction, 27.0f);
+            float bite = fraction < 0.8f ? fabsf(cosf(remaining * (float)M_PI / 4.0f)) * 0.1f : 0;
+            glTranslatef(0.6f * lift, bite - 0.5f * lift, 0);
+            glRotatef(90 * lift, 0, 1, 0);
+            glRotatef(10 * lift, 1, 0, 0);
+            glRotatef(30 * lift, 0, 0, 1);
+            swing = swing_sin = swing_sqrt_sin = 0;
+        }
+        glTranslatef(0.0f, -0.6f * (1.0f - equip), 0.0f);
         glTranslatef(-swing_sqrt_sin * 0.4f,
                      sinf(sqrtf(swing) * (float)M_PI * 2.0f) * 0.2f,
                      -swing_sin * 0.2f);

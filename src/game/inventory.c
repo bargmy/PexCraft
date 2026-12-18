@@ -789,6 +789,12 @@ static int flat_light_opacity_for_id(int id) {
         id == BLOCK_MELON_STEM || id == BLOCK_STONE_PRESSURE_PLATE ||
         id == BLOCK_WOOD_PRESSURE_PLATE || id == BLOCK_CHEST || id == BLOCK_FENCE ||
         id == BLOCK_NETHER_BRICK_FENCE || id == BLOCK_FENCE_GATE || id == BLOCK_CACTUS) return 0;
+    if (id == BLOCK_BED || id == BLOCK_POWERED_RAIL || id == BLOCK_DETECTOR_RAIL ||
+        id == BLOCK_STICKY_PISTON || id == BLOCK_PISTON || id == BLOCK_PISTON_EXTENSION ||
+        id == BLOCK_PISTON_MOVING || id == BLOCK_MOB_SPAWNER || id == BLOCK_CAKE ||
+        id == BLOCK_REDSTONE_REPEATER_OFF || id == BLOCK_REDSTONE_REPEATER_ON ||
+        id == BLOCK_TRAPDOOR || id == BLOCK_ENCHANTMENT_TABLE || id == BLOCK_BREWING_STAND ||
+        id == BLOCK_CAULDRON || id == BLOCK_DRAGON_EGG) return 0;
     /* Java slabs/stairs/farmland still have lightOpacity 255; they get smooth
        visible light from Block.useNeighborBrightness instead of opacity hacks. */
     return 255;
@@ -903,16 +909,20 @@ static int flat_block_can_block_grass_java(int id) {
         id == BLOCK_BROWN_MUSHROOM || id == BLOCK_RED_MUSHROOM || id == BLOCK_TORCH ||
         id == BLOCK_FIRE || id == BLOCK_REDSTONE_WIRE || id == BLOCK_REDSTONE_TORCH_OFF ||
         id == BLOCK_REDSTONE_TORCH_ON || id == BLOCK_REEDS || id == BLOCK_LADDER ||
-        id == BLOCK_RAILS || id == BLOCK_SIGN_POST || id == BLOCK_WALL_SIGN ||
+        id == BLOCK_RAILS || id == BLOCK_POWERED_RAIL || id == BLOCK_DETECTOR_RAIL ||
         id == BLOCK_LEVER || id == BLOCK_STONE_BUTTON || id == BLOCK_SNOW_LAYER ||
-        id == BLOCK_PORTAL || id == BLOCK_CROPS || id == BLOCK_STONE_PRESSURE_PLATE ||
-        id == BLOCK_WOOD_PRESSURE_PLATE) return 1;
+        id == BLOCK_PORTAL || id == BLOCK_CROPS || id == BLOCK_END_PORTAL ||
+        id == BLOCK_TALL_GRASS || id == BLOCK_DEAD_BUSH || id == BLOCK_VINE ||
+        id == BLOCK_REDSTONE_REPEATER_OFF || id == BLOCK_REDSTONE_REPEATER_ON ||
+        id == BLOCK_PUMPKIN_STEM || id == BLOCK_MELON_STEM ||
+        id == BLOCK_LILY_PAD || id == BLOCK_NETHER_WART) return 1;
     return 0;
 }
 
 static int flat_uses_neighbor_brightness(int id) {
     if (id == 0) return 0; /* Java Block.useNeighborBrightness[0] remains false. */
-    if (id == BLOCK_SLAB || id == BLOCK_FARMLAND ||
+    if (id == BLOCK_SLAB || id == BLOCK_DOUBLE_SLAB || id == BLOCK_FARMLAND ||
+        id == BLOCK_BRICK_STAIRS || id == BLOCK_STONE_BRICK_STAIRS || id == BLOCK_NETHER_BRICK_STAIRS ||
         id == BLOCK_WOOD_STAIRS || id == BLOCK_COBBLE_STAIRS) return 1;
     if (flat_block_can_block_grass_java(id)) return 1;
     return 0;
@@ -1488,10 +1498,7 @@ static void flat_compute_chunk_light(const unsigned char *buf, unsigned char *sk
 }
 
 static int flat_id_is_light_source(int id) {
-    return id == BLOCK_TORCH || id == BLOCK_FURNACE_LIT ||
-           id == BLOCK_REDSTONE_TORCH_ON || id == BLOCK_FIRE ||
-           id == BLOCK_GLOWSTONE || id == BLOCK_JACK_O_LANTERN ||
-           id == BLOCK_PORTAL;
+    return flat_block_light_value_for_id(id) > 0;
 }
 
 static int flat_chunk_buffer_has_light_source(const unsigned char *buf) {
@@ -1861,18 +1868,18 @@ static void flat_set_preview_light_kind(int kind, int x, int y, int z, int value
 
 static void flat_seed_edit_visual_block_light(int x, int y, int z, int old_light, int new_light) {
     if (new_light > 0) {
-        /* New torches/lava/glowstone must visibly glow on the first rebuilt mesh.
-           Seed only a tiny bubble; the real 15-block propagation happens in the
-           lighting worker.  Raising only avoids dark flashes from stale data. */
-        for (int dy = -2; dy <= 2; ++dy) {
-            for (int dz = -2; dz <= 2; ++dz) {
-                for (int dx = -2; dx <= 2; ++dx) {
-                    int dist = abs(dx) + abs(dy) + abs(dz);
-                    if (dist > 2) continue;
-                    int v = new_light - dist;
-                    if (v <= 0) continue;
-                    flat_set_preview_light_kind(FLAT_JAVA_LIGHT_KIND_BLOCK, x + dx, y + dy, z + dz, v, 1);
-                }
+        /* Seed the source first, then its two nearest shells. Each step
+           sees real opacity, so a new torch cannot flash through a wall. */
+        flat_set_preview_light_kind(FLAT_JAVA_LIGHT_KIND_BLOCK, x, y, z, new_light, 1);
+        for (int radius = 1; radius <= 2; ++radius) {
+            for (int dy = -radius; dy <= radius; ++dy)
+            for (int dz = -radius; dz <= radius; ++dz)
+            for (int dx = -radius; dx <= radius; ++dx) {
+                if (abs(dx) + abs(dy) + abs(dz) != radius) continue;
+                int nx = x + dx, ny = y + dy, nz = z + dz;
+                if (!flat_in_bounds(nx, ny, nz)) continue;
+                int v = flat_compute_light_value_kind(FLAT_JAVA_LIGHT_KIND_BLOCK, nx, ny, nz);
+                flat_set_preview_light_kind(FLAT_JAVA_LIGHT_KIND_BLOCK, nx, ny, nz, v, 1);
             }
         }
     } else if (old_light > 0) {
@@ -1884,15 +1891,15 @@ static void flat_seed_edit_visual_block_light(int x, int y, int z, int old_light
 }
 
 static int flat_estimate_neighbor_sky_light(int x, int y, int z) {
-    int best = flat_current_dimension_has_sky() ? 15 : 0;
-    int v;
-    v = flat_saved_sky_light(x, y + 1, z); if (v > best) best = v;
-    v = flat_saved_sky_light(x + 1, y, z); if (v > best) best = v;
-    v = flat_saved_sky_light(x - 1, y, z); if (v > best) best = v;
-    v = flat_saved_sky_light(x, y, z + 1); if (v > best) best = v;
-    v = flat_saved_sky_light(x, y, z - 1); if (v > best) best = v;
-    if (best < 0) best = 0;
-    if (best > 15) best = 15;
+    /* Only the column above can supply direct sun. Starting at 15
+       made every underground edit briefly look like open sky. */
+    int best = flat_saved_sky_light(x, y + 1, z);
+    int side = flat_saved_sky_light(x + 1, y, z);
+    int v = flat_saved_sky_light(x - 1, y, z); if (v > side) side = v;
+    v = flat_saved_sky_light(x, y, z + 1); if (v > side) side = v;
+    v = flat_saved_sky_light(x, y, z - 1); if (v > side) side = v;
+    if (flat_light_opacity_for_id(flat_get_block(x, y, z)) == 0) --side;
+    if (side > best) best = side;
     return best;
 }
 
@@ -5770,6 +5777,8 @@ static int furnace_smelting_result(int id) {
     if (id == BLOCK_DIAMOND_ORE) return ITEM_DIAMOND;
     if (id == BLOCK_SAND) return BLOCK_GLASS;
     if (id == ITEM_PORK_RAW) return ITEM_PORK_COOKED;
+    if (id == ITEM_BEEF_RAW) return ITEM_BEEF_COOKED;
+    if (id == ITEM_CHICKEN_RAW) return ITEM_CHICKEN_COOKED;
     if (id == ITEM_FISH_RAW) return ITEM_FISH_COOKED;
     if (id == BLOCK_COBBLESTONE) return BLOCK_STONE;
     if (id == ITEM_CLAY) return ITEM_BRICK;
@@ -7338,6 +7347,12 @@ static int held_is_hoe_item(int id) {
 }
 
 static int item_food_heal_amount(int id) {
+    if (id == ITEM_COOKIE) return 1;
+    if (id == ITEM_MELON || id == ITEM_CHICKEN_RAW || id == ITEM_SPIDER_EYE) return 2;
+    if (id == ITEM_BEEF_RAW) return 3;
+    if (id == ITEM_ROTTEN_FLESH) return 4;
+    if (id == ITEM_CHICKEN_COOKED) return 6;
+    if (id == ITEM_BEEF_COOKED) return 8;
     if (id == ITEM_APPLE_RED) return 4;
     if (id == ITEM_BREAD) return 5;
     if (id == ITEM_BOWL_SOUP) return 8;
@@ -7350,6 +7365,10 @@ static int item_food_heal_amount(int id) {
 }
 
 static float item_food_saturation_modifier(int id) {
+    if (id == ITEM_COOKIE || id == ITEM_ROTTEN_FLESH) return 0.1f;
+    if (id == ITEM_MELON || id == ITEM_CHICKEN_RAW || id == ITEM_BEEF_RAW) return 0.3f;
+    if (id == ITEM_CHICKEN_COOKED) return 0.6f;
+    if (id == ITEM_BEEF_COOKED || id == ITEM_SPIDER_EYE) return 0.8f;
     if (id == ITEM_APPLE_RED) return 0.3f;
     if (id == ITEM_BREAD) return 0.6f;
     if (id == ITEM_BOWL_SOUP) return 0.6f;
@@ -7390,16 +7409,20 @@ static int inventory_consume_one_item_id(int id) {
     return 0;
 }
 
+enum { FOOD_USE_TICKS = 32 };
+static int g_food_ticks_left, g_food_slot, g_food_id, g_food_damage;
+
 static int try_eat_held_food(ItemStack *held) {
+    if (g_food_ticks_left || held != &g_inventory[g_selected_hotbar_slot]) return 0;
     if (!held || stack_empty(held) || g_player_dead || g_player_health <= 0) return 0;
     int food = item_food_heal_amount(held->id);
     if (food <= 0) return 0;
     if (!player_can_eat(item_food_always_edible(held->id))) return 0;
 
-    player_food_add_stats(food, item_food_saturation_modifier(held->id));
-    consume_held_stack_one(held, held->id == ITEM_BOWL_SOUP ? ITEM_BOWL_EMPTY : 0);
-    g_save_dirty = 1;
-    restart_hand_swing();
+    g_food_ticks_left = FOOD_USE_TICKS;
+    g_food_slot = g_selected_hotbar_slot;
+    g_food_id = held->id;
+    g_food_damage = held->damage;
     return 1;
 }
 
@@ -8740,8 +8763,42 @@ static int player_is_blocking_125(void) {
            held->id == g_sword_use_id && held->damage == g_sword_use_damage;
 }
 
+static void cancel_food_use(void) {
+    if (g_food_ticks_left && g_mp_connected) pex_net_send_release_use_item();
+    g_food_ticks_left = 0;
+}
+
+static void update_food_use_tick(void) {
+    if (!g_food_ticks_left) return;
+    ItemStack *held = &g_inventory[g_food_slot];
+    if (!g_right_use_button_down || g_screen != SCREEN_INGAME || g_player_dead ||
+        g_player_health <= 0 || player_is_creative() || g_food_slot != g_selected_hotbar_slot ||
+        stack_empty(held) || held->id != g_food_id || held->damage != g_food_damage) {
+        cancel_food_use();
+        return;
+    }
+    if ((g_food_ticks_left <= 25 && g_food_ticks_left % 4 == 0) || g_food_ticks_left == 1) {
+        spawn_food_particles(g_food_id, g_food_ticks_left == 1 ? 16 : 5);
+        pex_sound_play("random.eat", (rand() & 1) ? 1.0f : 0.5f,
+                       1.0f + (pex_rand_float01() - pex_rand_float01()) * 0.2f);
+    }
+    if (--g_food_ticks_left || g_mp_connected) return;
+
+    int id = held->id;
+    player_food_add_stats(item_food_heal_amount(id), item_food_saturation_modifier(id));
+    consume_held_stack_one(held, id == ITEM_BOWL_SOUP ? ITEM_BOWL_EMPTY : 0);
+    if (id == ITEM_APPLE_GOLD) player_apply_potion_effect(PEX_POTION_REGENERATION, 100, 0, 1.0f);
+    if (id == ITEM_SPIDER_EYE) player_apply_potion_effect(PEX_POTION_POISON, 100, 0, 1.0f);
+    if ((id == ITEM_CHICKEN_RAW && pex_rand_float01() < 0.3f) ||
+        (id == ITEM_ROTTEN_FLESH && pex_rand_float01() < 0.8f))
+        player_apply_potion_effect(PEX_POTION_HUNGER, 600, 0, 1.0f);
+    pex_sound_play("random.burp", 0.5f, 0.9f + pex_rand_float01() * 0.1f);
+    pex_stats_add_used(id, 1);
+    g_save_dirty = 1;
+}
+
 static int player_is_using_item_125(void) {
-    return g_bow_item_in_use || player_is_blocking_125();
+    return g_food_ticks_left || g_bow_item_in_use || player_is_blocking_125();
 }
 
 static int try_start_sword_item_use(ItemStack *held) {
@@ -9174,7 +9231,6 @@ static int try_use_nonblock_item(ItemStack *held, const FlatRayHit *hit, int tar
     int px, py, pz;
     hit_adjacent_cell(hit, &px, &py, &pz);
 
-    if (item_food_heal_amount(id) > 0) return try_eat_held_food(held);
     if (id == ITEM_BOW && try_start_bow_item_use(held)) return 1;
     if (id == ITEM_POTION && try_use_potion_item(held)) return 1;
     if (id == ITEM_EXP_BOTTLE && try_use_xp_bottle_item(held)) return 1;
@@ -9280,7 +9336,7 @@ static int try_use_nonblock_item(ItemStack *held, const FlatRayHit *hit, int tar
 }
 
 static void ingame_right_click_impl(void) {
-    if (g_screen != SCREEN_INGAME) return;
+    if (g_screen != SCREEN_INGAME || player_is_using_item_125()) return;
     if (g_right_click_delay_timer > 0) return;
     g_right_click_delay_timer = 4;
     g_right_click_delay_just_set = 1;
@@ -9351,6 +9407,14 @@ static void ingame_right_click_impl(void) {
         /* Java still sends C08 for an empty-hand right-click on an ordinary
            block. Server NPC/menu implementations sometimes use that event. */
         if (g_mp_connected) pex_net_send_block_interact(hit.bx, hit.by, hit.bz, hit.face);
+        return;
+    }
+    if (item_food_heal_amount(held->id) > 0) {
+        if (g_mp_connected) {
+            pex_net_send_block_interact(hit.bx, hit.by, hit.bz, hit.face);
+            pex_net_send_use_item_air();
+        }
+        try_eat_held_food(held);
         return;
     }
     { int used_id = held->id; if (try_use_nonblock_item(held, &hit, target_id)) { pex_stats_add_used(used_id, 1); return; } }
@@ -9505,6 +9569,7 @@ static void ingame_right_click(void) {
 }
 
 static void ingame_right_release(void) {
+    cancel_food_use();
     int was_using_bow = g_bow_item_in_use;
     int was_using_sword = g_sword_item_in_use;
     (void)release_bow_item_use();

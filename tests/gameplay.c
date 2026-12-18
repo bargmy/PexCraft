@@ -166,6 +166,9 @@ int main(void) {
     g_prev_fov_modifier_hand = g_fov_modifier_hand = 1.1f;
     assert(player_projection_fov(1) == 70.0 && player_projection_fov(0) > 120);
     assert(block_item_is_3d(BLOCK_END_PORTAL_FRAME));
+    ItemStack torch = make_stack(BLOCK_TORCH, 1, 0);
+    assert(!render_item_as_block_id(torch.id) && item_block_tile_for_stack(&torch) == 80);
+    assert(!render_item_as_block_id(BLOCK_REDSTONE_TORCH_ON));
     ItemStack birch = make_stack(BLOCK_LEAVES, 1, BLOCK_META_WOOD_BIRCH);
     assert(java125_item_block_tint(&birch) == 0x80A755);
 
@@ -257,9 +260,11 @@ int main(void) {
     assert(flat_get_block(8, 68, 10) == BLOCK_MYCELIUM);
     assert(block_drop_id(BLOCK_MYCELIUM) == BLOCK_DIRT);
     flat_direct_begin(&mesh);
-    draw_block_item_model_with_meta(BLOCK_MYCELIUM, 0, 0, 0, 0);
+    draw_block_item_model_with_meta(BLOCK_MYCELIUM, 0, 0, 0, 0, 0x300020);
     flat_direct_end();
     assert(mesh.vcount == 24);
+    for (unsigned i = 0; i < mesh.vcount; ++i) assert(mesh.v[i].light == 0x300020);
+    assert(item_model_light() == flat_fullbright_packed_light());
     flat_direct_free_builder(&mesh);
 
     /* A mixed section must emit lava only into the depth-writing mesh. */
@@ -343,12 +348,85 @@ int main(void) {
     mouse_up(0,0);
     assert(flat_get_block(8,94,10) == BLOCK_BEDROCK);
 
+    assert(furnace_smelting_result(ITEM_BEEF_RAW) == ITEM_BEEF_COOKED);
+    assert(furnace_smelting_result(ITEM_CHICKEN_RAW) == ITEM_CHICKEN_COOKED);
+    /* Hold to eat, cancel on release or slot change, consume only on completion. */
+    g_opts.sf_particles = 0;
+    int before_bites = g_next_dig_particle;
+    g_player_food_level = 10;
+    g_player_food_saturation = 0;
+    g_inventory[0] = make_stack(ITEM_BEEF_COOKED, 2, 0);
+    g_right_use_button_down = 1;
+    g_right_click_delay_timer = 0;
+    ingame_right_click();
+    assert(g_food_ticks_left == 32 && player_is_using_item_125());
+    for (int i = 0; i < 31; ++i) update_food_use_tick();
+    assert(g_next_dig_particle == before_bites + 6 * 5);
+    assert(g_player_food_level == 10 && g_inventory[0].count == 2);
+    ingame_right_release();
+    assert(!player_is_using_item_125() && g_inventory[0].count == 2);
+    assert(try_eat_held_food(&g_inventory[0]));
+    g_selected_hotbar_slot = 1;
+    update_food_use_tick();
+    assert(!player_is_using_item_125() && g_inventory[0].count == 2);
+    g_selected_hotbar_slot = 0;
+    assert(try_eat_held_food(&g_inventory[0]));
+    for (int i = 0; i < 32; ++i) update_food_use_tick();
+    assert(g_player_food_level == 18 && g_inventory[0].count == 1);
+    assert(fabsf(g_player_food_saturation - 12.8f) < 0.001f);
+    g_player_food_level = 20;
+    assert(!try_eat_held_food(&g_inventory[0]));
+    g_inventory[0] = make_stack(ITEM_APPLE_GOLD, 1, 0);
+    assert(try_eat_held_food(&g_inventory[0]));
+    for (int i = 0; i < 32; ++i) update_food_use_tick();
+    assert(stack_empty(&g_inventory[0]) && g_player_potion_effects[PEX_POTION_REGENERATION].duration == 100);
+    g_player_food_level = 8;
+    g_inventory[0] = make_stack(ITEM_BOWL_SOUP, 1, 0);
+    assert(try_eat_held_food(&g_inventory[0]));
+    for (int i = 0; i < 32; ++i) update_food_use_tick();
+    assert(g_inventory[0].id == ITEM_BOWL_EMPTY && g_player_food_level == 16);
+
+    g_mp_connected = 1;
+    g_inventory[0] = make_stack(ITEM_CHICKEN_COOKED, 1, 0);
+    assert(try_eat_held_food(&g_inventory[0]));
+    for (int i = 0; i < 32; ++i) update_food_use_tick();
+    assert(g_player_food_level == 16 && g_inventory[0].count == 1);
+    g_mp_connected = 0;
+
+    /* Empty air, an opaque roof and a transparent neighbor in the test chunk. */
+    for (int id = 0; id <= 124; ++id)
+        assert(flat_id_is_light_source(id) == (flat_block_light_value_for_id(id) > 0));
+    assert(flat_light_opacity_for_id(BLOCK_BED) == 0);
+    assert(flat_light_opacity_for_id(BLOCK_BREWING_STAND) == 0);
+    assert(flat_uses_neighbor_brightness(BLOCK_NETHER_BRICK_STAIRS));
+    assert(!flat_uses_neighbor_brightness(BLOCK_WALL_SIGN));
+    flat_set_block(8, 110, 8, BLOCK_TORCH);
+    flat_set_block(9, 110, 8, BLOCK_GLASS);
+    flat_set_block(8, 111, 8, BLOCK_STONE);
+    flat_relight_region(0, 0, 15, 15, 16, 1);
+    assert(flat_get_block_light(8, 110, 8) == 14);
+    assert(flat_get_block_light(9, 110, 8) == 13);
+    assert(flat_get_block_light(10, 110, 8) == 12);
+    assert(flat_get_block_light(8, 111, 8) == 0);
+    assert(flat_get_sky_light(8, 111, 8) == 0);
+    assert(flat_get_sky_light(8, 110, 8) == 14);
+    assert(flat_estimate_neighbor_sky_light(8, 110, 8) == 14);
+    flat_set_block(8, 110, 8, 0);
+    flat_relight_region(0, 0, 15, 15, 16, 1);
+    assert(flat_get_block_light(9, 110, 8) == 0);
+    flat_set_block(8, 110, 8, BLOCK_TORCH);
+    flat_seed_edit_visual_block_light(8, 110, 8, 0, 14);
+    assert(flat_get_block_light(9, 110, 8) == 13);
+    assert(flat_get_block_light(8, 111, 8) == 0);
+    assert(flat_get_block_light(8, 112, 8) == 0);
+
     const char *assets = getenv("PEX_TEST_ASSETS");
     if (assets) {
         snprintf(g_mc_dir, sizeof(g_mc_dir), "%s", assets);
         SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
         const char *keys[] = {"dig.wood","dig.stone","dig.sand","dig.gravel","dig.grass",
-                              "dig.snow","dig.cloth","random.glass","liquid.splash","liquid.swim","random.fizz"};
+                              "dig.snow","dig.cloth","random.glass","liquid.splash","liquid.swim","random.fizz",
+                              "damage.hurtflesh","random.hurt","random.eat","random.burp"};
         for (size_t i = 0; i < ARRAY_COUNT(keys); ++i) {
             const char *path = pex_sound_find_file(keys[i]);
             if (!path || !pex_sound_backend_play_file(path, 0.5f, 0.8f)) {

@@ -2549,7 +2549,7 @@ static CRITICAL_SECTION g_save_cs;
 #else
 #define MAX_DIG_PARTICLES 384
 #endif
-typedef enum ParticleKind { PARTICLE_DIG = 0, PARTICLE_BUBBLE = 1, PARTICLE_SPLASH = 2, PARTICLE_PORTAL = 3, PARTICLE_CRIT = 4, PARTICLE_SMOKE = 5, PARTICLE_FLAME = 6, PARTICLE_EXPLODE = 7 } ParticleKind;
+typedef enum ParticleKind { PARTICLE_DIG = 0, PARTICLE_BUBBLE = 1, PARTICLE_SPLASH = 2, PARTICLE_PORTAL = 3, PARTICLE_CRIT = 4, PARTICLE_SMOKE = 5, PARTICLE_FLAME = 6, PARTICLE_EXPLODE = 7, PARTICLE_FOOD = 8 } ParticleKind;
 
 typedef struct DigParticle {
     int active;
@@ -3238,6 +3238,7 @@ static int pex_xinput_hud_active(void);
 static int pex_xinput_hud_bottom_offset(void);
 static void ingame_right_release(void);
 static float frand01(void);
+static void spawn_food_particles(int id, int count);
 static void spawn_block_destroy_particles(int bx, int by, int bz, int block_id);
 static void spawn_block_hit_particle(int bx, int by, int bz, int face, int block_id);
 static void spawn_water_entry_particles(float x, float y, float z, float mx, float mz);

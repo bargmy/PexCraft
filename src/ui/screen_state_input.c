@@ -51,6 +51,7 @@ static void set_screen(ScreenId s) {
     if (s == SCREEN_TITLE || s == SCREEN_CONNECTING || s == SCREEN_GENERATING || s == SCREEN_DEATH) {
         cancel_bow_use();
         cancel_sword_item_use();
+        cancel_food_use();
         g_right_use_button_down = 0;
     }
     if (s == SCREEN_DEATH) {
