@@ -1889,9 +1889,7 @@ static void mouse_down(int mx, int my) {
         FlatRayHit hit = flat_raycast();
         if (hit.hit) {
             restart_hand_swing();
-            /* PlayerControllerCreative.clickBlock() runs immediately on the
-               click edge.  Survival continues through update_breaking(). */
-            update_breaking();
+            mine_target(hit, 1);
         } else {
             start_air_swing_once();
             if (!player_is_creative()) {

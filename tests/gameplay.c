@@ -310,6 +310,39 @@ int main(void) {
         assert(g_drops[0].stack.damage == variant);
         g_drops[0].active = 0;
     }
+    /* Down and up in the same frame, with no simulation tick between them. */
+    g_player_x = 8.5f; g_player_y = 94.5f; g_player_z = 8.5f;
+    g_player_yaw = g_player_pitch = 0;
+    g_player_on_ground = 0;
+    stack_clear(&g_inventory[0]);
+    flat_set_block(8,93,10,BLOCK_DIRT);
+    flat_set_block(8,93,11,BLOCK_DIRT);
+    flat_set_block(8,94,10,BLOCK_TALL_GRASS);
+    flat_set_meta_raw(8,94,10,1);
+    flat_set_block(8,94,11,BLOCK_RED_ROSE);
+    for (int z = 10; z <= 11; ++z) {
+        g_sdl2_mouse_buttons[1] = 1;
+        mouse_down(0,0);
+        g_sdl2_mouse_buttons[1] = 0;
+        mouse_up(0,0);
+        assert(flat_get_block(8,94,z) == 0 && !g_breaking_block && !g_block_hit_delay);
+        if (z == 10) assert(flat_get_block(8,94,11) == BLOCK_RED_ROSE);
+    }
+    g_player_on_ground = 1;
+    flat_set_block(8,94,10,BLOCK_SNOW_BLOCK);
+    mouse_down(0,0);
+    assert(g_breaking_block && g_break_damage == 0);
+    mouse_up(0,0);
+    assert(flat_get_block(8,94,10) == BLOCK_SNOW_BLOCK);
+    g_inventory[0] = make_stack(ITEM_SHOVEL_DIAMOND, 1, 0);
+    mouse_down(0,0);
+    mouse_up(0,0);
+    assert(flat_get_block(8,94,10) == 0);
+    flat_set_block(8,94,10,BLOCK_BEDROCK);
+    mouse_down(0,0);
+    mouse_up(0,0);
+    assert(flat_get_block(8,94,10) == BLOCK_BEDROCK);
+
     const char *assets = getenv("PEX_TEST_ASSETS");
     if (assets) {
         snprintf(g_mc_dir, sizeof(g_mc_dir), "%s", assets);

@@ -4914,7 +4914,9 @@ static float block_relative_strength(int block_id) {
 
 static float block_relative_strength_with_player_effects_188(int block_id) {
     float strength = block_relative_strength(block_id);
-    if (strength <= 0.0f || player_is_creative()) return strength;
+    /* Zero hardness breaks on contact even in water or off the ground. */
+    if (strength <= 0.0f || player_is_creative() || block_break_profile_188(block_id)->hardness == 0.0f)
+        return strength;
 
     if (player_has_potion(PEX_POTION_HASTE)) {
         strength *= 1.0f + 0.20f * (float)(player_potion_amplifier(PEX_POTION_HASTE) + 1);
@@ -7213,17 +7215,11 @@ static void break_target_block(void) {
     }
 }
 
-static void update_breaking(void) {
+static void mine_target(FlatRayHit hit, int pressed) {
     g_prev_break_damage = g_break_damage;
     g_break_swing_holding = 0;
-    int waiting = g_block_hit_delay > 0;
+    int waiting = !pressed && g_block_hit_delay > 0;
     if (waiting) --g_block_hit_delay;
-    if (!key_down_vk(VK_LBUTTON)) {
-        reset_breaking_state();
-        return;
-    }
-
-    FlatRayHit hit = flat_raycast();
     int id = hit.hit ? flat_get_block(hit.bx, hit.by, hit.bz) : 0;
     if (!id || block_is_liquid(id)) {
         reset_breaking_state();
@@ -7239,18 +7235,14 @@ static void update_breaking(void) {
         return;
     }
 
-    if (player_is_creative()) {
-        /* Java PlayerControllerCreative: clickBlock destroys immediately and
-           sets a 5-tick delay; holding mine repeats one destroy every 5 ticks.
-           There is no crack-progress accumulation in creative. */
-        g_breaking_block = 1;
+    /* A press can start and end between two simulation ticks. Resolve
+       instant hits here, without charging the held-mining cooldown. */
+    int creative = player_is_creative();
+    if (creative || (pressed && block_relative_strength_with_player_effects_188(id) >= 1.0f)) {
+        reset_breaking_state();
         g_break_x = hit.bx; g_break_y = hit.by; g_break_z = hit.bz; g_break_face = hit.face;
-        g_break_damage = 0.0f;
-        g_prev_break_damage = 0.0f;
-        g_break_sound_counter = 0.0f;
-        g_last_sent_mine_stage = -1;
         break_target_block();
-        g_block_hit_delay = 5;
+        g_block_hit_delay = creative ? 5 : 0;
         return;
     }
 
@@ -7273,6 +7265,7 @@ static void update_breaking(void) {
     }
 
     g_break_face = hit.face;
+    if (pressed) return; /* Only simulation ticks accumulate damage. */
 
     if (g_ingame_ticks != g_last_hit_particle_tick ||
         g_break_x != g_last_hit_particle_x || g_break_y != g_last_hit_particle_y ||
@@ -7311,6 +7304,16 @@ static void update_breaking(void) {
         reset_breaking_state();
         /* PlayerControllerSP.blockHitWait = 5 after a successful break. */
         g_block_hit_delay = 5;
+    }
+}
+
+static void update_breaking(void) {
+    if (key_down_vk(VK_LBUTTON)) {
+        mine_target(flat_raycast(), 0);
+    } else {
+        g_break_swing_holding = 0;
+        if (g_block_hit_delay > 0) --g_block_hit_delay;
+        reset_breaking_state();
     }
 }
 

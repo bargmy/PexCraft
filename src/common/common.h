@@ -3252,6 +3252,7 @@ static void draw_item_stack_gui_animated(const ItemStack *st, int x, int y);
 static const char *item_stack_display_name(const ItemStack *st);
 static void draw_carried_stack(void);
 static void draw_creative_screen(void);
+static void mine_target(FlatRayHit hit, int pressed);
 static void update_breaking(void);
 static float player_fov_multiplier_125(void);
 static int player_is_using_bow_125(void);

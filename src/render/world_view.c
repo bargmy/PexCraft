@@ -3931,20 +3931,22 @@ static void draw_break_overlay_cube(float x, float y, float z, int stage) {
     glEnable(GL_TEXTURE_2D);
     glBindTexture(GL_TEXTURE_2D, tex_terrain.id);
     glEnable(GL_BLEND);
-#if defined(PEX_PLATFORM_PSP)
-    /* PSP terrain destroy-stage tiles need alpha testing.  Without it, the
-       transparent gray parts of destroy_stage show as a flat gray cube. */
+    /* The crack tiles contain white background texels with alpha 1/255.
+       Color multiplication ignores alpha, so reject them before blending. */
     glEnable(GL_ALPHA_TEST);
-    glAlphaFunc(GL_GREATER, 0.15f);
+    glAlphaFunc(GL_GREATER, 0.1f);
+#if defined(PEX_PLATFORM_PSP)
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glColor4f(1,1,1,1.0f);
+    glColor4f(1,1,1,1);
 #else
     glBlendFunc(GL_DST_COLOR, GL_SRC_COLOR);
-    glColor4f(1,1,1,1);
+    glColor4f(1,1,1,0.5f);
 #endif
     glDepthMask(GL_FALSE);
     emit_overlay_bounds_textured(b, stage);
     glDepthMask(GL_TRUE);
+    glDisable(GL_ALPHA_TEST);
+    glColor4f(1,1,1,1);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 }
 
@@ -10690,7 +10692,7 @@ static void draw_flat_test_world(void) {
     glEnable(GL_TEXTURE_2D);
     glBindTexture(GL_TEXTURE_2D, tex_terrain.id);
     draw_remote_break_overlays();
-    if (g_breaking_block && flat_get_block(g_break_x, g_break_y, g_break_z) != 0) {
+    if (g_breaking_block && g_break_damage > 0.0f && flat_get_block(g_break_x, g_break_y, g_break_z) != 0) {
         float dmg = g_prev_break_damage + (g_break_damage - g_prev_break_damage) * g_frame_partial;
         int stage = (int)(dmg * 10.0f);
         draw_break_overlay_cube((float)g_break_x, (float)g_break_y, (float)g_break_z, stage);
@@ -10821,7 +10823,7 @@ static void draw_flat_test_world(void) {
 #endif
     draw_block_selection_border();
     draw_remote_break_overlays();
-    if (g_breaking_block && flat_get_block(g_break_x, g_break_y, g_break_z) != 0) {
+    if (g_breaking_block && g_break_damage > 0.0f && flat_get_block(g_break_x, g_break_y, g_break_z) != 0) {
         float dmg = g_prev_break_damage + (g_break_damage - g_prev_break_damage) * g_frame_partial;
         int stage = (int)(dmg * 10.0f);
         draw_break_overlay_cube((float)g_break_x, (float)g_break_y, (float)g_break_z, stage);
