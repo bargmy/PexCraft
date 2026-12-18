@@ -601,7 +601,9 @@ static void draw_hud(void) {
         glTexCoord2f(u0, v0); glVertex3f((float)cx, (float)cy, 0.0f);
         glEnd();
     }
-    glDisable(GL_BLEND);
+    /* Restore normal alpha blending even in Creative with only flat icons.
+       Otherwise transparent font pixels overwrite the hotbar and world. */
+    glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
     int left = w / 2 - 91;

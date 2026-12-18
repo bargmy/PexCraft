@@ -6432,101 +6432,143 @@ static void inventory_mouse_click(int mx, int my, int button) {
     g_save_dirty = 1;
 }
 
+typedef struct BlockBounds {
+    float x0, y0, z0, x1, y1, z1;
+} BlockBounds;
+
+static BlockBounds block_bounds_for_selection(int id, int x, int y, int z) {
+    BlockBounds b = {(float)x, (float)y, (float)z, (float)x + 1.0f, (float)y + 1.0f, (float)z + 1.0f};
+    int meta = flat_get_meta(x, y, z);
+    if (id == BLOCK_SNOW_LAYER) b.y1 = (float)y + 2.0f / 16.0f;
+    else if (id == BLOCK_SLAB) b.y1 = (float)y + 0.5f;
+    else if (id == BLOCK_STONE_PRESSURE_PLATE || id == BLOCK_WOOD_PRESSURE_PLATE) {
+        float e = 1.0f / 16.0f;
+        b.x0 = (float)x + e; b.x1 = (float)x + 1.0f - e;
+        b.z0 = (float)z + e; b.z1 = (float)z + 1.0f - e;
+        b.y1 = (float)y + ((meta & 1) ? (1.0f / 32.0f) : (1.0f / 16.0f));
+    } else if (id == BLOCK_RAILS || id == BLOCK_REDSTONE_WIRE) {
+        b.y1 = (float)y + 0.10f;
+    } else if (id == BLOCK_CACTUS) {
+        b.x0 = (float)x + 0.0625f; b.x1 = (float)x + 0.9375f;
+        b.z0 = (float)z + 0.0625f; b.z1 = (float)z + 0.9375f;
+    } else if (id == BLOCK_CHEST) {
+        b.x0 = (float)x + 0.0625f; b.x1 = (float)x + 0.9375f;
+        b.z0 = (float)z + 0.0625f; b.z1 = (float)z + 0.9375f;
+        b.y1 = (float)y + 14.0f / 16.0f;
+    } else if (block_is_door_id(id)) {
+        int ly = door_meta_is_upper(meta) ? (y - 1) : y;
+        int lower_meta = flat_get_meta(x, ly, z);
+        int state = ((lower_meta & 4) == 0) ? ((lower_meta - 1) & 3) : (lower_meta & 3);
+        float t = 3.0f / 16.0f;
+        if (state == 0) b.z1 = (float)z + t;
+        else if (state == 1) b.x0 = (float)x + 1.0f - t;
+        else if (state == 2) b.z0 = (float)z + 1.0f - t;
+        else b.x1 = (float)x + t;
+    } else if (id == BLOCK_TORCH || id == BLOCK_REDSTONE_TORCH_OFF || id == BLOCK_REDSTONE_TORCH_ON) {
+        int side = meta & 7;
+        float r = 0.15f;
+        if (side == 1) { b.x0 = (float)x; b.x1 = (float)x + r * 2.0f; b.y0 = (float)y + 0.2f; b.y1 = (float)y + 0.8f; b.z0 = (float)z + 0.5f - r; b.z1 = (float)z + 0.5f + r; }
+        else if (side == 2) { b.x0 = (float)x + 1.0f - r * 2.0f; b.x1 = (float)x + 1.0f; b.y0 = (float)y + 0.2f; b.y1 = (float)y + 0.8f; b.z0 = (float)z + 0.5f - r; b.z1 = (float)z + 0.5f + r; }
+        else if (side == 3) { b.x0 = (float)x + 0.5f - r; b.x1 = (float)x + 0.5f + r; b.y0 = (float)y + 0.2f; b.y1 = (float)y + 0.8f; b.z0 = (float)z; b.z1 = (float)z + r * 2.0f; }
+        else if (side == 4) { b.x0 = (float)x + 0.5f - r; b.x1 = (float)x + 0.5f + r; b.y0 = (float)y + 0.2f; b.y1 = (float)y + 0.8f; b.z0 = (float)z + 1.0f - r * 2.0f; b.z1 = (float)z + 1.0f; }
+        else { r = 0.1f; b.x0 = (float)x + 0.5f - r; b.x1 = (float)x + 0.5f + r; b.y1 = (float)y + 0.6f; b.z0 = (float)z + 0.5f - r; b.z1 = (float)z + 0.5f + r; }
+    } else if (id == BLOCK_STONE_BUTTON) {
+        int side = meta & 7;
+        float t = (meta & 8) ? (1.0f / 16.0f) : (2.0f / 16.0f);
+        b.y0 = (float)y + 6.0f / 16.0f; b.y1 = (float)y + 10.0f / 16.0f;
+        if (side == 1) { b.x0 = (float)x; b.x1 = (float)x + t; b.z0 = (float)z + 0.5f - 3.0f/16.0f; b.z1 = (float)z + 0.5f + 3.0f/16.0f; }
+        else if (side == 2) { b.x0 = (float)x + 1.0f - t; b.x1 = (float)x + 1.0f; b.z0 = (float)z + 0.5f - 3.0f/16.0f; b.z1 = (float)z + 0.5f + 3.0f/16.0f; }
+        else if (side == 3) { b.x0 = (float)x + 0.5f - 3.0f/16.0f; b.x1 = (float)x + 0.5f + 3.0f/16.0f; b.z0 = (float)z; b.z1 = (float)z + t; }
+        else { b.x0 = (float)x + 0.5f - 3.0f/16.0f; b.x1 = (float)x + 0.5f + 3.0f/16.0f; b.z0 = (float)z + 1.0f - t; b.z1 = (float)z + 1.0f; }
+    } else if (id == BLOCK_LADDER || id == BLOCK_WALL_SIGN) {
+        int side = meta;
+        float e = (id == BLOCK_LADDER) ? (2.0f / 16.0f) : 0.10f;
+        if (side == 2) { b.z0 = (float)z + 1.0f - e; }
+        else if (side == 3) { b.z1 = (float)z + e; }
+        else if (side == 4) { b.x0 = (float)x + 1.0f - e; }
+        else if (side == 5) { b.x1 = (float)x + e; }
+    } else if (id == BLOCK_LEVER) {
+        int side = meta & 7;
+        float w = 3.0f / 16.0f;
+        float l = 0.25f;
+        float h = 3.0f / 16.0f;
+        if (side == 5) { b.x0 = (float)x + 0.5f - w; b.x1 = (float)x + 0.5f + w; b.y1 = (float)y + h; b.z0 = (float)z + 0.5f - l; b.z1 = (float)z + 0.5f + l; }
+        else if (side == 6) { b.x0 = (float)x + 0.5f - l; b.x1 = (float)x + 0.5f + l; b.y1 = (float)y + h; b.z0 = (float)z + 0.5f - w; b.z1 = (float)z + 0.5f + w; }
+        else if (side == 4) { b.x0 = (float)x + 0.5f - w; b.x1 = (float)x + 0.5f + w; b.y0 = (float)y + 0.5f - l; b.y1 = (float)y + 0.5f + l; b.z0 = (float)z + 1.0f - h; }
+        else if (side == 3) { b.x0 = (float)x + 0.5f - w; b.x1 = (float)x + 0.5f + w; b.y0 = (float)y + 0.5f - l; b.y1 = (float)y + 0.5f + l; b.z1 = (float)z + h; }
+        else if (side == 2) { b.x0 = (float)x + 1.0f - h; b.y0 = (float)y + 0.5f - l; b.y1 = (float)y + 0.5f + l; b.z0 = (float)z + 0.5f - w; b.z1 = (float)z + 0.5f + w; }
+        else { b.x1 = (float)x + h; b.y0 = (float)y + 0.5f - l; b.y1 = (float)y + 0.5f + l; b.z0 = (float)z + 0.5f - w; b.z1 = (float)z + 0.5f + w; }
+    } else if (id == BLOCK_SIGN_POST) {
+        b.x0 = (float)x + 0.25f; b.x1 = (float)x + 0.75f;
+        b.z0 = (float)z + 0.4375f; b.z1 = (float)z + 0.5625f;
+    }
+    return b;
+}
+
+/* Picking, the outline and damage overlay all use the same selection box.
+   Return the entering face, or the exit face if the eye starts inside. */
+static int selection_ray_hit(BlockBounds box, const float origin[3], const float dir[3],
+                             float reach, float *distance, int *face) {
+    const float lo[] = {box.x0, box.y0, box.z0}, hi[] = {box.x1, box.y1, box.z1};
+    const int low_face[] = {4, 0, 2};
+    float enter = -1e30f, leave = 1e30f;
+    int near_face = 0, far_face = 0;
+    for (int i = 0; i < 3; ++i) {
+        if (fabsf(dir[i]) < 1e-7f) {
+            if (origin[i] < lo[i] || origin[i] > hi[i]) return 0;
+            continue;
+        }
+        int reverse = dir[i] < 0;
+        float a = ((reverse ? hi[i] : lo[i]) - origin[i]) / dir[i];
+        float b = ((reverse ? lo[i] : hi[i]) - origin[i]) / dir[i];
+        if (a > enter) { enter = a; near_face = low_face[i] + reverse; }
+        if (b < leave) { leave = b; far_face = low_face[i] + !reverse; }
+        if (enter > leave) return 0;
+    }
+    *distance = enter >= 0 ? enter : leave;
+    *face = enter >= 0 ? near_face : far_face;
+    return *distance >= 0 && *distance <= reach;
+}
+
 static FlatRayHit flat_raycast(void) {
-    FlatRayHit h; memset(&h, 0, sizeof(h)); h.face = 1;
-    float dx, dy, dz;
-    pex_touch_aware_look_vector(&dx, &dy, &dz);
-    float px = g_player_x;
-    float py = g_player_y;
-    float pz = g_player_z;
-    int prev_bx = (int)floorf(px), prev_by = (int)floorf(py), prev_bz = (int)floorf(pz);
+    FlatRayHit h = {0};
+    h.face = 1;
+    const float origin[] = {g_player_x, g_player_y, g_player_z};
+    float dir[3], next[3], delta[3];
+    int cell[3], step[3];
     float reach = player_is_creative() ? 5.0f : 4.0f;
-    for (float t = 0.0f; t <= reach; t += 0.05f) {
-        float x = px + dx * t;
-        float y = py + dy * t;
-        float z = pz + dz * t;
-        int bx = (int)floorf(x);
-        int by = (int)floorf(y);
-        int bz = (int)floorf(z);
-        int ray_id = flat_get_block(bx, by, bz);
-        /* Water/lava should not be selectable like solid blocks.  Let the
-           cursor pass through liquids so the outline/mining target can be the
-           block behind or under the water. */
-        if (ray_id != 0 && !block_is_liquid(ray_id)) {
-            /* Snow is only a 2/16-high plate.  The old full-cell ray test made
-               the cursor hit invisible snow volume beside/above the visible
-               layer instead of the real block behind it. */
-            if (ray_id == BLOCK_SNOW_LAYER) {
-                float local_y = y - floorf(y);
-                if (local_y > (2.0f / 16.0f)) {
-                    prev_bx = bx; prev_by = by; prev_bz = bz;
-                    continue;
-                }
-            } else if (ray_id == BLOCK_SLAB) {
-                float local_y = y - floorf(y);
-                if (local_y > 0.5f) { prev_bx = bx; prev_by = by; prev_bz = bz; continue; }
-            } else if (ray_id == BLOCK_STONE_PRESSURE_PLATE || ray_id == BLOCK_WOOD_PRESSURE_PLATE || ray_id == BLOCK_RAILS || ray_id == BLOCK_REDSTONE_WIRE) {
-                float local_y = y - floorf(y);
-                if (local_y > 0.10f) { prev_bx = bx; prev_by = by; prev_bz = bz; continue; }
-            } else if (ray_id == BLOCK_LADDER) {
-                float local_x = x - floorf(x), local_z = z - floorf(z);
-                int meta = flat_get_meta(bx, by, bz);
-                int ok = 0;
-                float lt = 2.0f / 16.0f;
-                if (meta == 2) ok = local_z > 1.0f - lt;
-                else if (meta == 3) ok = local_z < lt;
-                else if (meta == 4) ok = local_x > 1.0f - lt;
-                else if (meta == 5) ok = local_x < lt;
-                if (!ok) { prev_bx = bx; prev_by = by; prev_bz = bz; continue; }
-            } else if (ray_id == BLOCK_STONE_BUTTON || ray_id == BLOCK_LEVER) {
-                float lx = x - floorf(x), ly = y - floorf(y), lz = z - floorf(z);
-                int meta = flat_get_meta(bx, by, bz) & 7;
-                int ok = 0;
-                if (ray_id == BLOCK_STONE_BUTTON) {
-                    float t = (flat_get_meta(bx, by, bz) & 8) ? (1.0f/16.0f) : (2.0f/16.0f);
-                    if (ly >= 6.0f/16.0f && ly <= 10.0f/16.0f) {
-                        if (meta == 1) ok = lx <= t && lz >= 0.5f - 3.0f/16.0f && lz <= 0.5f + 3.0f/16.0f;
-                        else if (meta == 2) ok = lx >= 1.0f - t && lz >= 0.5f - 3.0f/16.0f && lz <= 0.5f + 3.0f/16.0f;
-                        else if (meta == 3) ok = lz <= t && lx >= 0.5f - 3.0f/16.0f && lx <= 0.5f + 3.0f/16.0f;
-                        else if (meta == 4) ok = lz >= 1.0f - t && lx >= 0.5f - 3.0f/16.0f && lx <= 0.5f + 3.0f/16.0f;
-                    }
-                } else {
-                    ok = (ly <= 0.85f && lx >= 0.30f && lx <= 0.70f && lz >= 0.30f && lz <= 0.70f);
-                }
-                if (!ok) { prev_bx = bx; prev_by = by; prev_bz = bz; continue; }
-            } else if (block_is_door_id(ray_id)) {
-                int ly = door_lower_y_at(bx, by, bz);
-                int meta = flat_get_meta(bx, ly, bz);
-                int dir = door_collision_state_from_meta(meta);
-                float local_x = x - floorf(x), local_z = z - floorf(z);
-                int ok = 0;
-                if (dir == 0) ok = local_z < 0.20f;
-                else if (dir == 2) ok = local_z > 0.80f;
-                else if (dir == 1) ok = local_x > 0.80f;
-                else ok = local_x < 0.20f;
-                if (!ok) {
-                    prev_bx = bx; prev_by = by; prev_bz = bz;
-                    continue;
-                }
-            }
-            float block_dx = x - g_player_x;
-            float block_dy = y - g_player_y;
-            float block_dz = z - g_player_z;
-            float block_dist = sqrtf(block_dx * block_dx + block_dy * block_dy + block_dz * block_dz);
+    pex_touch_aware_look_vector(&dir[0], &dir[1], &dir[2]);
+    /* Visit each crossed cell once, including thin shapes between samples. */
+    for (int i = 0; i < 3; ++i) {
+        cell[i] = (int)floorf(origin[i]);
+        step[i] = dir[i] > 0 ? 1 : -1;
+        if (fabsf(dir[i]) < 1e-7f) {
+            next[i] = delta[i] = 1e30f;
+        } else {
+            delta[i] = 1.0f / fabsf(dir[i]);
+            next[i] = (cell[i] + (step[i] > 0) - origin[i]) / dir[i];
+        }
+    }
+    for (;;) {
+        int x = cell[0], y = cell[1], z = cell[2];
+        int id = flat_get_block(x, y, z);
+        float t;
+        int face;
+        if (id && !block_is_liquid(id) &&
+            selection_ray_hit(block_bounds_for_selection(id, x, y, z), origin, dir, reach, &t, &face)) {
             float player_t = 9999.0f;
-            if (pex_net_player_ray_distance(block_dist, &player_t) && player_t < block_dist - 0.02f) {
-                return h;
-            }
-            h.hit = 1; h.bx = bx; h.by = by; h.bz = bz; h.hx = x; h.hy = y; h.hz = z;
-            if (prev_by < by) h.face = 0;
-            else if (prev_by > by) h.face = 1;
-            else if (prev_bz < bz) h.face = 2;
-            else if (prev_bz > bz) h.face = 3;
-            else if (prev_bx < bx) h.face = 4;
-            else if (prev_bx > bx) h.face = 5;
+            if (pex_net_player_ray_distance(t, &player_t) && player_t < t - 0.02f) return h;
+            h.hit = 1; h.bx = x; h.by = y; h.bz = z; h.face = face;
+            h.hx = origin[0] + dir[0] * t;
+            h.hy = origin[1] + dir[1] * t;
+            h.hz = origin[2] + dir[2] * t;
             return h;
         }
-        prev_bx = bx; prev_by = by; prev_bz = bz;
+        int axis = next[0] < next[1] ? 0 : 1;
+        if (next[2] <= next[axis]) axis = 2;
+        if (next[axis] > reach) break;
+        cell[axis] += step[axis];
+        next[axis] += delta[axis];
     }
     return h;
 }

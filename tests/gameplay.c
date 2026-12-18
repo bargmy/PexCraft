@@ -420,6 +420,43 @@ int main(void) {
     assert(flat_get_block_light(8, 111, 8) == 0);
     assert(flat_get_block_light(8, 112, 8) == 0);
 
+    /* Snow cannot inherit the last face's torchlight, even at a section edge. */
+    flat_set_block(0, 112, 5, BLOCK_SNOW_LAYER);
+    flat_set_preview_light_kind(FLAT_JAVA_LIGHT_KIND_BLOCK, 1, 112, 5, 14, 0);
+    world_light_set_pos(8, 112, 8);
+    flat_direct_begin(&mesh);
+    emit_snow_layer_block(0, 112, 5);
+    flat_direct_end();
+    assert(mesh.vcount >= 4);
+    assert(((mesh.v[0].light >> 4) & 15) == 14);
+    flat_direct_free_builder(&mesh);
+    flat_set_preview_light_kind(FLAT_JAVA_LIGHT_KIND_BLOCK, 1, 112, 5, 0, 0);
+    world_light_set_pos(8, 110, 8);
+    flat_direct_begin(&mesh);
+    emit_snow_layer_block(0, 112, 5);
+    flat_direct_end();
+    assert(((mesh.v[0].light >> 4) & 15) == 0);
+    flat_direct_free_builder(&mesh);
+
+    /* Aim through the empty part of the torch cell, then directly at the stem. */
+    g_player_yaw = g_player_pitch = 0;
+    g_player_x = 5.2f; g_player_y = 120.4f; g_player_z = 4.5f;
+    flat_set_block(5, 120, 6, BLOCK_TORCH);
+    flat_set_meta_raw(5, 120, 6, 5);
+    flat_set_block(5, 120, 7, BLOCK_STONE);
+    FlatRayHit pick = flat_raycast();
+    assert(pick.hit && pick.bz == 7 && pick.face == 2);
+    g_player_x = 5.5f;
+    pick = flat_raycast();
+    assert(pick.hit && pick.bz == 6 && pick.face == 2 && fabsf(pick.hz - 6.4f) < 0.001f);
+    g_player_y = 120.8f;
+    assert(flat_raycast().bz == 7);
+    flat_set_meta_raw(5, 120, 6, 1);
+    g_player_y = 120.4f;
+    assert(flat_raycast().bz == 7);
+    g_player_x = 5.2f;
+    assert(flat_raycast().bz == 6);
+
     const char *assets = getenv("PEX_TEST_ASSETS");
     if (assets) {
         snprintf(g_mc_dir, sizeof(g_mc_dir), "%s", assets);

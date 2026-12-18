@@ -3869,79 +3869,6 @@ static void draw_world_block_id(int id, float x, float y, float z) {
     else if (id >= 1 && id <= BLOCK_REDSTONE_LAMP_ON) draw_generic_world_block_model(id, x, y, z);
 }
 
-typedef struct BlockBounds {
-    float x0, y0, z0, x1, y1, z1;
-} BlockBounds;
-
-static BlockBounds block_bounds_for_selection(int id, int x, int y, int z) {
-    BlockBounds b = {(float)x, (float)y, (float)z, (float)x + 1.0f, (float)y + 1.0f, (float)z + 1.0f};
-    int meta = flat_get_meta(x, y, z);
-    if (id == BLOCK_SNOW_LAYER) b.y1 = (float)y + 2.0f / 16.0f;
-    else if (id == BLOCK_SLAB) b.y1 = (float)y + 0.5f;
-    else if (id == BLOCK_STONE_PRESSURE_PLATE || id == BLOCK_WOOD_PRESSURE_PLATE) {
-        float e = 1.0f / 16.0f;
-        b.x0 = (float)x + e; b.x1 = (float)x + 1.0f - e;
-        b.z0 = (float)z + e; b.z1 = (float)z + 1.0f - e;
-        b.y1 = (float)y + ((meta & 1) ? (1.0f / 32.0f) : (1.0f / 16.0f));
-    } else if (id == BLOCK_RAILS || id == BLOCK_REDSTONE_WIRE) {
-        b.y1 = (float)y + 0.10f;
-    } else if (id == BLOCK_CACTUS) {
-        b.x0 = (float)x + 0.0625f; b.x1 = (float)x + 0.9375f;
-        b.z0 = (float)z + 0.0625f; b.z1 = (float)z + 0.9375f;
-    } else if (id == BLOCK_CHEST) {
-        b.x0 = (float)x + 0.0625f; b.x1 = (float)x + 0.9375f;
-        b.z0 = (float)z + 0.0625f; b.z1 = (float)z + 0.9375f;
-        b.y1 = (float)y + 14.0f / 16.0f;
-    } else if (block_is_door_id(id)) {
-        int ly = door_meta_is_upper(meta) ? (y - 1) : y;
-        int lower_meta = flat_get_meta(x, ly, z);
-        int state = ((lower_meta & 4) == 0) ? ((lower_meta - 1) & 3) : (lower_meta & 3);
-        float t = 3.0f / 16.0f;
-        if (state == 0) b.z1 = (float)z + t;
-        else if (state == 1) b.x0 = (float)x + 1.0f - t;
-        else if (state == 2) b.z0 = (float)z + 1.0f - t;
-        else b.x1 = (float)x + t;
-    } else if (id == BLOCK_TORCH || id == BLOCK_REDSTONE_TORCH_OFF || id == BLOCK_REDSTONE_TORCH_ON) {
-        int side = meta & 7;
-        float r = 0.15f;
-        if (side == 1) { b.x0 = (float)x; b.x1 = (float)x + r * 2.0f; b.y0 = (float)y + 0.2f; b.y1 = (float)y + 0.8f; b.z0 = (float)z + 0.5f - r; b.z1 = (float)z + 0.5f + r; }
-        else if (side == 2) { b.x0 = (float)x + 1.0f - r * 2.0f; b.x1 = (float)x + 1.0f; b.y0 = (float)y + 0.2f; b.y1 = (float)y + 0.8f; b.z0 = (float)z + 0.5f - r; b.z1 = (float)z + 0.5f + r; }
-        else if (side == 3) { b.x0 = (float)x + 0.5f - r; b.x1 = (float)x + 0.5f + r; b.y0 = (float)y + 0.2f; b.y1 = (float)y + 0.8f; b.z0 = (float)z; b.z1 = (float)z + r * 2.0f; }
-        else if (side == 4) { b.x0 = (float)x + 0.5f - r; b.x1 = (float)x + 0.5f + r; b.y0 = (float)y + 0.2f; b.y1 = (float)y + 0.8f; b.z0 = (float)z + 1.0f - r * 2.0f; b.z1 = (float)z + 1.0f; }
-        else { r = 0.1f; b.x0 = (float)x + 0.5f - r; b.x1 = (float)x + 0.5f + r; b.y1 = (float)y + 0.6f; b.z0 = (float)z + 0.5f - r; b.z1 = (float)z + 0.5f + r; }
-    } else if (id == BLOCK_STONE_BUTTON) {
-        int side = meta & 7;
-        float t = (meta & 8) ? (1.0f / 16.0f) : (2.0f / 16.0f);
-        b.y0 = (float)y + 6.0f / 16.0f; b.y1 = (float)y + 10.0f / 16.0f;
-        if (side == 1) { b.x0 = (float)x; b.x1 = (float)x + t; b.z0 = (float)z + 0.5f - 3.0f/16.0f; b.z1 = (float)z + 0.5f + 3.0f/16.0f; }
-        else if (side == 2) { b.x0 = (float)x + 1.0f - t; b.x1 = (float)x + 1.0f; b.z0 = (float)z + 0.5f - 3.0f/16.0f; b.z1 = (float)z + 0.5f + 3.0f/16.0f; }
-        else if (side == 3) { b.x0 = (float)x + 0.5f - 3.0f/16.0f; b.x1 = (float)x + 0.5f + 3.0f/16.0f; b.z0 = (float)z; b.z1 = (float)z + t; }
-        else { b.x0 = (float)x + 0.5f - 3.0f/16.0f; b.x1 = (float)x + 0.5f + 3.0f/16.0f; b.z0 = (float)z + 1.0f - t; b.z1 = (float)z + 1.0f; }
-    } else if (id == BLOCK_LADDER || id == BLOCK_WALL_SIGN) {
-        int side = meta;
-        float e = (id == BLOCK_LADDER) ? (2.0f / 16.0f) : 0.10f;
-        if (side == 2) { b.z0 = (float)z + 1.0f - e; }
-        else if (side == 3) { b.z1 = (float)z + e; }
-        else if (side == 4) { b.x0 = (float)x + 1.0f - e; }
-        else if (side == 5) { b.x1 = (float)x + e; }
-    } else if (id == BLOCK_LEVER) {
-        int side = meta & 7;
-        float w = 3.0f / 16.0f;
-        float l = 0.25f;
-        float h = 3.0f / 16.0f;
-        if (side == 5) { b.x0 = (float)x + 0.5f - w; b.x1 = (float)x + 0.5f + w; b.y1 = (float)y + h; b.z0 = (float)z + 0.5f - l; b.z1 = (float)z + 0.5f + l; }
-        else if (side == 6) { b.x0 = (float)x + 0.5f - l; b.x1 = (float)x + 0.5f + l; b.y1 = (float)y + h; b.z0 = (float)z + 0.5f - w; b.z1 = (float)z + 0.5f + w; }
-        else if (side == 4) { b.x0 = (float)x + 0.5f - w; b.x1 = (float)x + 0.5f + w; b.y0 = (float)y + 0.5f - l; b.y1 = (float)y + 0.5f + l; b.z0 = (float)z + 1.0f - h; }
-        else if (side == 3) { b.x0 = (float)x + 0.5f - w; b.x1 = (float)x + 0.5f + w; b.y0 = (float)y + 0.5f - l; b.y1 = (float)y + 0.5f + l; b.z1 = (float)z + h; }
-        else if (side == 2) { b.x0 = (float)x + 1.0f - h; b.y0 = (float)y + 0.5f - l; b.y1 = (float)y + 0.5f + l; b.z0 = (float)z + 0.5f - w; b.z1 = (float)z + 0.5f + w; }
-        else { b.x1 = (float)x + h; b.y0 = (float)y + 0.5f - l; b.y1 = (float)y + 0.5f + l; b.z0 = (float)z + 0.5f - w; b.z1 = (float)z + 0.5f + w; }
-    } else if (id == BLOCK_SIGN_POST) {
-        b.x0 = (float)x + 0.25f; b.x1 = (float)x + 0.75f;
-        b.z0 = (float)z + 0.4375f; b.z1 = (float)z + 0.5625f;
-    }
-    return b;
-}
-
 static void emit_overlay_bounds_textured(BlockBounds b, int stage) {
     if (stage < 0) return;
     if (stage > 9) stage = 9;
@@ -5498,8 +5425,7 @@ static int snow_layer_face_exposed(int x, int y, int z, int face) {
     return !block_occludes_render_face(n);
 }
 
-static void emit_snow_layer_face_float(float x, float y, float z, int face) {
-    const float h = 2.0f / 16.0f;
+static void emit_snow_layer_face_float(float x, float y, float z, float h, int face) {
     float x0 = x, x1 = x + 1.0f;
     float y0 = y, y1 = y + h;
     float z0 = z, z1 = z + 1.0f;
@@ -5507,8 +5433,15 @@ static void emit_snow_layer_face_float(float x, float y, float z, int face) {
     terrain_tile_uv(66, &u0, &v0, &u1, &v1);
     if (face != 1) {
         float th = tex_terrain.h ? (float)tex_terrain.h : 256.0f;
-        v1 = v0 + (2.0f / th);
+        v1 = v0 + (h * 16.0f / th);
     }
+
+    /* The top is inside the cell. Its neighbor brightness includes light
+       from a torch beside the layer. The vertical faces lie on cell edges. */
+    int bx = (int)floorf(x), by = (int)floorf(y), bz = (int)floorf(z);
+    world_style_set_pos(bx, by, bz);
+    if (face == 1) world_light_set_pos(bx, by, bz);
+    else world_light_set_pos_for_face(bx, by, bz, face);
 
     if (face == 1) {
         world_set_shade(1.0f);
@@ -5530,13 +5463,13 @@ static void emit_snow_layer_face_float(float x, float y, float z, int face) {
 
 static void emit_snow_layer_block(int x, int y, int z) {
     for (int face = 0; face < 6; face++) {
-        if (snow_layer_face_exposed(x, y, z, face)) emit_snow_layer_face_float((float)x, (float)y, (float)z, face);
+        if (snow_layer_face_exposed(x, y, z, face)) emit_snow_layer_face_float((float)x, (float)y, (float)z, 0.125f, face);
     }
 }
 
 static void draw_snow_layer_block(float x, float y, float z) {
     glBegin(GL_QUADS);
-    for (int face = 1; face < 6; face++) emit_snow_layer_face_float(x, y, z, face);
+    for (int face = 1; face < 6; face++) emit_snow_layer_face_float(x, y, z, 0.125f, face);
     glEnd();
     glColor4f(1, 1, 1, 1);
 }
@@ -5567,41 +5500,10 @@ static int stivufine_better_snow_side_exposed(int x, int y, int z, int face) {
     return !block_occludes_render_face(neighbor_for_face(x, y, z, face));
 }
 
-static void emit_better_snow_face_float(int x, int y, int z, float h, int face) {
-    float x0 = (float)x, x1 = (float)x + 1.0f;
-    float y0 = (float)y, y1 = (float)y + h;
-    float z0 = (float)z, z1 = (float)z + 1.0f;
-    float u0, v0, u1, v1;
-    terrain_tile_uv(66, &u0, &v0, &u1, &v1);
-    if (face != 1) {
-        float th = tex_terrain.h ? (float)tex_terrain.h : 256.0f;
-        v1 = v0 + (h * 16.0f / th);
-    }
-    world_style_set_pos(x, y, z);
-    world_light_set_pos_for_face(x, y, z, face);
-
-    if (face == 1) {
-        world_set_shade(1.0f);
-        world_tex_vertex(x0, y1, z0, u0, v0); world_tex_vertex(x1, y1, z0, u1, v0); world_tex_vertex(x1, y1, z1, u1, v1); world_tex_vertex(x0, y1, z1, u0, v1);
-    } else if (face == 2) {
-        world_set_shade(0.80f);
-        world_tex_vertex(x1, y1, z0, u0, v0); world_tex_vertex(x0, y1, z0, u1, v0); world_tex_vertex(x0, y0, z0, u1, v1); world_tex_vertex(x1, y0, z0, u0, v1);
-    } else if (face == 3) {
-        world_set_shade(0.80f);
-        world_tex_vertex(x0, y1, z1, u0, v0); world_tex_vertex(x1, y1, z1, u1, v0); world_tex_vertex(x1, y0, z1, u1, v1); world_tex_vertex(x0, y0, z1, u0, v1);
-    } else if (face == 4) {
-        world_set_shade(0.60f);
-        world_tex_vertex(x0, y1, z0, u0, v0); world_tex_vertex(x0, y1, z1, u1, v0); world_tex_vertex(x0, y0, z1, u1, v1); world_tex_vertex(x0, y0, z0, u0, v1);
-    } else if (face == 5) {
-        world_set_shade(0.60f);
-        world_tex_vertex(x1, y1, z1, u0, v0); world_tex_vertex(x1, y1, z0, u1, v0); world_tex_vertex(x1, y0, z0, u1, v1); world_tex_vertex(x1, y0, z1, u0, v1);
-    }
-}
-
 static void emit_better_snow_overlay_if(int x, int y, int z, float h) {
     if (!stivufine_has_snow_neighbours(x, y, z)) return;
     for (int face = 1; face < 6; ++face) {
-        if (stivufine_better_snow_side_exposed(x, y, z, face)) emit_better_snow_face_float(x, y, z, h, face);
+        if (stivufine_better_snow_side_exposed(x, y, z, face)) emit_snow_layer_face_float(x, y, z, h, face);
     }
 }
 
@@ -6663,6 +6565,8 @@ static void draw_vine_block_model(int x, int y, int z) {
 }
 
 static void draw_special_block_model(int id, int x, int y, int z) {
+    world_style_set_pos(x, y, z);
+    world_light_set_pos(x, y, z);
     if (id == BLOCK_CHEST) { draw_connected_chest_block(x, y, z); return; }
     if (id == BLOCK_BED) {
         /* BlockBed.setBedBounds(): both head and foot are 9/16 block high.
@@ -11119,8 +11023,11 @@ static void draw_first_person_hand(void) {
         glTranslatef(5.6f, 0.0f, 0.0f);
 
         /* ch.java::b(): render right arm at model scale 1/16. */
-        glColor4f(1,1,1,1);
+        float lr, lg, lb;
+        flat_lightmap_color(item_light, &lr, &lg, &lb);
+        steve_set_tint(lr, lg, lb);
         steve_part(40, 16, -5, 2, 0, -3, -2, -2, 4, 12, 4, 0.0f, 0, 0.0f, 0.0f, 5.729578f);
+        steve_set_tint(1, 1, 1);
         glPopMatrix();
     }
 
