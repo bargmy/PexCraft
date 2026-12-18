@@ -481,6 +481,15 @@ static void draw_inventory_cuboid_model(int id, int meta,
     glEnd();
 }
 
+/* Item models use two end posts even when a placed fence would be isolated.
+   The rails extend two texels past each end of the block. */
+static const float fence_item_parts[4][6] = {
+    {0.375f, 0, 0, 0.625f, 1, 0.25f},
+    {0.375f, 0, 0.75f, 0.625f, 1, 1},
+    {0.4375f, 0.8125f, -0.125f, 0.5625f, 0.9375f, 1.125f},
+    {0.4375f, 0.3125f, -0.125f, 0.5625f, 0.4375f, 1.125f}
+};
+
 static void draw_inventory_block_model(int id, int meta) {
     /* Java RenderBlocks.renderBlockAsItem emits real cuboids after
        Block.setBlockBoundsForItemRender().  Keep inventory metadata and placed
@@ -501,9 +510,10 @@ static void draw_inventory_block_model(int id, int meta) {
     if (rt == 13) { draw_inventory_cuboid_model(id, meta, bx,by,bz, 0.0625f,0,0.0625f,0.9375f,1,0.9375f); return; }
     if (rt == 11) {
         glBegin(GL_QUADS);
-        emit_inventory_cuboid_faces(id, meta, bx,by,bz, 0.375f,0.0f,0.375f,0.625f,1.0f,0.625f);
-        emit_inventory_cuboid_faces(id, meta, bx,by,bz, 0.0f,0.35f,0.4375f,1.0f,0.55f,0.5625f);
-        emit_inventory_cuboid_faces(id, meta, bx,by,bz, 0.0f,0.70f,0.4375f,1.0f,0.90f,0.5625f);
+        for (int i = 0; i < 4; ++i) {
+            const float *p = fence_item_parts[i];
+            emit_inventory_cuboid_faces(id, meta, bx, by, bz, p[0], p[1], p[2], p[3], p[4], p[5]);
+        }
         glEnd();
         return;
     }
@@ -615,10 +625,12 @@ static void draw_inventory_iso_block_model(int id, int meta, int slot_x, int slo
     if (id == BLOCK_SNOW_LAYER) { draw_inventory_iso_cuboid(id, meta, slot_x, slot_y, 0,0,0,1,0.125f,1); return; }
     if (id == BLOCK_CACTUS) { draw_inventory_iso_cuboid(id, meta, slot_x, slot_y, 0.0625f,0,0.0625f,0.9375f,1,0.9375f); return; }
     if (id == BLOCK_CHEST) { draw_inventory_iso_cuboid(id, meta, slot_x, slot_y, 0.0625f,0,0.0625f,0.9375f,14.0f/16.0f,0.9375f); return; }
-    if (id == BLOCK_FENCE) {
-        draw_inventory_iso_cuboid(id, meta, slot_x, slot_y, 0.375f,0.0f,0.375f,0.625f,1.0f,0.625f);
-        draw_inventory_iso_cuboid(id, meta, slot_x, slot_y, 0.0f,0.35f,0.4375f,1.0f,0.55f,0.5625f);
-        draw_inventory_iso_cuboid(id, meta, slot_x, slot_y, 0.0f,0.70f,0.4375f,1.0f,0.90f,0.5625f);
+    if (id == BLOCK_FENCE || id == BLOCK_NETHER_BRICK_FENCE) {
+        const int order[] = {0, 3, 2, 1};
+        for (int i = 0; i < 4; ++i) {
+            const float *p = fence_item_parts[order[i]];
+            draw_inventory_iso_cuboid(id, meta, slot_x, slot_y, p[0], p[1], p[2], p[3], p[4], p[5]);
+        }
         return;
     }
     if (id == BLOCK_WOOD_STAIRS || id == BLOCK_COBBLE_STAIRS) {
