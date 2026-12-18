@@ -36,7 +36,17 @@ static int item_stack_has_enchants_125(const ItemStack *s) {
 
 static int stack_is_dear_memories_book(const ItemStack *s) { return s && s->id == ITEM_BOOK && s->damage == PEX_DEAR_MEMORIES_BOOK_DAMAGE && s->count > 0; }
 
-static int stack_same_item(const ItemStack *a, const ItemStack *b) { return !stack_empty(a) && !stack_empty(b) && a->id == b->id && a->damage == b->damage; }
+static int stack_same_item(const ItemStack *a, const ItemStack *b) {
+    if (!a || !b || stack_empty(a) || stack_empty(b)) return 0;
+    if (a->id != b->id || a->damage != b->damage) return 0;
+    if (a->has_custom_color != b->has_custom_color) return 0;
+    if (a->has_custom_color && a->custom_color != b->custom_color) return 0;
+    for (int i = 0; i < PEX_ITEMSTACK_ENCHANT_MAX; ++i) {
+        if (a->enchant_id[i] != b->enchant_id[i] ||
+            a->enchant_level[i] != b->enchant_level[i]) return 0;
+    }
+    return 1;
+}
 
 static int stack_limit_for_id(int id) {
     if (id == ITEM_WOODEN_SWORD || id == ITEM_WOODEN_SHOVEL || id == ITEM_WOODEN_PICKAXE || id == ITEM_WOODEN_AXE ||
@@ -65,7 +75,7 @@ static int stack_limit_for_id(int id) {
 }
 
 static ItemStack make_stack(int id, int count, int damage) { ItemStack s; memset(&s, 0, sizeof(s)); s.id = id; s.count = count; s.damage = damage; return s; }
-static void spawn_item_stack(float x, float y, float z, ItemStack st, int random_spread);
+static int spawn_item_stack(float x, float y, float z, ItemStack st, int random_spread);
 static void unsupported_block_neighbor_cleanup(int x, int y, int z);
 static void damage_held_item(ItemStack *held, int amount);
 static int jukebox_eject_record(int x, int y, int z);
@@ -258,12 +268,14 @@ static void creative_click_hotbar_slot(int hotbar, int button) {
         if (stack_empty(&g_carried_stack)) {
             if (!stack_empty(s)) {
                 int take = (s->count + 1) / 2;
-                g_carried_stack = make_stack(s->id, take, s->damage);
+                g_carried_stack = *s;
+                g_carried_stack.count = take;
                 s->count -= take;
                 if (s->count <= 0) stack_clear(s);
             }
         } else if (stack_empty(s)) {
-            *s = make_stack(g_carried_stack.id, 1, g_carried_stack.damage);
+            *s = g_carried_stack;
+            s->count = 1;
             s->pop_time = 5;
             if (--g_carried_stack.count <= 0) stack_clear(&g_carried_stack);
         } else if (stack_same_item(s, &g_carried_stack) && s->count < stack_limit_for_id(s->id)) {
@@ -321,7 +333,7 @@ static void creative_mouse_click(int mx, int my, int button) {
             ItemStack drop = g_carried_stack;
             if (button != 0) drop.count = 1;
             if (g_mp_connected) pex_net_send_drop_item(drop);
-            else spawn_item_stack(g_player_x, g_player_y - 0.30f, g_player_z, drop, 0);
+            else if (!spawn_item_stack(g_player_x, g_player_y - 0.30f, g_player_z, drop, 0)) return;
             if (button == 0) stack_clear(&g_carried_stack);
             else if (--g_carried_stack.count <= 0) stack_clear(&g_carried_stack);
         }
@@ -526,7 +538,7 @@ static void flat_end_persistent_edit(void) {
 }
 static int flat_persistent_edit_active(void) { return g_flat_persistent_edit_depth > 0; }
 static int flat_block_intersects_player(int bx, int by, int bz);
-static void spawn_item_stack(float x, float y, float z, ItemStack st, int random_spread);
+static int spawn_item_stack(float x, float y, float z, ItemStack st, int random_spread);
 static int passive_mobs_spawn_from_egg_damage(int egg_damage, float x, float y, float z);
 static int passive_mobs_apply_dye_to_target(int dye_damage);
 static int stream_world_chunk_in_window(int wcx, int wcz, int origin_x, int origin_z);
@@ -4592,9 +4604,10 @@ static void psp_ensure_spawn_surface(float *px, float *py, float *pz, int force_
 
 static int block_drop_id(int block_id) {
     /* Java grass drops dirt through the normal block-drop path. */
-    if (block_id == BLOCK_GRASS) return BLOCK_DIRT;
+    if (block_id == BLOCK_GRASS || block_id == BLOCK_MYCELIUM) return BLOCK_DIRT;
     if (block_id == BLOCK_SNOW_LAYER) return ITEM_SNOWBALL;
-    if (block_id == BLOCK_LEAVES) return 0;
+    if (block_id == BLOCK_TALL_GRASS) return rand() % 8 == 0 ? ITEM_SEEDS : 0;
+    if (block_id == BLOCK_LEAVES || block_id == BLOCK_DEAD_BUSH) return 0;
     if (block_is_liquid(block_id)) return 0;
     if (block_id == BLOCK_STONE) return BLOCK_COBBLESTONE;
     if (block_id == BLOCK_COAL_ORE) return ITEM_COAL;
@@ -5236,7 +5249,7 @@ static void aabb_offset(FlatAABB *a, float dx, float dy, float dz) {
 
 static int flat_entity_push_out_025(float *x, float *y, float *z, float *mx, float *my, float *mz) {
     int bx = (int)floorf(*x), by = (int)floorf(*y), bz = (int)floorf(*z);
-    if (!flat_block_is_solid(flat_get_block(bx, by, bz))) return 0;
+    if (!flat_block_is_solid(flat_get_block(bx, by, bz)) || !flat_item_aabb_collides(*x, *y, *z)) return 0;
     float fx = *x - (float)bx, fy = *y - (float)by, fz = *z - (float)bz;
     int best = -1;
     float d = 999.0f;
@@ -5353,7 +5366,8 @@ static int inventory_add_stack(ItemStack st) {
     for (int i = 0; i < 36 && st.count > 0; i++) {
         if (stack_empty(&g_inventory[i])) {
             int move = st.count < stack_limit_for_id(st.id) ? st.count : stack_limit_for_id(st.id);
-            g_inventory[i] = make_stack(st.id, move, st.damage);
+            g_inventory[i] = st;
+            g_inventory[i].count = move;
             g_inventory[i].pop_time = 5;
             st.count -= move;
         }
@@ -5461,11 +5475,11 @@ static void pex_touch_aware_look_vector(float *dx, float *dy, float *dz) {
     player_look_vector(dx, dy, dz);
 }
 
-static void spawn_item_stack(float x, float y, float z, ItemStack st, int random_spread) {
-    if (stack_empty(&st)) return;
+static int spawn_item_stack(float x, float y, float z, ItemStack st, int random_spread) {
+    if (stack_empty(&st)) return 0;
     int slot = -1;
     for (int i = 0; i < MAX_DROP_ENTITIES; i++) if (!g_drops[i].active) { slot = i; break; }
-    if (slot < 0) slot = 0;
+    if (slot < 0) return 0;
     FlatDroppedItem *e = &g_drops[slot];
     memset(e, 0, sizeof(*e));
     e->active = 1;
@@ -5474,7 +5488,7 @@ static void spawn_item_stack(float x, float y, float z, ItemStack st, int random
     e->y = e->prev_y = y;
     e->z = e->prev_z = z;
     e->rot = pex_rand_float01() * (float)M_PI * 2.0f;
-    e->pickup_delay = 10;
+    e->pickup_delay = random_spread ? 10 : 40;
     e->health = 5;
     g_save_dirty = 1;
     if (random_spread) {
@@ -5484,10 +5498,13 @@ static void spawn_item_stack(float x, float y, float z, ItemStack st, int random
     } else {
         float lx, ly, lz;
         pex_touch_aware_look_vector(&lx, &ly, &lz);
-        e->mx = lx * 0.3f;
-        e->my = 0.1f + ly * 0.1f;
-        e->mz = lz * 0.3f;
+        float angle = pex_rand_float01() * 2.0f * (float)M_PI;
+        float spread = pex_rand_float01() * 0.02f;
+        e->mx = lx * 0.3f + cosf(angle) * spread;
+        e->my = 0.1f + ly * 0.3f + (pex_rand_float01() - pex_rand_float01()) * 0.1f;
+        e->mz = lz * 0.3f + sinf(angle) * spread;
     }
+    return 1;
 }
 
 
@@ -5667,7 +5684,8 @@ static void chest_spawn_stack_like_java(int x, int y, int z, ItemStack st) {
         int take = (rand() % 21) + 10;
         if (take > left) take = left;
         left -= take;
-        spawn_item_stack((float)x + ox, (float)y + oy, (float)z + oz, make_stack(st.id, take, st.damage), 1);
+        st.count = take;
+        spawn_item_stack((float)x + ox, (float)y + oy, (float)z + oz, st, 1);
     }
 }
 
@@ -5916,20 +5934,13 @@ static void furnace_drop_contents(int x, int y, int z) {
 static void inventory_drop_selected_one(void) {
     ItemStack *s = &g_inventory[g_selected_hotbar_slot];
     if (stack_empty(s)) return;
-    ItemStack one = make_stack(s->id, 1, s->damage);
-    if (!player_is_creative()) {
-        s->count--;
-        if (s->count <= 0) stack_clear(s);
-    }
+    ItemStack one = *s;
+    one.count = 1;
     if (g_mp_connected) pex_net_send_drop_item(one);
-    else {
-        spawn_item_stack(g_player_x, g_player_y - 0.30f, g_player_z, one, 0);
-        pex_sound_play("random.pop", 0.20f, 0.6f);
-        g_save_dirty = 1;
-    }
+    else if (!spawn_item_stack(g_player_x, g_player_y - 0.30f, g_player_z, one, 0)) return;
+    if (!player_is_creative() && --s->count <= 0) stack_clear(s);
     pex_stats_add_general(PEX_STAT_DROPS, 1);
     restart_hand_swing();
-    hud_add_chat("Dropped item.");
 }
 
 
@@ -6322,8 +6333,11 @@ static void inventory_mouse_click(int mx, int my, int button) {
     int armor_slot_touched = armor_slot_is_armor(slot);
     if (outside && !stack_empty(&g_carried_stack)) {
         if (g_mp_connected && pex_net_send_inventory_click(-999, button, 0, NULL)) return;
-        if (button == 0) { spawn_item_stack(g_player_x, g_player_y - 0.30f, g_player_z, g_carried_stack, 0); stack_clear(&g_carried_stack); }
-        else { ItemStack one = make_stack(g_carried_stack.id, 1, g_carried_stack.damage); spawn_item_stack(g_player_x, g_player_y - 0.30f, g_player_z, one, 0); if (--g_carried_stack.count <= 0) stack_clear(&g_carried_stack); }
+        ItemStack drop = g_carried_stack;
+        if (button != 0) drop.count = 1;
+        if (!spawn_item_stack(g_player_x, g_player_y - 0.30f, g_player_z, drop, 0)) return;
+        g_carried_stack.count -= drop.count;
+        if (g_carried_stack.count <= 0) stack_clear(&g_carried_stack);
         return;
     }
     if (slot < 0) return;
@@ -6367,13 +6381,15 @@ static void inventory_mouse_click(int mx, int my, int button) {
         if (stack_empty(&g_carried_stack)) {
             if (!stack_empty(s)) {
                 int take = (s->count + 1) / 2;
-                g_carried_stack = make_stack(s->id, take, s->damage);
+                g_carried_stack = *s;
+                g_carried_stack.count = take;
                 s->count -= take;
                 if (s->count <= 0) stack_clear(s);
             }
         } else if (stack_empty(s)) {
             if (!inventory_slot_accepts_stack(slot, &g_carried_stack)) return;
-            *s = make_stack(g_carried_stack.id, 1, g_carried_stack.damage);
+            *s = g_carried_stack;
+            s->count = 1;
             if (--g_carried_stack.count <= 0) stack_clear(&g_carried_stack);
         } else if (stack_same_item(s, &g_carried_stack) && s->count < stack_limit_for_id(s->id)) {
             if (!inventory_slot_allows_place(slot)) {
@@ -6539,7 +6555,7 @@ static int flat_raycast_liquid_source(int *ox, int *oy, int *oz) {
 static void start_air_swing_once(void) {
     if (g_air_swing_consumed) return;
     g_air_swing_consumed = 1;
-    restart_hand_swing();
+    trigger_hand_swing();
 }
 
 static void reset_breaking_state(void) {
@@ -7081,7 +7097,8 @@ static void unsupported_block_neighbor_cleanup(int x, int y, int z) {
         int id = flat_get_block(nx, ny, nz);
         if (id == 0) continue;
 
-        if (id == BLOCK_SNOW_LAYER || id == BLOCK_CROPS || id == BLOCK_SAPLING ||
+        if (id == BLOCK_TALL_GRASS || id == BLOCK_DEAD_BUSH ||
+            id == BLOCK_SNOW_LAYER || id == BLOCK_CROPS || id == BLOCK_SAPLING ||
             id == BLOCK_YELLOW_FLOWER || id == BLOCK_RED_ROSE ||
             id == BLOCK_BROWN_MUSHROOM || id == BLOCK_RED_MUSHROOM ||
             block_is_pressure_plate(id) || id == BLOCK_RAILS || id == BLOCK_REDSTONE_WIRE) {
@@ -7176,7 +7193,6 @@ static void break_target_block(void) {
     unsupported_block_neighbor_cleanup(g_break_x, g_break_y, g_break_z);
     flat_end_persistent_edit();
     redstone_update_near(g_break_x, g_break_y, g_break_z);
-    int drop = block_drop_id(id);
     ItemStack *held = &g_inventory[g_selected_hotbar_slot];
     if (!player_is_creative() && held && !stack_empty(held) && held->id == ITEM_SHEARS &&
         (id == BLOCK_WEB || id == BLOCK_LEAVES || id == BLOCK_TALL_GRASS || id == BLOCK_VINE)) {
@@ -7186,10 +7202,10 @@ static void break_target_block(void) {
         else if (id == BLOCK_TALL_GRASS) drop_meta = break_meta & 3;
         spawn_item_stack((float)g_break_x + 0.5f, (float)g_break_y + 0.7f, (float)g_break_z + 0.5f, make_stack(drop_id, 1, drop_meta), 1);
         damage_held_item(held, 1);
-    } else if (!player_is_creative() && drop > 0 && held_item_can_harvest_drop(id)) {
-        spawn_item_stack((float)g_break_x + 0.5f, (float)g_break_y + 0.7f, (float)g_break_z + 0.5f, make_stack(drop, 1, 0), 1);
-        if (held && !stack_empty(held) && held->id == ITEM_SHEARS &&
-            (id == BLOCK_WEB || id == BLOCK_LEAVES || id == BLOCK_TALL_GRASS || id == BLOCK_VINE)) damage_held_item(held, 1);
+    } else if (!player_is_creative() && held_item_can_harvest_drop(id)) {
+        int drop = block_drop_id(id);
+        if (drop > 0)
+            spawn_item_stack((float)g_break_x + 0.5f, (float)g_break_y + 0.7f, (float)g_break_z + 0.5f, make_stack(drop, 1, 0), 1);
     }
     restart_hand_swing();
 }
@@ -7302,7 +7318,11 @@ static int item_is_placeable_block_id(int id) {
     if (id == ITEM_DOOR_WOOD || id == ITEM_DOOR_IRON || id == ITEM_REED || id == ITEM_SIGN ||
         id == ITEM_REDSTONE || id == ITEM_SEEDS) return 1;
     if (block_is_liquid(id)) return 0; /* water/lava need bucket logic, not block mining/placing */
-    if (id >= 1 && id <= 91) return 1;
+    if (id <= BLOCK_JACK_O_LANTERN) return 1;
+    /* Include later building blocks without exposing internal states such
+       as active portals, crop stems and powered repeaters as direct items. */
+    for (size_t i = 0; i < ARRAY_COUNT(g_creative_blocks_125); ++i)
+        if (g_creative_blocks_125[i].id == id) return 1;
     return 0;
 }
 
@@ -9432,8 +9452,13 @@ static void ingame_right_click_impl(void) {
     if (place_id == BLOCK_STONE_BUTTON) flat_set_meta_raw(px, py, pz, side_meta_from_placement_face(hit.face));
     if (place_id == BLOCK_LEVER) flat_set_meta_raw(px, py, pz, lever_meta_from_placement_face(hit.face));
     if (place_id == BLOCK_SIGN_POST) flat_set_meta_raw(px, py, pz, door_direction_from_yaw() & 3);
-    if (place_id == BLOCK_WOOL) flat_set_meta_raw(px, py, pz, placed_item_damage & 15);
-    if (place_id == BLOCK_WOOD_STAIRS || place_id == BLOCK_COBBLE_STAIRS) flat_set_meta_raw(px, py, pz, stair_direction_from_yaw());
+    if (place_id == BLOCK_WOOL || place_id == BLOCK_STONE_BRICK || place_id == BLOCK_SANDSTONE ||
+        place_id == BLOCK_PLANKS || place_id == BLOCK_LOG || place_id == BLOCK_SAPLING ||
+        place_id == BLOCK_LEAVES || place_id == BLOCK_SLAB || place_id == BLOCK_TALL_GRASS)
+        flat_set_meta_raw(px, py, pz, placed_item_damage & 15);
+    if (place_id == BLOCK_WOOD_STAIRS || place_id == BLOCK_COBBLE_STAIRS ||
+        place_id == BLOCK_BRICK_STAIRS || place_id == BLOCK_STONE_BRICK_STAIRS ||
+        place_id == BLOCK_NETHER_BRICK_STAIRS) flat_set_meta_raw(px, py, pz, stair_direction_from_yaw());
     if (!g_mp_connected) flat_end_persistent_edit();
     if (place_id == BLOCK_REDSTONE_WIRE || place_id == BLOCK_STONE_BUTTON || place_id == BLOCK_LEVER ||
         place_id == BLOCK_REDSTONE_TORCH_OFF || place_id == BLOCK_REDSTONE_TORCH_ON ||
@@ -9487,18 +9512,6 @@ static void ingame_right_release(void) {
    the complete result fits in one legal stack; vanilla never partially moves
    items between two entities.  The larger entity survives (equal-size ties
    keep the candidate entity), preserving its position and motion. */
-static int dropped_stack_data_equal_188(const ItemStack *a, const ItemStack *b) {
-    if (!a || !b || stack_empty(a) || stack_empty(b)) return 0;
-    if (a->id != b->id || a->damage != b->damage) return 0;
-    if (a->has_custom_color != b->has_custom_color) return 0;
-    if (a->has_custom_color && a->custom_color != b->custom_color) return 0;
-    for (int i = 0; i < PEX_ITEMSTACK_ENCHANT_MAX; ++i) {
-        if (a->enchant_id[i] != b->enchant_id[i] ||
-            a->enchant_level[i] != b->enchant_level[i]) return 0;
-    }
-    return 1;
-}
-
 static int dropped_items_are_merge_neighbors_188(const FlatDroppedItem *a, const FlatDroppedItem *b) {
     if (!a || !b) return 0;
     /* Each EntityItem is 0.25 blocks wide/high.  Java searches the current
@@ -9512,7 +9525,7 @@ static int dropped_items_can_merge_188(const FlatDroppedItem *a, const FlatDropp
     if (!a || !b || a == b || !a->active || !b->active) return 0;
     if (a->pickup_delay == 32767 || b->pickup_delay == 32767) return 0;
     if (a->age == -32768 || b->age == -32768) return 0;
-    if (!dropped_stack_data_equal_188(&a->stack, &b->stack)) return 0;
+    if (!stack_same_item(&a->stack, &b->stack)) return 0;
     int limit = stack_limit_for_id(a->stack.id);
     if (limit <= 1) return 0;
     if (a->stack.count <= 0 || b->stack.count <= 0) return 0;
@@ -9547,6 +9560,7 @@ static int merge_nearby_dropped_items_188(int idx) {
         if (consumed->age < survivor->age)
             survivor->age = consumed->age;
         consumed->active = 0;
+        current = survivor;
         merged_any = 1;
         g_save_dirty = 1;
     }
@@ -9608,35 +9622,33 @@ static void inventory_drop_death_items(void) {
 
 
 static int dropped_item_touches_player(const FlatDroppedItem *e) {
-    float dx = e->x - g_player_x;
-    float dy = e->y - (g_player_y - 0.90f);
-    float dz = e->z - g_player_z;
-    return (dx * dx + dy * dy + dz * dz) <= (1.25f * 1.25f);
+    /* Player body expanded one block horizontally, plus the item half extent. */
+    return fabsf(e->x - g_player_x) < 1.425f && fabsf(e->z - g_player_z) < 1.425f &&
+           e->y + 0.125f > g_player_y - 1.62f && e->y - 0.125f < g_player_y + 0.18f;
 }
 
-static int dropped_item_touches_fire_or_lava(const FlatDroppedItem *e) {
-    if (!e) return 0;
-    int bx = (int)floorf(e->x);
-    int bz = (int)floorf(e->z);
-    const float sample_y[3] = {e->y - 0.125f, e->y, e->y + 0.125f};
-    for (int i = 0; i < 3; ++i) {
-        int id = flat_get_block(bx, (int)floorf(sample_y[i]), bz);
-        if (id == BLOCK_FIRE || id == BLOCK_LAVA || id == BLOCK_STILL_LAVA) return 1;
-    }
-    return 0;
+static float fluid_surface_y(int x, int y, int z, int water);
+
+static int dropped_item_heat_damage(const FlatDroppedItem *e) {
+    int damage = 0;
+    for (int x = (int)floorf(e->x - 0.125f); x < e->x + 0.125f; ++x)
+        for (int z = (int)floorf(e->z - 0.125f); z < e->z + 0.125f; ++z)
+            for (int y = (int)floorf(e->y - 0.125f); y < e->y + 0.125f; ++y) {
+                int id = flat_get_block(x, y, z);
+                if (block_is_lava(id) && e->y - 0.125f < fluid_surface_y(x, y, z, 0)) return 4;
+                if (id == BLOCK_FIRE) damage = 1;
+            }
+    return damage;
 }
 
 static int dear_memories_destroy_if_burning(FlatDroppedItem *e) {
-    if (!e || g_mp_connected || !stack_is_dear_memories_book(&e->stack)) return 0;
-    if (!dropped_item_touches_fire_or_lava(e)) return 0;
-    e->active = 0;
-    pex_sound_play_at("random.fizz", e->x, e->y, e->z, 0.5f, 1.8f + pex_rand_float01() * 0.4f);
+    if (!stack_is_dear_memories_book(&e->stack)) return 0;
     pex_achievement_on_dear_memories_destroyed();
-    g_save_dirty = 1;
     return 1;
 }
 
 static void update_dropped_items(void) {
+    unsigned char check_merge[MAX_DROP_ENTITIES] = {0};
     for (int i = 0; i < MAX_PICKUP_FX; ++i) {
         if (!g_pickup_fx[i].active) continue;
         if (++g_pickup_fx[i].age >= g_pickup_fx[i].max_age) g_pickup_fx[i].active = 0;
@@ -9653,41 +9665,36 @@ static void update_dropped_items(void) {
         }
         int multiplayer_drop = g_mp_connected && e->net_id > 0;
         e->prev_x = e->x; e->prev_y = e->y; e->prev_z = e->z;
-        if (e->pickup_delay > 0) e->pickup_delay--;
-        if (dear_memories_destroy_if_burning(e)) continue;
+        if (e->pickup_delay > 0 && e->pickup_delay != 32767) e->pickup_delay--;
         (void)flat_entity_handle_water_025(e->x, e->y, e->z, &e->mx, &e->my, &e->mz);
-        /* Deobf EntityItem has no magnetic pull; pickup happens on entity collision. */
         e->my -= 0.04f;
-        int fluid_here = flat_get_block((int)floorf(e->x), (int)floorf(e->y), (int)floorf(e->z));
-        if (fluid_here == BLOCK_LAVA || fluid_here == BLOCK_STILL_LAVA) {
-            e->my = 0.20f;
-            e->mx = (pex_rand_float01() - pex_rand_float01()) * 0.20f;
-            e->mz = (pex_rand_float01() - pex_rand_float01()) * 0.20f;
-            pex_sound_play_at("random.fizz", e->x, e->y, e->z, 0.4f, 2.0f + pex_rand_float01() * 0.4f);
-        }
         (void)flat_entity_push_out_025(&e->x, &e->y, &e->z, &e->mx, &e->my, &e->mz);
 
         /* Java Entity.moveEntity-style world collision: build all block AABBs
            around the swept item box, clip Y/X/Z offsets in that order, move the
            bounding box, then zero collided motion components.  This removes the
            old PexCraft axis rewind/bounce that made dropped items jitter. */
+        int was_grounded = e->on_ground;
         dropped_item_move_entity(e, e->mx, e->my, e->mz);
-        if (dear_memories_destroy_if_burning(e)) continue;
-
-        /* Java 1.8.8 searches whenever the entity enters another block, plus
-           every 25 ticks while stationary.  Multiplayer remains authoritative:
-           protocol-47 servers merge entities and send metadata/destroy packets. */
-        if (!g_mp_connected) {
-            int changed_block = (int)e->prev_x != (int)e->x ||
-                                (int)e->prev_y != (int)e->y ||
-                                (int)e->prev_z != (int)e->z;
-            /* Entity.onUpdate increments ticksExisted before EntityItem runs;
-               age increments afterward, so age + 1 matches that cadence. */
-            if (changed_block || ((e->age + 1) % 25) == 0) {
-                (void)merge_nearby_dropped_items_188(i);
-                if (!e->active) continue;
+        int damage = g_mp_connected ? 0 : dropped_item_heat_damage(e);
+        if (damage) {
+            g_save_dirty = 1;
+            e->health -= damage;
+            if (dear_memories_destroy_if_burning(e) || e->health <= 0) e->active = 0;
+            if (damage == 4 || !e->active)
+                pex_sound_play_at("random.fizz", e->x, e->y, e->z, 0.4f, 2.0f + pex_rand_float01() * 0.4f);
+            if (!e->active) continue;
+            if (damage == 4) {
+                e->my = 0.20f;
+                e->mx = (pex_rand_float01() - pex_rand_float01()) * 0.20f;
+                e->mz = (pex_rand_float01() - pex_rand_float01()) * 0.20f;
             }
         }
+
+        check_merge[i] = e->age == 0 || (!was_grounded && e->on_ground) ||
+                         floorf(e->prev_x) != floorf(e->x) ||
+                         floorf(e->prev_y) != floorf(e->y) ||
+                         floorf(e->prev_z) != floorf(e->z) || (e->age + 1) % 25 == 0;
 
         float friction = 0.98f;
         if (e->on_ground) {
@@ -9698,9 +9705,24 @@ static void update_dropped_items(void) {
         e->my *= 0.98f;
         e->mz *= friction;
         if (e->on_ground) e->my *= -0.5f;
-        e->age++;
-        if (e->age >= 6000 || e->y < -24.0f) { e->active = 0; continue; }
+        if (e->age != -32768) e->age++;
+        if (!multiplayer_drop && (e->age >= 6000 || e->y < -64.0f)) {
+            e->active = 0;
+            g_save_dirty = 1;
+            continue;
+        }
+    }
 
+    /* Compare positions from the same tick. The surviving stack must only
+       advance its pickup delay and age once, regardless of slot order. */
+    if (!g_mp_connected) {
+        for (int i = 0; i < MAX_DROP_ENTITIES; ++i)
+            if (check_merge[i] && g_drops[i].active) merge_nearby_dropped_items_188(i);
+    }
+    for (int i = 0; i < MAX_DROP_ENTITIES; ++i) {
+        FlatDroppedItem *e = &g_drops[i];
+        if (!e->active || (g_mp_connected && e->net_id < 0)) continue;
+        int multiplayer_drop = g_mp_connected && e->net_id > 0;
         if (!g_player_dead && g_screen == SCREEN_INGAME && e->pickup_delay <= 0 && dropped_item_touches_player(e)) {
             if (multiplayer_drop) {
                 pex_net_send_pickup_drop(e->net_id);
@@ -9709,8 +9731,7 @@ static void update_dropped_items(void) {
                 int moved = inventory_add_stack_partial(&e->stack);
                 if (moved > 0) {
                     pex_achievement_on_item_picked(before.stack.id, moved);
-                    /* EntityItem captures the original stack size before the
-                       inventory mutates the entity stack. */
+                    before.stack.count = moved;
                     spawn_pickup_fx_from_drop(&before);
                     pex_sound_play("random.pop", 0.20f, ((pex_rand_float01() - pex_rand_float01()) * 0.7f + 1.0f) * 2.0f);
                     if (stack_empty(&e->stack)) e->active = 0;

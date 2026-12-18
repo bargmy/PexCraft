@@ -195,11 +195,16 @@ static int spawn_egg_color(int damage, int layer) {
 
 static void item_world_face_style(int id, int meta, int face, int *tile) {
     float shade = world_face_base_shade(face);
+    if (id == BLOCK_PUMPKIN || id == BLOCK_JACK_O_LANTERN) {
+        *tile = face < 2 ? 102 : face == 3 ? (id == BLOCK_PUMPKIN ? 119 : 120) : 118;
+        world_set_shade(shade);
+        return;
+    }
     int tile_idx = block_texture_resolve(id, meta, face);
     if (tile_idx >= 0) {
         *tile = tile_idx;
-        if (id == BLOCK_LEAVES) world_set_color_shade(java_foliage_color_at(0, 0), shade);
-        else if (id == BLOCK_TALL_GRASS || id == BLOCK_VINE || id == BLOCK_MYCELIUM) world_set_color_shade(java_grass_color_at(0, 0), shade);
+        if (id == BLOCK_LEAVES) world_set_color_shade(java_foliage_color_for_meta_at(0, 0, meta), shade);
+        else if (id == BLOCK_TALL_GRASS || id == BLOCK_VINE) world_set_color_shade(java_grass_color_at(0, 0), shade);
         else world_set_shade(shade);
         return;
     }
@@ -328,7 +333,7 @@ static int java125_block_render_type(int id) {
 static int java125_render_item_in_3d(int render_type) {
     return render_type == 0 || render_type == 13 || render_type == 10 ||
            render_type == 11 || render_type == 27 || render_type == 22 ||
-           render_type == 21 || render_type == 16;
+           render_type == 21 || render_type == 16 || render_type == 26;
 }
 
 static int block_item_is_3d(int id) {
@@ -396,7 +401,7 @@ static int java125_item_block_tint(const ItemStack *st) {
     if (st->id == BLOCK_LILY_PAD) return 2129968;
     if (st->id == BLOCK_VINE) return java_foliage_color_at(0, 0);
     if (st->id == BLOCK_TALL_GRASS) return ((st->damage & 15) == 0) ? 0xFFFFFF : java_grass_color_at(0, 0);
-    if (st->id == BLOCK_LEAVES) return java_foliage_color_at(0, 0);
+    if (st->id == BLOCK_LEAVES) return java_foliage_color_for_meta_at(0, 0, st->damage);
     return 0xFFFFFF;
 }
 
@@ -486,6 +491,8 @@ static void draw_inventory_block_model(int id, int meta) {
 
     if (rt == 16) meta = 1; /* Java renderBlockAsItem special case for pistons. */
 
+    if (id == BLOCK_END_PORTAL_FRAME) { draw_inventory_cuboid_model(id, meta, bx,by,bz, 0,0,0,1,13.0f/16.0f,1); return; }
+    if (id == BLOCK_ENCHANTMENT_TABLE) { draw_inventory_cuboid_model(id, meta, bx,by,bz, 0,0,0,1,0.75f,1); return; }
     if (id == BLOCK_SLAB) { draw_inventory_cuboid_model(id, meta, bx,by,bz, 0,0,0,1,0.5f,1); return; }
     if (id == BLOCK_DOUBLE_SLAB) { draw_inventory_cuboid_model(id, meta, bx,by,bz, 0,0,0,1,1,1); return; }
     if (id == BLOCK_SNOW_LAYER) { draw_inventory_cuboid_model(id, meta, bx,by,bz, 0,0,0,1,0.125f,1); return; }
@@ -532,7 +539,7 @@ static void draw_inventory_block_model(int id, int meta) {
         glEnd();
         return;
     }
-    if (rt == 22) { draw_chest_block(bx,by,bz); return; }
+    if (rt == 22) { draw_chest_item(bx,by,bz); return; }
     draw_inventory_cuboid_model(id, meta, bx, by, bz, 0,0,0,1,1,1);
 }
 static void inventory_iso_vertex(int slot_x, int slot_y, float px, float py, float pz, float u, float v) {
@@ -634,7 +641,7 @@ static void draw_block_item_gui_3d(const ItemStack *st, int x, int y) {
     glDepthFunc(GL_LEQUAL);
     glEnable(GL_CULL_FACE);
 
-    if (st->id == BLOCK_GLASS || st->id == BLOCK_LEAVES || st->id == BLOCK_ICE) {
+    if (st->id == BLOCK_GLASS || st->id == BLOCK_LEAVES) {
         glEnable(GL_ALPHA_TEST);
         glAlphaFunc(GL_GREATER, 0.5f);
         glDisable(GL_BLEND);
@@ -1491,7 +1498,11 @@ static const char *item_stack_display_name(const ItemStack *st) {
             default: return tr_key_default("tile.sandStone.default.name", "Sandstone");
         }
     }
-    if (st->id == BLOCK_TALL_GRASS) return (st->damage == 2) ? tr_key_default("tile.tallgrass.fern.name", "Fern") : tr_key_default("tile.tallgrass.grass.name", "Grass");
+    if (st->id == BLOCK_TALL_GRASS) {
+        if (st->damage == 1) return tr_key_default("tile.tallgrass.grass.name", "Grass");
+        if (st->damage == 2) return tr_key_default("tile.tallgrass.fern.name", "Fern");
+        return tr_key_default("tile.tallgrass.shrub.name", "Shrub");
+    }
     {
         const char *fallback = item_display_name(st->id);
         const char *key = item_display_translation_key(st->id);

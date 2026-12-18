@@ -909,7 +909,14 @@ static void draw_source_clouds(void) {
 }
 
 
-static void setup_world_projection(void) {
+static double player_projection_fov(int hand) {
+    if (hand) return 70.0;
+    double fov = (double)g_opts.fov * player_fov_multiplier_125();
+    if (flat_player_head_in_water()) fov *= 60.0 / 70.0;
+    return fmax(30.0, fmin(170.0, fov));
+}
+
+static void setup_player_projection(int hand) {
     int viewport_w = g_render_w;
     int viewport_h = g_render_h;
 #if defined(PEX_PLATFORM_ANDROID) || defined(PEX_PLATFORM_ANDROID_TV)
@@ -930,14 +937,15 @@ static void setup_world_projection(void) {
     {
         float far_plane = current_render_distance_blocks() + 64.0f;
         if (far_plane < 1024.0f) far_plane = 1024.0f; /* clouds are independent from terrain distance */
-        double fov = (double)g_opts.fov * (double)player_fov_multiplier_125();
-        if (flat_player_head_in_water()) fov = fov * 60.0 / 70.0;
-        if (fov < 30.0) fov = 30.0;
-        if (fov > 170.0) fov = 170.0;
+        double fov = player_projection_fov(hand);
         gluPerspective(fov, (double)aspect, 0.05, (double)far_plane);
     }
     glMatrixMode(GL_MODELVIEW);
     glLoadIdentity();
+}
+
+static void setup_world_projection(void) {
+    setup_player_projection(0);
 }
 
 static void apply_view_bobbing(float partial) {
@@ -3821,7 +3829,7 @@ static void draw_world_block_id(int id, float x, float y, float z) {
     else if (id == BLOCK_CHEST) draw_chest_block(x, y, z);
     else if (id == BLOCK_SNOW_LAYER) draw_snow_layer_block(x, y, z);
     else if (block_uses_cross_plant_model(id)) draw_cross_plant_block(id, x, y, z);
-    else if (id >= 1 && id <= 91) draw_generic_world_block_model(id, x, y, z);
+    else if (id >= 1 && id <= BLOCK_REDSTONE_LAMP_ON) draw_generic_world_block_model(id, x, y, z);
 }
 
 typedef struct BlockBounds {
@@ -4127,6 +4135,10 @@ static int world_block_item_tile(int id) {
     }
 }
 
+static int item_block_tile_for_stack(const ItemStack *st);
+static void draw_inventory_cuboid_model(int id, int meta, float bx, float by, float bz,
+    float x0, float y0, float z0, float x1, float y1, float z1);
+static void draw_chest_item(float x, float y, float z);
 static void draw_block_item_model(int id, float x, float y, float z);
 static void draw_block_item_model_with_meta(int id, int meta, float x, float y, float z);
 
@@ -4221,7 +4233,7 @@ static void draw_dropped_flat_stack_125(const ItemStack *st, int terrain_icon) {
     if (!st || stack_empty(st)) return;
     if (terrain_icon) {
         dropped_item_set_rgb(java125_item_block_tint(st));
-        draw_dropped_terrain_sprite(world_block_item_tile(st->id));
+        draw_dropped_terrain_sprite(item_block_tile_for_stack(st));
         glColor4f(1,1,1,1);
         return;
     }
@@ -4582,19 +4594,15 @@ static void draw_pickup_fx_items(void) {
         entity_item_light_prepare(x, y + 0.5f, z);
         glPushMatrix();
         glTranslatef(x, y, z);
-        glRotatef((((float)fx->age + g_frame_partial) / 20.0f + fx->rot) * 57.29578f, 0.0f, 1.0f, 0.0f);
         if (render_item_as_block_id(fx->stack.id) && tex_terrain.id) {
+            glRotatef((((float)fx->age + g_frame_partial) / 20.0f + fx->rot) * 57.29578f, 0.0f, 1.0f, 0.0f);
             glScalef(0.25f, 0.25f, 0.25f);
             glBindTexture(GL_TEXTURE_2D, tex_terrain.id);
             draw_block_item_model_with_meta(fx->stack.id, fx->stack.damage, -0.5f, -0.5f, -0.5f);
-        } else if (world_item_is_block_id(fx->stack.id) && tex_terrain.id) {
+        } else {
             glRotatef(180.0f - yaw, 0.0f, 1.0f, 0.0f);
             glScalef(0.5f, 0.5f, 0.5f);
-            draw_dropped_terrain_sprite(world_block_item_tile(fx->stack.id));
-        } else if (tex_items.id) {
-            glRotatef(180.0f - yaw, 0.0f, 1.0f, 0.0f);
-            glScalef(0.5f, 0.5f, 0.5f);
-            draw_dropped_item_sprite(item_icon_tile(fx->stack.id));
+            draw_dropped_flat_stack_125(&fx->stack, world_item_is_block_id(fx->stack.id));
         }
         glPopMatrix();
     }
@@ -4707,7 +4715,8 @@ static void emit_cross_plant_block_float(int id, float x, float y, float z) {
     g_world_light_z = bz;
 
     float u0, v0, u1, v1;
-    terrain_tile_uv(cross_plant_tile_for_block_meta(id, flat_get_meta(bx, by, bz)), &u0, &v0, &u1, &v1);
+    int plant_meta = flat_get_meta(bx, by, bz);
+    terrain_tile_uv(cross_plant_tile_for_block_meta(id, plant_meta), &u0, &v0, &u1, &v1);
     if (id == BLOCK_YELLOW_FLOWER || id == BLOCK_RED_ROSE || id == BLOCK_CROPS) {
         /* The rose texture has empty pixels at the top of the tile.  Crop that
            transparent cap for the world model so flowers do not look buried
@@ -4724,7 +4733,7 @@ static void emit_cross_plant_block_float(int id, float x, float y, float z) {
        Java tints them with the biome grass color at render time.  Without this
        pass they show up as the gray "paper" plants visible in snowy/tundra
        screenshots. */
-    if (id == BLOCK_TALL_GRASS) world_set_color_shade(java_grass_color_at(bx, bz), 1.0f);
+    if (id == BLOCK_TALL_GRASS && plant_meta != 0) world_set_color_shade(java_grass_color_at(bx, bz), 1.0f);
     else if (id == BLOCK_REEDS || id == BLOCK_SAPLING) world_set_color_shade(java_foliage_color_at(bx, bz), 1.0f);
     else world_set_shade(1.0f);
     world_tex_vertex(x0, y1, z0, u0, v0);
@@ -4785,6 +4794,7 @@ static int flat_face_exposed_for_block(int id, int x, int y, int z, int face) {
        faces between water blocks; otherwise oceans become stacks of internal
        opaque quads and look broken from underwater. */
     if (block_is_liquid(id)) {
+        if (block_is_water(id) && n == BLOCK_ICE) return 0;
         if (block_is_liquid(n)) return 0;
         return !block_occludes_render_face(n);
     }
@@ -4803,6 +4813,7 @@ static int flat_face_exposed(int x, int y, int z, int face) {
 
 static int liquid_face_exposed(int x, int y, int z, int face) {
     int n = neighbor_for_face(x, y, z, face);
+    if (n == BLOCK_ICE && block_is_water(flat_get_block(x, y, z))) return 0;
     if (block_is_liquid(n)) return 0;
     return !block_occludes_render_face(n);
 }
@@ -5431,7 +5442,7 @@ static void world_face_style_at(int id, int x, int y, int z, int face, int *tile
             *tile = tile_idx;
             if (id == BLOCK_LEAVES) world_set_color_shade(java_foliage_color_for_meta_at(x, z, meta), shade);
             else if (id == BLOCK_VINE) world_set_color_shade(java_foliage_color_at(x, z), shade);
-            else if (id == BLOCK_TALL_GRASS || id == BLOCK_MYCELIUM) world_set_color_shade(java_grass_color_at(x, z), shade);
+            else if (id == BLOCK_TALL_GRASS) world_set_color_shade(java_grass_color_at(x, z), shade);
             else world_set_shade(shade);
             return;
         }
@@ -5758,12 +5769,6 @@ static void emit_world_block_face(int id, int x, int y, int z, int face) {
     emit_world_block_face_at(id, x, y, z, face);
 }
 
-static void emit_ice_faces(int x, int y, int z) {
-    for (int face = 0; face < 6; ++face)
-        if (flat_face_exposed_for_block(BLOCK_ICE, x, y, z, face))
-            emit_world_block_face(BLOCK_ICE, x, y, z, face);
-}
-
 static void draw_world_block_face(int id, int x, int y, int z, int face) {
     glBegin(GL_QUADS);
     emit_world_block_face(id, x, y, z, face);
@@ -5859,7 +5864,7 @@ static void emit_cuboid_block_faces_lit(int id, float x0, float y0, float z0, fl
             tile = tile_idx;
             if (id == BLOCK_LEAVES) world_set_color_shade(java_foliage_color_for_meta_at(g_world_style_x, g_world_style_z, meta), shade);
             else if (id == BLOCK_VINE) world_set_color_shade(java_foliage_color_at(g_world_style_x, g_world_style_z), shade);
-            else if (id == BLOCK_TALL_GRASS || id == BLOCK_MYCELIUM) world_set_color_shade(java_grass_color_at(g_world_style_x, g_world_style_z), shade);
+            else if (id == BLOCK_TALL_GRASS) world_set_color_shade(java_grass_color_at(g_world_style_x, g_world_style_z), shade);
             else world_set_shade(shade);
         } else {
             world_face_style(id, face, &tile);
@@ -5939,7 +5944,8 @@ static void draw_block_item_model_with_meta(int id, int meta, float x, float y, 
     /* Wool is a damageable block item: its ItemStack damage is the color
        metadata.  Rendering it as metadata zero made every held stack use the
        port's default black wool texture. */
-    if (id == BLOCK_WOOL) {
+    if (id == BLOCK_WOOL || id == BLOCK_STONE_BRICK || id == BLOCK_PLANKS ||
+        id == BLOCK_LOG || id == BLOCK_SANDSTONE || id == BLOCK_MYCELIUM) {
         draw_cuboid_model_for_block_meta(id, meta & 15, x, y, z, 0, 0, 0, 1, 1, 1);
         goto done;
     }
@@ -5950,7 +5956,7 @@ static void draw_block_item_model_with_meta(int id, int meta, float x, float y, 
         goto done;
     }
     if (id == BLOCK_SLAB) {
-        draw_cuboid_model_for_block(id, x, y, z, 0, 0, 0, 1, 0.5f, 1);
+        draw_cuboid_model_for_block_meta(id, meta, x, y, z, 0, 0, 0, 1, 0.5f, 1);
         goto done;
     }
     if (id == BLOCK_SNOW_LAYER) {
@@ -5969,11 +5975,23 @@ static void draw_block_item_model_with_meta(int id, int meta, float x, float y, 
         draw_cuboid_model_for_block(id, x, y, z, 1.0f/16.0f, 0, 1.0f/16.0f, 15.0f/16.0f, 1, 15.0f/16.0f);
         goto done;
     }
-    if (id == BLOCK_CHEST) {
-        draw_chest_block(x, y, z);
+    if (id == BLOCK_GLASS || id == BLOCK_ICE) {
+        /* Use outward-facing quads so the rear border cannot show through. */
+        glEnable(GL_CULL_FACE);
+        glEnable(GL_ALPHA_TEST);
+        glAlphaFunc(GL_GREATER, 0.1f);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        draw_inventory_cuboid_model(id, meta, x,y,z, 0,0,0,1,1,1);
+        glDisable(GL_ALPHA_TEST);
+        glDisable(GL_BLEND);
         goto done;
     }
-    if (id == BLOCK_FENCE) {
+    if (id == BLOCK_CHEST) {
+        draw_chest_item(x, y, z);
+        goto done;
+    }
+    if (id == BLOCK_FENCE || id == BLOCK_NETHER_BRICK_FENCE) {
         glBegin(GL_QUADS);
         emit_block_cuboid_faces(id, x, y, z, 0.375f, 0.0f, 0.375f, 0.625f, 1.0f, 0.625f);
         emit_block_cuboid_faces(id, x, y, z, 0.0f, 0.35f, 0.4375f, 1.0f, 0.55f, 0.5625f);
@@ -5983,11 +6001,17 @@ static void draw_block_item_model_with_meta(int id, int meta, float x, float y, 
         glEnd();
         goto done;
     }
-    if (id == BLOCK_WOOD_STAIRS || id == BLOCK_COBBLE_STAIRS) {
+    if (id == BLOCK_WOOD_STAIRS || id == BLOCK_COBBLE_STAIRS || id == BLOCK_BRICK_STAIRS ||
+        id == BLOCK_STONE_BRICK_STAIRS || id == BLOCK_NETHER_BRICK_STAIRS) {
         glBegin(GL_QUADS);
         emit_block_cuboid_faces(id, x, y, z, 0.0f, 0.0f, 0.0f, 1.0f, 0.5f, 1.0f);
         emit_block_cuboid_faces(id, x, y, z, 0.5f, 0.5f, 0.0f, 1.0f, 1.0f, 1.0f);
         glEnd();
+        goto done;
+    }
+    if (id == BLOCK_END_PORTAL_FRAME || id == BLOCK_ENCHANTMENT_TABLE) {
+        float height = id == BLOCK_END_PORTAL_FRAME ? 13.0f / 16.0f : 0.75f;
+        draw_cuboid_model_for_block_meta(id, meta, x, y, z, 0, 0, 0, 1, height, 1);
         goto done;
     }
     draw_world_block_id(id, x, y, z);
@@ -6064,8 +6088,8 @@ static void draw_entity_chest_model(Texture *tex, float x0, float y0, float z0, 
     draw_entity_chest_box(tex, x0, y0 + 9.0f / 16.0f, z0, x1, y0 + 14.0f / 16.0f, z1, model_w, 5, model_d, 0, 0, axis_x);
     float cx0 = (x0 + x1) * 0.5f - 1.0f / 16.0f;
     float cx1 = (x0 + x1) * 0.5f + 1.0f / 16.0f;
-    float kz0 = axis_x ? (z1 - 1.0f / 16.0f) : ((z0 + z1) * 0.5f - 1.0f / 32.0f);
-    float kz1 = axis_x ? z1 : ((z0 + z1) * 0.5f + 1.0f / 32.0f);
+    float kz0 = axis_x ? z1 : ((z0 + z1) * 0.5f - 1.0f / 32.0f);
+    float kz1 = axis_x ? (z1 + 1.0f / 16.0f) : ((z0 + z1) * 0.5f + 1.0f / 32.0f);
     float kx0 = axis_x ? cx0 : (x1 - 1.0f / 16.0f);
     float kx1 = axis_x ? cx1 : x1;
     draw_entity_chest_box(tex, kx0, y0 + 7.0f / 16.0f, kz0, kx1, y0 + 11.0f / 16.0f, kz1, 2, 4, 1, 0, 0, axis_x);
@@ -6073,6 +6097,17 @@ static void draw_entity_chest_model(Texture *tex, float x0, float y0, float z0, 
     glDisable(GL_ALPHA_TEST);
     glBindTexture(GL_TEXTURE_2D, tex_terrain.id);
     glColor4f(1,1,1,1);
+}
+
+static void draw_chest_item(float x, float y, float z) {
+    glDisable(GL_CULL_FACE);
+    if (!tex_chest_entity.id) {
+        draw_chest_block(x,y,z);
+        return;
+    }
+    const float inset = 1.0f / 16.0f;
+    draw_entity_chest_model(&tex_chest_entity, x+inset, y, z+inset,
+                            x+1-inset, z+1-inset, 0, 1);
 }
 
 static void emit_chest_face_tile_world(float x0, float y0, float z0, float x1, float y1, float z1, int face, int tile) {
@@ -6317,16 +6352,9 @@ static int torch_tile_for_id(int id) {
 
 static void emit_torch_at_angle(int id, double x, double y, double z, double ax, double az) {
     int tile = torch_tile_for_id(id);
-    float tw = tex_terrain.w ? (float)tex_terrain.w : 256.0f;
-    float th = tex_terrain.h ? (float)tex_terrain.h : 256.0f;
-    float u0 = (float)((tile & 15) << 4) / tw;
-    float v0 = (float)(tile & 240) / th;
-    float u1 = (float)(((tile & 15) << 4) + 15.99f) / tw;
-    float v1 = (float)((tile & 240) + 15.99f) / th;
-    float cu0 = u0 + 7.0f / tw;
-    float cv0 = v0 + 6.0f / th;
-    float cu1 = u0 + 9.0f / tw;
-    float cv1 = v0 + 8.0f / th;
+    float u0,v0,u1,v1,cu0,cv0,cu1,cv1;
+    terrain_tile_uv(tile, &u0,&v0,&u1,&v1);
+    terrain_tile_uv_subrect(tile, 7/16.f,6/16.f,9/16.f,8/16.f, &cu0,&cv0,&cu1,&cv1);
 
     x += 0.5;
     z += 0.5;
@@ -6784,6 +6812,31 @@ static float liquid_corner_height(int x, int y, int z, int is_water) {
 }
 
 
+/* Only the exposed rim separates air from ice at a shoreline. Drawing both
+   full-height sides here stacks translucent quads inside the lake. */
+static void emit_ice_faces(int x, int y, int z) {
+    static const int ends[4][4] = {{1,0,0,0},{0,1,1,1},{0,0,0,1},{1,1,1,0}};
+    for (int face = 0; face < 6; ++face) {
+        if (!flat_face_exposed_for_block(BLOCK_ICE, x, y, z, face)) continue;
+        if (face < 2 || !block_is_water(neighbor_for_face(x, y, z, face))) {
+            emit_world_block_face(BLOCK_ICE, x, y, z, face);
+            continue;
+        }
+        const int *e = ends[face - 2];
+        int ax = x + e[0], az = z + e[1], bx = x + e[2], bz = z + e[3];
+        float a = liquid_corner_height(ax, y, az, 1), b = liquid_corner_height(bx, y, bz, 1);
+        if (a >= 1 && b >= 1) continue;
+        float u0,v0,u1,v1;
+        terrain_tile_uv(67, &u0, &v0, &u1, &v1);
+        world_light_set_pos_for_face(x, y, z, face);
+        world_set_shade(world_face_base_shade(face));
+        world_tex_vertex(ax,y+1,az,u0,v0);
+        world_tex_vertex(bx,y+1,bz,u1,v0);
+        world_tex_vertex(bx,y+b,bz,u1,v0+(1-b)*(v1-v0));
+        world_tex_vertex(ax,y+a,az,u0,v0+(1-a)*(v1-v0));
+    }
+}
+
 static float liquid_flow_angle_at(int x, int y, int z, int is_water) {
     float vx = 0.0f, vy = 0.0f, vz = 0.0f;
     (void)vy;
@@ -6930,7 +6983,7 @@ static void draw_liquid_block(int id, float x, float y, float z) {
 
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glDepthMask(GL_FALSE);
+    glDepthMask(is_water ? GL_FALSE : GL_TRUE);
     world_style_set_pos(ix, iy, iz);
 
     if (liquid_face_exposed(ix, iy, iz, 1)) {
@@ -7053,7 +7106,8 @@ static void rebuild_flat_chunk_list(int cx, int cz) {
                     emit_snow_layer_block(x, y, z);
                     continue;
                 }
-                if (block_is_liquid(id)) {
+                if (block_is_lava(id)) { chunk_has_cutout = 1; continue; }
+                if (block_is_water(id)) {
                     if (flat_separate_liquid_pass_enabled()) { chunk_has_liquid = 1; continue; }
                     /* Non-Android Fast: opaque full-cube water/lava. */
                 }
@@ -7097,6 +7151,7 @@ static void rebuild_flat_chunk_list(int cx, int cz) {
                 for (int x = x0; x <= x1; x++) {
                     int id = flat_get_block(x, y, z);
                     if (!id) continue;
+                    if (block_is_lava(id)) { emit_liquid_block_faces(id, x, y, z); continue; }
                     if (block_uses_cross_plant_model(id)) {
                         emit_cross_plant_block(id, x, y, z);
                         if (stivufine_better_snow_cross_target(id)) emit_better_snow_overlay_if(x, y, z, 2.0f / 16.0f);
@@ -7130,7 +7185,7 @@ static void rebuild_flat_chunk_list(int cx, int cz) {
                 for (int x = x0; x <= x1; x++) {
                     int id = flat_get_block(x, y, z);
                     if (id == BLOCK_ICE) emit_ice_faces(x, y, z);
-                    else if (block_is_liquid(id)) emit_liquid_block_faces(id, x, y, z);
+                    else if (block_is_water(id)) emit_liquid_block_faces(id, x, y, z);
                 }
             }
         }
@@ -7318,6 +7373,7 @@ static void rebuild_flat_section_mesh(int sy, int cx, int cz) {
                 if (((x - x0) & 3) == 0 && async_section_mesh_cancel_requested()) { cancelled = 1; break; }
                 int id = flat_get_block(x, y, z);
                 if (!id) continue;
+                if (block_is_lava(id)) { has_cutout = 1; continue; }
                 if (id == BLOCK_ICE || id == BLOCK_PORTAL || id == BLOCK_END_PORTAL) { has1 = 1; continue; }
                 if (block_is_liquid(id)) { if (flat_separate_liquid_pass_enabled()) { has1 = 1; continue; } }
                 if (id == BLOCK_GLASS || id == BLOCK_SNOW_LAYER) { has_alpha_texture = 1; continue; }
@@ -7385,6 +7441,7 @@ static void rebuild_flat_section_mesh(int sy, int cx, int cz) {
                     if (block_uses_special_model(id) && id != BLOCK_PORTAL && id != BLOCK_END_PORTAL) {
                         draw_special_block_model(id, x, y, z); has0 = 1; continue;
                     }
+                    if (block_is_lava(id)) { emit_liquid_block_faces(id, x, y, z); has0 = 1; continue; }
                     if (block_uses_cross_plant_model(id)) {
                         emit_cross_plant_block(id, x, y, z);
                         if (stivufine_better_snow_cross_target(id)) emit_better_snow_overlay_if(x, y, z, 2.0f / 16.0f);
@@ -7419,7 +7476,7 @@ static void rebuild_flat_section_mesh(int sy, int cx, int cz) {
                     int id = flat_get_block(x, y, z);
                     if (id == BLOCK_ICE) {
                         emit_ice_faces(x, y, z);
-                    } else if (block_is_liquid(id)) {
+                    } else if (block_is_water(id)) {
                         if (flat_separate_liquid_pass_enabled()) emit_liquid_block_faces(id, x, y, z);
                     } else if (id == BLOCK_PORTAL || id == BLOCK_END_PORTAL) {
                         draw_special_block_model(id, x, y, z);
@@ -7492,6 +7549,7 @@ static void rebuild_flat_section_list(int sy, int cx, int cz) {
             for (int x = x0; x <= x1; x++) {
                 int id = flat_get_block(x, y, z);
                 if (!id) continue;
+                if (block_is_lava(id)) { has_cutout = 1; continue; }
                 if (id == BLOCK_ICE || id == BLOCK_PORTAL || id == BLOCK_END_PORTAL) { has1 = 1; continue; }
                 if (id == BLOCK_SNOW_LAYER) {
                     emit_snow_layer_block(x, y, z);
@@ -7539,6 +7597,7 @@ static void rebuild_flat_section_list(int sy, int cx, int cz) {
                 for (int x = x0; x <= x1; x++) {
                     int id = flat_get_block(x, y, z);
                     if (!id) continue;
+                    if (block_is_lava(id)) { emit_liquid_block_faces(id, x, y, z); has0 = 1; continue; }
                     if (block_uses_cross_plant_model(id)) { emit_cross_plant_block(id, x, y, z); if (stivufine_better_snow_cross_target(id)) emit_better_snow_overlay_if(x, y, z, 2.0f / 16.0f); has0 = 1; continue; }
                     if (id == BLOCK_GLASS || (id == BLOCK_LEAVES && flat_fancy_cutout_terrain_enabled())) {
                         for (int face = 0; face < 6; face++) {
@@ -7567,7 +7626,7 @@ static void rebuild_flat_section_list(int sy, int cx, int cz) {
             for (int z = z0; z <= z1; z++) {
                 for (int x = x0; x <= x1; x++) {
                     int id = flat_get_block(x, y, z);
-                    if (id == BLOCK_ICE || (block_is_liquid(id) && flat_separate_liquid_pass_enabled())) {
+                    if (id == BLOCK_ICE || (block_is_water(id) && flat_separate_liquid_pass_enabled())) {
                         if (!liquid_active) {
                             glBegin(GL_QUADS);
                             liquid_active = 1;
@@ -10790,12 +10849,9 @@ static void draw_item3d_from_texture(Texture *atlas, int tile) {
        The atlas is parameterized so block items that Java renders from
        terrain.png, such as ladders, do not accidentally use gui/items.png. */
     if (!atlas || !atlas->id) return;
-    float tw = atlas->w ? (float)atlas->w : 256.0f;
-    float th = atlas->h ? (float)atlas->h : 256.0f;
-    float u0 = (float)((tile & 15) * 16 + 0.0f) / tw;
-    float u1 = (float)((tile & 15) * 16 + 15.99f) / tw;
-    float v0 = (float)((tile >> 4) * 16 + 0.0f) / th;
-    float v1 = (float)((tile >> 4) * 16 + 15.99f) / th;
+    float u0,v0,u1,v1;
+    if (atlas == &tex_terrain) terrain_tile_uv(tile, &u0,&v0,&u1,&v1);
+    else item_tile_uv(tile, &u0,&v0,&u1,&v1);
     float w = 1.0f;
     float depth = 0.0625f;
 
@@ -10827,7 +10883,7 @@ static void draw_item3d_from_texture(Texture *atlas, int tile) {
     glBegin(GL_QUADS);
     for (int i = 0; i < 16; i++) {
         float a = (float)i / 16.0f;
-        float uu = u1 + (u0 - u1) * a - 0.001953125f;
+        float uu = u1 + (u0 - u1) * (a + 0.5f / 16.0f);
         float x = w * a;
         glTexCoord2f(uu, v1); glVertex3f(x, 0.0f, -depth);
         glTexCoord2f(uu, v1); glVertex3f(x, 0.0f, 0.0f);
@@ -10836,7 +10892,7 @@ static void draw_item3d_from_texture(Texture *atlas, int tile) {
     }
     for (int i = 0; i < 16; i++) {
         float a = (float)i / 16.0f;
-        float uu = u1 + (u0 - u1) * a - 0.001953125f;
+        float uu = u1 + (u0 - u1) * (a + 0.5f / 16.0f);
         float x = w * a + 0.0625f;
         glTexCoord2f(uu, v0); glVertex3f(x, 1.0f, -depth);
         glTexCoord2f(uu, v0); glVertex3f(x, 1.0f, 0.0f);
@@ -10845,7 +10901,7 @@ static void draw_item3d_from_texture(Texture *atlas, int tile) {
     }
     for (int i = 0; i < 16; i++) {
         float a = (float)i / 16.0f;
-        float vv = v1 + (v0 - v1) * a - 0.001953125f;
+        float vv = v1 + (v0 - v1) * (a + 0.5f / 16.0f);
         float y = w * a + 0.0625f;
         glTexCoord2f(u1, vv); glVertex3f(0.0f, y, 0.0f);
         glTexCoord2f(u0, vv); glVertex3f(w,    y, 0.0f);
@@ -10854,7 +10910,7 @@ static void draw_item3d_from_texture(Texture *atlas, int tile) {
     }
     for (int i = 0; i < 16; i++) {
         float a = (float)i / 16.0f;
-        float vv = v1 + (v0 - v1) * a - 0.001953125f;
+        float vv = v1 + (v0 - v1) * (a + 0.5f / 16.0f);
         float y = w * a;
         glTexCoord2f(u0, vv); glVertex3f(w,    y, 0.0f);
         glTexCoord2f(u1, vv); glVertex3f(0.0f, y, 0.0f);
@@ -10874,7 +10930,7 @@ static void draw_first_person_hand(void) {
     Texture *local_skin = pex_java47_local_skin_texture();
     if (!local_skin || !local_skin->id) return;
 
-    setup_world_projection();
+    setup_player_projection(1);
     glClear(GL_DEPTH_BUFFER_BIT);
     glMatrixMode(GL_MODELVIEW);
     glLoadIdentity();
@@ -10945,7 +11001,7 @@ static void draw_first_person_hand(void) {
         draw_block_item_model_with_meta(held->id, held->damage, -0.5f, -0.5f, -0.5f);
         glPopMatrix();
     } else if (!stack_empty(held) && world_item_is_block_id(held->id) && tex_terrain.id) {
-        int tile = world_block_item_tile(held->id);
+        int tile = item_block_tile_for_stack(held);
         glPushMatrix();
         glTranslatef(0.0f, -0.6f * (1.0f - equip), 0.0f);
         float s = 0.8f;
@@ -10959,7 +11015,18 @@ static void draw_first_person_hand(void) {
         glRotatef(-swing_sqrt_sin * 20.0f, 0.0f, 0.0f, 1.0f);
         glRotatef(-swing_sqrt_sin * 80.0f, 1.0f, 0.0f, 0.0f);
         glScalef(0.40f, 0.40f, 0.40f);
-        draw_item3d_from_texture(&tex_terrain, tile);
+        if (block_is_torch_id(held->id)) {
+            glBindTexture(GL_TEXTURE_2D, tex_terrain.id);
+            glScalef(1.45f, 1.45f, 1.45f);
+            glRotatef(-20.0f, 0,0,1);
+            g_force_fullbright_item_model++;
+            glBegin(GL_QUADS);
+            emit_torch_at_angle(held->id, -0.5, -0.18, -0.5, 0, 0);
+            glEnd();
+            g_force_fullbright_item_model--;
+        } else {
+            draw_item3d_from_texture(&tex_terrain, tile);
+        }
         glPopMatrix();
     } else if (!stack_empty(held) && tex_items.id) {
         /* Non-block first-person item branch, using uploaded source lk.java

@@ -522,6 +522,43 @@ static int flat_player_try_step_move(float nx, float base_y, float nz) {
 }
 
 
+/* Sweep in short segments so a fast fall cannot skip the floor. Resolve
+   only the blocked segment, keeping the free part of the final tick. */
+static void move_player_vertical_local(void) {
+    float dy = g_player_motion_y;
+    int steps = (int)ceilf(fabsf(dy) / 0.5f);
+    float start = g_player_y;
+    g_player_on_ground = g_player_server_on_ground = 0;
+    for (int i = 1; i <= steps; ++i) {
+        float target = start + dy * ((float)i / steps);
+        if (!flat_player_aabb_collides(g_player_x, target, g_player_z)) {
+            g_player_y = target;
+            continue;
+        }
+        float free_y = g_player_y, blocked_y = target;
+        for (int j = 0; j < 12 && fabsf(blocked_y - free_y) > 0.0002f; ++j) {
+            float mid = (free_y + blocked_y) * 0.5f;
+            if (flat_player_aabb_collides(g_player_x, mid, g_player_z)) blocked_y = mid;
+            else free_y = mid;
+        }
+        /* The body collision box is inset by 0.001 at both ends. */
+        g_player_y = dy < 0 ? fminf(g_player_y, free_y + 0.001f)
+                            : fmaxf(g_player_y, free_y - 0.001f);
+        g_player_motion_y = 0;
+        g_player_on_ground = g_player_server_on_ground = dy < 0;
+        return;
+    }
+    if (dy <= 0 && flat_player_aabb_collides(g_player_x, g_player_y - 0.002f, g_player_z))
+        g_player_on_ground = g_player_server_on_ground = 1;
+}
+
+static float player_ground_drag(void) {
+    if (!g_player_on_ground) return 0.91f;
+    int y = (int)floorf(g_player_y - 1.62f + 0.001f) - 1;
+    int below = flat_get_block((int)floorf(g_player_x), y, (int)floorf(g_player_z));
+    return block_slipperiness_for_item(below) * 0.91f;
+}
+
 static int g_java47_jump_ticks = 0;
 
 typedef struct Java47AABB {
@@ -1289,21 +1326,8 @@ static void ingame_tick(void) {
         player_add_exhaustion(g_player_sprinting ? 0.8f : 0.2f);
     }
 
-    /* Vanilla computes both movement acceleration and this tick's horizontal
-       drag from the onGround state that existed before moveEntity(). The second
-       slipperiness lookup in EntityLivingBase also happens before moveEntity,
-       even though the multiplication is applied afterward. Using the
-       post-collision state makes takeoff ticks use 0.91 air drag (far too fast)
-       and landing ticks use ground drag (far too slow), which strict movement
-       checks identify as an invalid jump curve. */
-    float java_ground_friction_before = 0.91f;
-    if (g_mp_join_backend == PEX_MP_JOIN_BACKEND_JAVA_PROTOCOL_47JE && g_player_on_ground) {
-        int below = flat_get_block((int)floorf(g_player_x),
-                                   (int)floorf(g_player_y - 1.62f) - 1,
-                                   (int)floorf(g_player_z));
-        java_ground_friction_before = block_slipperiness_for_item(below) * 0.91f;
-        if (java_ground_friction_before < 0.05f) java_ground_friction_before = 0.54600006f;
-    }
+    /* Use the same support block for acceleration and drag through takeoff. */
+    float ground_drag = player_ground_drag();
 
     if (g_mp_join_backend == PEX_MP_JOIN_BACKEND_JAVA_PROTOCOL_47JE) {
         /* EntityLivingBase.onLivingUpdate applies this after MovementInput has
@@ -1316,15 +1340,8 @@ static void ingame_tick(void) {
     if (input_len >= 0.01f) {
         if (input_len < 1.0f) input_len = 1.0f;
         float accel = g_creative_flying ? 0.05f : (in_water ? 0.02f : (in_lava ? 0.02f : (g_player_on_ground ? 0.1f : 0.02f)));
-        if (g_mp_join_backend == PEX_MP_JOIN_BACKEND_JAVA_PROTOCOL_47JE &&
-            g_player_on_ground && !g_creative_flying && !in_water && !in_lava && !in_ladder) {
-            /* EntityLivingBase.moveEntityWithHeading:
-               0.16277136 / (slipperiness * 0.91)^3.  This is especially
-               important on ice; using ordinary-ground acceleration there
-               looks like speed movement to anti-cheat. */
-            float f = java_ground_friction_before;
-            accel *= 0.16277136f / (f * f * f);
-        }
+        if (g_player_on_ground && !g_creative_flying && !in_water && !in_lava && !in_ladder)
+            accel *= 0.16277136f / (ground_drag * ground_drag * ground_drag);
         if (g_player_sprinting && !g_creative_flying && !in_water && !in_lava && !in_ladder) accel *= 1.3f;
         if (!g_creative_flying && !in_water && !in_lava && !in_ladder) {
             if (g_mp_join_backend == PEX_MP_JOIN_BACKEND_JAVA_PROTOCOL_47JE) {
@@ -1352,7 +1369,6 @@ static void ingame_tick(void) {
         g_player_motion_z += forward * cy + strafe * sy;
     }
 
-    float previous_motion_y = g_player_motion_y;
     int java_delayed_gravity =
         g_mp_join_backend == PEX_MP_JOIN_BACKEND_JAVA_PROTOCOL_47JE &&
         !g_creative_flying && !in_water && !in_lava;
@@ -1443,50 +1459,16 @@ static void ingame_tick(void) {
             g_player_on_ground = 0;
         }
 
-        float old_y = g_player_y;
-        g_player_on_ground = 0;
-        g_player_server_on_ground = 0;
-#if defined(PEX_PLATFORM_PSP)
-        (void)old_y;
-        {
-            float total_dy = g_player_motion_y;
-            int steps = (int)ceilf(fabsf(total_dy) / 0.25f);
-            if (steps < 1) steps = 1;
-            if (steps > 24) steps = 24;
-            float step_dy = total_dy / (float)steps;
-            for (int i = 0; i < steps; i++) {
-                float before_step_y = g_player_y;
-                g_player_y += step_dy;
-                if (flat_player_aabb_collides(g_player_x, g_player_y, g_player_z)) {
-                    g_player_y = before_step_y;
-                    if (total_dy < 0.0f) {
-                        g_player_on_ground = 1;
-                        g_player_server_on_ground = 1;
-                    }
-                    g_player_motion_y = 0.0f;
-                    break;
-                }
-            }
-        }
-#else
-        g_player_y += g_player_motion_y;
-        if (flat_player_aabb_collides(g_player_x, g_player_y, g_player_z)) {
-            g_player_y = old_y;
-            if (g_player_motion_y < 0.0f) {
-                g_player_on_ground = 1;
-                g_player_server_on_ground = 1;
-            }
-            g_player_motion_y = 0.0f;
-        }
-#endif
-        if (!g_player_on_ground &&
-            flat_player_aabb_collides(g_player_x, g_player_y - 0.05f, g_player_z)) {
-            g_player_on_ground = 1;
-            g_player_server_on_ground = 1;
-        }
+        move_player_vertical_local();
     }
 
     if (g_player_sprinting && g_player_collided_horiz) player_set_sprinting_125(0);
+
+    if (!in_water && !in_lava && !in_ladder && !g_creative_flying && g_player_y < g_player_prev_y) {
+        /* A fast fall can enter water and reach the bed in the same tick. */
+        if (flat_player_in_water() || flat_player_in_lava()) g_player_fall_distance = 0.0f;
+        else g_player_fall_distance += g_player_prev_y - g_player_y;
+    }
 
     /* Deobf EntityLiving.fall: damage is ceil(fallDistance - 3).  In
        multiplayer, only the server's health/status packets may apply damage. */
@@ -1502,8 +1484,6 @@ static void ingame_tick(void) {
             }
         }
         g_player_fall_distance = 0.0f;
-    } else if (previous_motion_y < 0.0f) {
-        g_player_fall_distance += -previous_motion_y;
     }
 
     if (!g_mp_connected && g_player_y < -64.0f) {
@@ -1543,15 +1523,8 @@ static void ingame_tick(void) {
         g_player_motion_z *= 0.50f;
     } else {
         g_player_motion_y *= 0.98f;
-        float friction = g_player_on_ground ? 0.54600006f : 0.91f;
-        if (g_mp_join_backend == PEX_MP_JOIN_BACKEND_JAVA_PROTOCOL_47JE) {
-            /* EntityLivingBase chooses f4 before moveEntity(). Therefore a
-               jump tick still receives the ground block's drag, while the
-               tick that lands still receives air drag. */
-            friction = java_ground_friction_before;
-        }
-        g_player_motion_x *= friction;
-        g_player_motion_z *= friction;
+        g_player_motion_x *= ground_drag;
+        g_player_motion_z *= ground_drag;
     }
 
     float dx = g_player_x - g_player_prev_x;
