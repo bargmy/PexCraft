@@ -8448,9 +8448,11 @@ static void passive_fast_box(int tex_x, int tex_y, float x, float y, float z,
     float u_top1 = (float)(tex_x + d + w);
     float v_top1 = (float)(tex_y + d);
     float u_bottom0 = (float)(tex_x + d + w);
-    float v_bottom0 = (float)(tex_y + 0);
+    /* The +Y cap runs from the bottom of its UV rectangle to the top.
+       On a quadruped the rotated torso puts this cap at the rear. */
+    float v_bottom0 = (float)(tex_y + d);
     float u_bottom1 = (float)(tex_x + d + w + w);
-    float v_bottom1 = (float)(tex_y + d);
+    float v_bottom1 = (float)tex_y;
     float u_front0 = (float)(tex_x + d);
     float v_front0 = (float)(tex_y + d);
     float u_front1 = (float)(tex_x + d + w);
