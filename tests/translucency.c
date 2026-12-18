@@ -1,0 +1,63 @@
+#define main pexcraft_main
+#include "../main_sdl2.c"
+#undef main
+#include <assert.h>
+
+/* Compare the two-sided ice mesh against the single visible face. Both
+   camera directions must agree regardless of how faces were queued. */
+static int sample_ice(int below, int both, int reverse) {
+    int cx = flat_local_chunk_x(0), cz = flat_local_chunk_z(0);
+    FlatRenderSectionRef ref = {cx, cz, 4, 0};
+    g_flat_world_chunk_generated[cz][cx] = g_flat_chunk_light_ready[cz][cx] = 1;
+    g_flat_chunk_world_cx[cz][cx] = g_flat_chunk_world_cz[cz][cx] = 0;
+    g_flat_section_valid[4][cz][cx] = 1;
+    g_flat_section_skip_pass[4][cz][cx][1] = 0;
+    FlatDirectMeshBuilder mesh;
+    flat_direct_begin(&mesh);
+    if (both && reverse) emit_world_block_face(BLOCK_ICE, 0, 64, 0, below);
+    emit_world_block_face(BLOCK_ICE, 0, 64, 0, !below);
+    if (both && !reverse) emit_world_block_face(BLOCK_ICE, 0, 64, 0, below);
+    flat_direct_end();
+    assert(flat_gl_cpu_mesh_install(4, cz, cx, 1, &mesh, 0, 1, g_flat_world_origin_x, g_flat_world_origin_z));
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
+    glRotatef(below ? -90 : 90, 1, 0, 0);
+    glTranslatef(-0.5f, -64.5f, -0.5f);
+    draw_translucent_sections_gl(&ref, 1, 1);
+    unsigned char rgba[4];
+    glReadPixels(16, 16, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    return rgba[0];
+}
+
+int main(void) {
+    assert(SDL_Init(SDL_INIT_VIDEO) == 0);
+    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
+    SDL_Window *window = SDL_CreateWindow("Ice test", 0, 0, 32, 32, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+    assert(window);
+    SDL_GLContext context = SDL_GL_CreateContext(window);
+    assert(context);
+    glViewport(0, 0, 32, 32);
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    glOrtho(-1, 1, -1, 1, -2, 2);
+    glGenTextures(1, &tex_terrain.id);
+    glBindTexture(GL_TEXTURE_2D, tex_terrain.id);
+    const unsigned char pixel[] = {255,255,255,128};
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    tex_terrain.w = tex_terrain.h = 256;
+    g_world_time = 6000;
+    for (int below = 0; below <= 1; ++below) {
+        int single = sample_ice(below, 0, 0);
+        int front_first = sample_ice(below, 1, 0);
+        int back_first = sample_ice(below, 1, 1);
+        fprintf(stderr, "Ice from %s, single %d, front first %d, back first %d\n",
+                below ? "below" : "above", single, front_first, back_first);
+        assert(single > 0 && single == front_first && single == back_first);
+    }
+    SDL_GL_DeleteContext(context);
+    SDL_DestroyWindow(window);
+    SDL_Quit();
+    return 0;
+}

@@ -9452,14 +9452,13 @@ static void draw_translucent_sections_gl_cpu(const FlatRenderSectionRef *refs, i
     glDepthFunc(GL_LEQUAL);
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glDepthMask(GL_FALSE);
+    glDepthMask(GL_TRUE);
 
     /* Liquid/portal geometry remains two-sided and is kept in back-to-front
        section order exactly as before. */
     flat_android_draw_static_group(refs, count, 1, 2, 0, 1, 1);
     flat_android_draw_cpu_fallbacks(refs, count, 1, 1);
 
-    glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
     glColor4f(1,1,1,1);
     return;
@@ -9474,7 +9473,7 @@ static void draw_translucent_sections_gl_cpu(const FlatRenderSectionRef *refs, i
     glDepthFunc(GL_LEQUAL);
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glDepthMask(GL_FALSE);
+    glDepthMask(GL_TRUE);
     glEnableClientState(GL_VERTEX_ARRAY);
     glEnableClientState(GL_TEXTURE_COORD_ARRAY);
     glEnableClientState(GL_COLOR_ARRAY);
@@ -9492,7 +9491,6 @@ static void draw_translucent_sections_gl_cpu(const FlatRenderSectionRef *refs, i
     glDisableClientState(GL_TEXTURE_COORD_ARRAY);
     glDisableClientState(GL_VERTEX_ARRAY);
     pex_gl_restore_shade_model(old_shade_model);
-    glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
     glColor4f(1,1,1,1);
 #endif
@@ -9520,17 +9518,16 @@ static void draw_flat_section_passes(const FlatRenderSectionRef *refs, int count
     glColor4f(1,1,1,1);
 }
 
-static void draw_translucent_sections(const FlatRenderSectionRef *refs, int count) {
-    if (!flat_separate_liquid_pass_enabled()) return;
-    if (flat_direct_backend()) { draw_translucent_sections_direct(refs, count); return; }
-    if (flat_async_section_mesh_enabled()) { draw_translucent_sections_gl_cpu(refs, count); return; }
+static void draw_translucent_section_lists(const FlatRenderSectionRef *refs, int count) {
     GLint old_shade_model = pex_gl_save_shade_model();
     pex_gl_shade_model_smooth();
     glDisable(GL_CULL_FACE);
     glDisable(GL_ALPHA_TEST);
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glDepthMask(GL_FALSE);
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LEQUAL);
+    glDepthMask(GL_TRUE);
     for (int i = count - 1; i >= 0; i--) {
         int cx = refs[i].cx, cz = refs[i].cz, sy = refs[i].sy;
         if (flat_chunk_light_ready(cx, cz) && g_flat_section_valid[sy][cz][cx] && !g_flat_section_skip_pass[sy][cz][cx][1] &&
@@ -9539,9 +9536,26 @@ static void draw_translucent_sections(const FlatRenderSectionRef *refs, int coun
         }
     }
     pex_gl_restore_shade_model(old_shade_model);
-    glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
     glColor4f(1,1,1,1);
+}
+
+static void draw_translucent_sections_gl(const FlatRenderSectionRef *refs, int count, int use_meshes) {
+    /* Resolve the nearest surface across all sections before blending. Ice
+       needs both faces for underwater views, but only one per sight line.
+       A per-section prepass still leaks far faces across chunk boundaries. */
+    for (int pass = 0; pass < 2; ++pass) {
+        GLboolean color = pass ? GL_TRUE : GL_FALSE;
+        glColorMask(color, color, color, color);
+        if (use_meshes) draw_translucent_sections_gl_cpu(refs, count);
+        else draw_translucent_section_lists(refs, count);
+    }
+}
+
+static void draw_translucent_sections(const FlatRenderSectionRef *refs, int count) {
+    if (!flat_separate_liquid_pass_enabled() || count <= 0) return;
+    if (flat_direct_backend()) { draw_translucent_sections_direct(refs, count); return; }
+    draw_translucent_sections_gl(refs, count, flat_async_section_mesh_enabled());
 }
 
 static void rebuild_flat_geometry(void) {
