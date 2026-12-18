@@ -166,6 +166,12 @@ int main(void) {
     g_prev_fov_modifier_hand = g_fov_modifier_hand = 1.1f;
     assert(player_projection_fov(1) == 70.0 && player_projection_fov(0) > 120);
     assert(block_item_is_3d(BLOCK_END_PORTAL_FRAME));
+    for (int face = 0; face < 6; ++face) {
+        assert(block_texture_resolve(BLOCK_NOTE_BLOCK, 0, face) == 74);
+        assert(block_texture_resolve(BLOCK_JUKEBOX, 0, face) == (face == 1 ? 75 : 74));
+    }
+    assert(block_item_tile_for_id(BLOCK_NOTE_BLOCK) == 74);
+    assert(dig_particle_tile_for_block(BLOCK_NOTE_BLOCK) == 74);
     ItemStack torch = make_stack(BLOCK_TORCH, 1, 0);
     assert(!render_item_as_block_id(torch.id) && item_block_tile_for_stack(&torch) == 80);
     assert(!render_item_as_block_id(BLOCK_REDSTONE_TORCH_ON));

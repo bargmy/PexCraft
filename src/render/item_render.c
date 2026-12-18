@@ -713,7 +713,7 @@ static int block_item_tile_for_id(int id) {
         case BLOCK_LAPIS_BLOCK: return 144;
         case BLOCK_DISPENSER: return 46;
         case BLOCK_SANDSTONE: return 192;
-        case BLOCK_NOTE_BLOCK: return 75;
+        case BLOCK_NOTE_BLOCK: return 74;
         case BLOCK_BED: return 134;
         case BLOCK_POWERED_RAIL: return 179;
         case BLOCK_DETECTOR_RAIL: return 195;

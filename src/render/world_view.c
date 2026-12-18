@@ -3076,6 +3076,7 @@ static int dig_particle_tile_for_block_face(int id, int face) {
     if (id == BLOCK_CACTUS) return (face == 1 ? 69 : (face == 0 ? 71 : 70));
     if (id == BLOCK_CLAY) return 72;
     if (id == BLOCK_REEDS) return 73;
+    if (id == BLOCK_NOTE_BLOCK) return 74;
     if (id == BLOCK_JUKEBOX) return (face == 1 ? 75 : 74);
     if (id == BLOCK_PUMPKIN || id == BLOCK_JACK_O_LANTERN) return (face == 1 || face == 0) ? 102 : (face == 3 ? 119 : 118);
     if (id == BLOCK_NETHERRACK) return 103;
@@ -4967,7 +4968,8 @@ static int block_texture_resolve(int block_id, int meta, int face) {
             if (meta == BLOCK_META_SANDSTONE_CHISELED) return 229;
             if (meta == BLOCK_META_SANDSTONE_SMOOTH) return 230;
             return 192;
-        case BLOCK_NOTE_BLOCK: return 75;
+        case BLOCK_NOTE_BLOCK: return 74;
+        case BLOCK_JUKEBOX: return face == 1 ? 75 : 74;
         case BLOCK_BED:
             if (face == 0) return 4;
             return (meta & 8) ? 134 : 135;
