@@ -42,6 +42,10 @@ static void get_app_memory_mb(unsigned long long *used_mb, unsigned long long *p
 
 
 static void draw_save_message(void) {
+    if (InterlockedCompareExchange(&g_save_failed, 0, 0)) {
+        draw_text("Save failed. Check disk space.", 8, g_gui_h - 16 - pex_xinput_hud_bottom_offset(), 0xff6666);
+        return;
+    }
     if (g_save_message_ticks <= 0) return;
     draw_text("Saving game...", 8, g_gui_h - 16 - pex_xinput_hud_bottom_offset(), 16777215);
 }

@@ -743,6 +743,8 @@ static void draw_title_screen(float partial) {
         if (PEX_BUILD_COMMIT_HASH[0])
             draw_text(PEX_BUILD_COMMIT_HASH, 2, g_gui_h - 20, 16777215);
     }
+    if (InterlockedCompareExchange(&g_save_failed, 0, 0))
+        draw_centered_text("A save failed. Check disk space.", g_gui_w / 2, 4, 0xff6666);
     draw_text(VERSION_TEXT, 2, g_gui_h - 10, 16777215);
     const char *copy = "Copyright to no one. This is for everyone!";
     draw_text(copy, g_gui_w - text_width(copy) - 2, g_gui_h - 10, 16777215);

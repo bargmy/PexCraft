@@ -4651,7 +4651,7 @@ static int block_occludes_render_face(int id) {
         id == BLOCK_LEVER || id == BLOCK_TORCH || id == BLOCK_REDSTONE_TORCH_OFF || id == BLOCK_REDSTONE_TORCH_ON ||
         id == BLOCK_WEB || id == BLOCK_LILY_PAD || id == BLOCK_END_PORTAL || id == BLOCK_END_PORTAL_FRAME || id == BLOCK_PORTAL) return 0;
     if (id == BLOCK_LEAVES) return flat_fancy_cutout_terrain_enabled() ? 0 : 1;
-    if (id == BLOCK_GLASS || id == BLOCK_SAPLING ||
+    if (id == BLOCK_GLASS || id == BLOCK_ICE || id == BLOCK_SAPLING ||
         id == BLOCK_YELLOW_FLOWER || id == BLOCK_RED_ROSE ||
         id == BLOCK_BROWN_MUSHROOM || id == BLOCK_RED_MUSHROOM ||
         id == BLOCK_TORCH || id == BLOCK_FIRE || id == BLOCK_REDSTONE_WIRE ||
@@ -4772,7 +4772,7 @@ static int flat_face_exposed_for_block(int id, int x, int y, int z, int face) {
        block in a glass wall keep all six faces, including pairs of coplanar
        internal quads.  Large windows therefore multiplied vertex work, alpha
        testing, overdraw, and connected-texture neighbour checks. */
-    if (id == BLOCK_GLASS && n == BLOCK_GLASS) return 0;
+    if ((id == BLOCK_GLASS || id == BLOCK_ICE) && n == id) return 0;
 
     /* A snow layer sits directly on the top face of the supporting block.
        Rendering the covered grass/dirt/stone top doubles the visible-surface
@@ -5758,6 +5758,12 @@ static void emit_world_block_face(int id, int x, int y, int z, int face) {
     emit_world_block_face_at(id, x, y, z, face);
 }
 
+static void emit_ice_faces(int x, int y, int z) {
+    for (int face = 0; face < 6; ++face)
+        if (flat_face_exposed_for_block(BLOCK_ICE, x, y, z, face))
+            emit_world_block_face(BLOCK_ICE, x, y, z, face);
+}
+
 static void draw_world_block_face(int id, int x, int y, int z, int face) {
     glBegin(GL_QUADS);
     emit_world_block_face(id, x, y, z, face);
@@ -6604,7 +6610,20 @@ static void draw_special_block_model(int id, int x, int y, int z) {
     if (id == BLOCK_SLAB) { draw_cuboid_model_for_block(id, (float)x, (float)y, (float)z, 0,0,0,1,0.5f,1); return; }
     if (id == BLOCK_WOOD_STAIRS || id == BLOCK_COBBLE_STAIRS || id == BLOCK_BRICK_STAIRS || id == BLOCK_STONE_BRICK_STAIRS || id == BLOCK_NETHER_BRICK_STAIRS) { draw_stairs_block_model(id, x, y, z); return; }
     if (id == BLOCK_FENCE || id == BLOCK_NETHER_BRICK_FENCE) { draw_fence_block_model(id, x, y, z); draw_better_snow_overlay_if(x, y, z, 2.0f / 16.0f); return; }
-    if (id == BLOCK_GLASS_PANE || id == BLOCK_IRON_BARS) { draw_cuboid_model_for_block(id, (float)x, (float)y, (float)z, 0.4375f,0,0,0.5625f,1,1); draw_cuboid_model_for_block(id, (float)x, (float)y, (float)z, 0,0,0.4375f,1,1,0.5625f); draw_better_snow_overlay_if(x, y, z, 2.0f / 16.0f); return; }
+    if (id == BLOCK_GLASS_PANE || id == BLOCK_IRON_BARS) {
+        int w = flat_get_block(x-1,y,z), e = flat_get_block(x+1,y,z);
+        int n = flat_get_block(x,y,z-1), s = flat_get_block(x,y,z+1);
+        int west = w == id || flat_block_occludes_for_support(w);
+        int east = e == id || flat_block_occludes_for_support(e);
+        int north = n == id || flat_block_occludes_for_support(n);
+        int south = s == id || flat_block_occludes_for_support(s);
+        if (west || east || !(north || south))
+            draw_cuboid_model_for_block(id,x,y,z, west ? 0 : 0.4375f,0,0.4375f,east ? 1 : 0.5625f,1,0.5625f);
+        if (north || south)
+            draw_cuboid_model_for_block(id,x,y,z,0.4375f,0,north ? 0 : 0.4375f,0.5625f,1,south ? 1 : 0.5625f);
+        draw_better_snow_overlay_if(x, y, z, 2.0f / 16.0f);
+        return;
+    }
     if (id == BLOCK_LILY_PAD) {
         world_style_set_pos(x, y, z);
         world_light_set_pos(x, y, z);
@@ -7038,6 +7057,8 @@ static void rebuild_flat_chunk_list(int cx, int cz) {
                     if (flat_separate_liquid_pass_enabled()) { chunk_has_liquid = 1; continue; }
                     /* Non-Android Fast: opaque full-cube water/lava. */
                 }
+                if (id == BLOCK_ICE) { chunk_has_liquid = 1; continue; }
+                if (id == BLOCK_GLASS) { chunk_has_cutout = 1; continue; }
                 if (block_uses_special_model(id)) { chunk_has_special = 1; continue; }
                 if (block_uses_cross_plant_model(id)) { chunk_has_cutout = 1; continue; }
                 if (id == BLOCK_LEAVES && flat_fancy_cutout_terrain_enabled()) { chunk_has_cutout = 1; continue; }
@@ -7081,7 +7102,7 @@ static void rebuild_flat_chunk_list(int cx, int cz) {
                         if (stivufine_better_snow_cross_target(id)) emit_better_snow_overlay_if(x, y, z, 2.0f / 16.0f);
                         continue;
                     }
-                    if (id == BLOCK_LEAVES && flat_fancy_cutout_terrain_enabled()) {
+                    if (id == BLOCK_GLASS || (id == BLOCK_LEAVES && flat_fancy_cutout_terrain_enabled())) {
                         for (int face = 0; face < 6; face++) {
                             if (flat_face_exposed_for_block(id, x, y, z, face)) emit_world_block_face(id, x, y, z, face);
                         }
@@ -7108,7 +7129,8 @@ static void rebuild_flat_chunk_list(int cx, int cz) {
             for (int z = z0; z <= z1; z++) {
                 for (int x = x0; x <= x1; x++) {
                     int id = flat_get_block(x, y, z);
-                    if (block_is_liquid(id)) emit_liquid_block_faces(id, x, y, z);
+                    if (id == BLOCK_ICE) emit_ice_faces(x, y, z);
+                    else if (block_is_liquid(id)) emit_liquid_block_faces(id, x, y, z);
                 }
             }
         }
@@ -7296,9 +7318,9 @@ static void rebuild_flat_section_mesh(int sy, int cx, int cz) {
                 if (((x - x0) & 3) == 0 && async_section_mesh_cancel_requested()) { cancelled = 1; break; }
                 int id = flat_get_block(x, y, z);
                 if (!id) continue;
-                if (id == BLOCK_PORTAL || id == BLOCK_END_PORTAL) { has1 = 1; continue; }
+                if (id == BLOCK_ICE || id == BLOCK_PORTAL || id == BLOCK_END_PORTAL) { has1 = 1; continue; }
                 if (block_is_liquid(id)) { if (flat_separate_liquid_pass_enabled()) { has1 = 1; continue; } }
-                if (id == BLOCK_GLASS || id == BLOCK_ICE || id == BLOCK_SNOW_LAYER) { has_alpha_texture = 1; continue; }
+                if (id == BLOCK_GLASS || id == BLOCK_SNOW_LAYER) { has_alpha_texture = 1; continue; }
                 if (block_uses_special_model(id)) { has_special = 1; continue; }
                 if (block_uses_cross_plant_model(id)) { has_cutout = 1; continue; }
                 if (id == BLOCK_LEAVES && flat_fancy_cutout_terrain_enabled()) { has_cutout = 1; continue; }
@@ -7329,13 +7351,7 @@ static void rebuild_flat_section_mesh(int sy, int cx, int cz) {
                     int id = flat_get_block(x, y, z);
                     if (!id) continue;
                     if (id == BLOCK_SNOW_LAYER) { emit_snow_layer_block(x, y, z); has0 = 1; continue; }
-                    if (id == BLOCK_GLASS || id == BLOCK_ICE) {
-                        for (int face = 0; face < 6; face++) {
-                            if (flat_face_exposed_for_block(id, x, y, z, face)) { emit_world_block_face(id, x, y, z, face); has0 = 1; }
-                        }
-                        continue;
-                    }
-                    if (id == BLOCK_LEAVES && flat_fancy_cutout_terrain_enabled()) {
+                    if (id == BLOCK_GLASS || (id == BLOCK_LEAVES && flat_fancy_cutout_terrain_enabled())) {
                         for (int face = 0; face < 6; face++) {
                             if (flat_face_exposed_for_block(id, x, y, z, face)) { emit_world_block_face(id, x, y, z, face); has0 = 1; }
                         }
@@ -7401,7 +7417,9 @@ static void rebuild_flat_section_mesh(int sy, int cx, int cz) {
                 for (int x = x0; x <= x1; x++) {
                     if (((x - x0) & 3) == 0 && async_section_mesh_cancel_requested()) { cancelled = 1; break; }
                     int id = flat_get_block(x, y, z);
-                    if (block_is_liquid(id)) {
+                    if (id == BLOCK_ICE) {
+                        emit_ice_faces(x, y, z);
+                    } else if (block_is_liquid(id)) {
                         if (flat_separate_liquid_pass_enabled()) emit_liquid_block_faces(id, x, y, z);
                     } else if (id == BLOCK_PORTAL || id == BLOCK_END_PORTAL) {
                         draw_special_block_model(id, x, y, z);
@@ -7474,7 +7492,7 @@ static void rebuild_flat_section_list(int sy, int cx, int cz) {
             for (int x = x0; x <= x1; x++) {
                 int id = flat_get_block(x, y, z);
                 if (!id) continue;
-                if (id == BLOCK_PORTAL || id == BLOCK_END_PORTAL) { has1 = 1; continue; }
+                if (id == BLOCK_ICE || id == BLOCK_PORTAL || id == BLOCK_END_PORTAL) { has1 = 1; continue; }
                 if (id == BLOCK_SNOW_LAYER) {
                     emit_snow_layer_block(x, y, z);
                     has0 = 1;
@@ -7484,7 +7502,7 @@ static void rebuild_flat_section_list(int sy, int cx, int cz) {
                     if (flat_separate_liquid_pass_enabled()) { has1 = 1; continue; }
                 }
                 if (block_uses_special_model(id)) { has_special = 1; continue; }
-                if (block_uses_cross_plant_model(id)) { has_cutout = 1; continue; }
+                if (id == BLOCK_GLASS || block_uses_cross_plant_model(id)) { has_cutout = 1; continue; }
                 if (id == BLOCK_LEAVES && flat_fancy_cutout_terrain_enabled()) { has_cutout = 1; continue; }
                 if (id == BLOCK_GRASS && flat_fancy_grass_overlay_enabled()) {
                     for (int face = 2; face <= 5; face++) {
@@ -7522,7 +7540,7 @@ static void rebuild_flat_section_list(int sy, int cx, int cz) {
                     int id = flat_get_block(x, y, z);
                     if (!id) continue;
                     if (block_uses_cross_plant_model(id)) { emit_cross_plant_block(id, x, y, z); if (stivufine_better_snow_cross_target(id)) emit_better_snow_overlay_if(x, y, z, 2.0f / 16.0f); has0 = 1; continue; }
-                    if (id == BLOCK_LEAVES && flat_fancy_cutout_terrain_enabled()) {
+                    if (id == BLOCK_GLASS || (id == BLOCK_LEAVES && flat_fancy_cutout_terrain_enabled())) {
                         for (int face = 0; face < 6; face++) {
                             if (flat_face_exposed_for_block(id, x, y, z, face)) { emit_world_block_face(id, x, y, z, face); has0 = 1; }
                         }
@@ -7549,12 +7567,13 @@ static void rebuild_flat_section_list(int sy, int cx, int cz) {
             for (int z = z0; z <= z1; z++) {
                 for (int x = x0; x <= x1; x++) {
                     int id = flat_get_block(x, y, z);
-                    if (block_is_liquid(id) && flat_separate_liquid_pass_enabled()) {
+                    if (id == BLOCK_ICE || (block_is_liquid(id) && flat_separate_liquid_pass_enabled())) {
                         if (!liquid_active) {
                             glBegin(GL_QUADS);
                             liquid_active = 1;
                         }
-                        emit_liquid_block_faces(id, x, y, z);
+                        if (id == BLOCK_ICE) emit_ice_faces(x, y, z);
+                        else emit_liquid_block_faces(id, x, y, z);
                     } else if (id == BLOCK_PORTAL || id == BLOCK_END_PORTAL) {
                         if (liquid_active) {
                             glEnd();
@@ -9640,7 +9659,7 @@ static void draw_third_person_player(void) {
     }
 
     /* Make local F5 show the same attack/mining arm animation that other players see. */
-    float swing = g_prev_hand_swing + (g_hand_swing - g_prev_hand_swing) * g_frame_partial;
+    float swing = interpolated_hand_swing(g_frame_partial);
     if (swing < 0.0f) swing = 0.0f;
     if (swing > 1.0f) swing = 1.0f;
     if (g_hand_swing_active || swing > 0.0f || g_breaking_block) {
@@ -10893,7 +10912,7 @@ static void draw_first_person_hand(void) {
     glEnable(GL_ALPHA_TEST);
     glAlphaFunc(GL_GREATER, 0.1f);
 
-    float swing = g_prev_hand_swing + (g_hand_swing - g_prev_hand_swing) * g_frame_partial;
+    float swing = interpolated_hand_swing(g_frame_partial);
     if (swing < 0.0f) swing = 0.0f;
     if (swing > 1.0f) swing = 1.0f;
     float swing_sin = sinf(swing * (float)M_PI);

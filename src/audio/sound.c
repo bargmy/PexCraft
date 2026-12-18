@@ -163,6 +163,13 @@ static const char *pex_sound_find_file(const char *key) {
             }
         }
     }
+    /* Older packs only have footsteps. */
+    if (count <= 0 && !strncmp(key, "dig.", 4)) {
+        char fallback[64];
+        snprintf(fallback, sizeof(fallback), "step.%s", key + 4);
+        return pex_sound_find_file(fallback);
+    }
+    if (count <= 0 && !strcmp(key, "liquid.splash")) return pex_sound_find_file("random.splash");
     if (count <= 0) return NULL;
     int pick = matches[rand() % (count < (int)ARRAY_COUNT(matches) ? count : (int)ARRAY_COUNT(matches))];
     return g_pex_sounds[pick].path;
@@ -1108,6 +1115,7 @@ static void pex_sound_play_at(const char *key, float x, float y, float z, float 
 typedef struct PexBlockStepSound125 {
     const char *step_key;
     const char *break_key;
+    const char *place_key;
     float volume;
     float pitch;
 } PexBlockStepSound125;
@@ -1115,21 +1123,23 @@ typedef struct PexBlockStepSound125 {
 static PexBlockStepSound125 pex_block_step_sound_125(int id) {
     /* Block.java 1.2.5 StepSound assignments.  Unlisted blocks inherit
        soundPowderFootstep (stone, volume 1, pitch 1). */
-    PexBlockStepSound125 out = {"step.stone", "step.stone", 1.0f, 1.0f};
+    PexBlockStepSound125 out = {"step.stone", "dig.stone", "dig.stone", 1.0f, 1.0f};
     switch (id) {
         case BLOCK_GRASS: case BLOCK_SAPLING: case BLOCK_LEAVES: case BLOCK_SPONGE:
         case BLOCK_TALL_GRASS: case BLOCK_DEAD_BUSH: case BLOCK_YELLOW_FLOWER:
         case BLOCK_RED_ROSE: case BLOCK_BROWN_MUSHROOM: case BLOCK_RED_MUSHROOM:
         case BLOCK_TNT: case BLOCK_CROPS: case BLOCK_REEDS: case BLOCK_VINE:
         case BLOCK_MYCELIUM: case BLOCK_LILY_PAD:
-            out.step_key = out.break_key = "step.grass"; break;
+            out.step_key = "step.grass"; out.break_key = out.place_key = "dig.grass"; break;
         case BLOCK_DIRT: case BLOCK_GRAVEL: case BLOCK_FARMLAND: case BLOCK_CLAY:
-            out.step_key = out.break_key = "step.gravel"; break;
+            out.step_key = "step.gravel"; out.break_key = out.place_key = "dig.gravel"; break;
         case BLOCK_SAND: case BLOCK_SOUL_SAND:
-            out.step_key = "step.sand"; out.break_key = "step.gravel"; break;
-        case BLOCK_WOOL: case BLOCK_SNOW_LAYER: case BLOCK_SNOW_BLOCK:
+            out.step_key = "step.sand"; out.break_key = out.place_key = "dig.sand"; break;
+        case BLOCK_SNOW_LAYER: case BLOCK_SNOW_BLOCK:
+            out.step_key = "step.snow"; out.break_key = out.place_key = "dig.snow"; break;
+        case BLOCK_WOOL:
         case BLOCK_CACTUS: case BLOCK_CAKE:
-            out.step_key = out.break_key = "step.cloth"; break;
+            out.step_key = "step.cloth"; out.break_key = out.place_key = "dig.cloth"; break;
         case BLOCK_PLANKS: case BLOCK_LOG: case BLOCK_BOOKSHELF: case BLOCK_TORCH:
         case BLOCK_FIRE: case BLOCK_WOOD_STAIRS: case BLOCK_CHEST:
         case BLOCK_CRAFTING_TABLE: case BLOCK_SIGN_POST: case BLOCK_WOOD_DOOR:
@@ -1141,7 +1151,7 @@ static PexBlockStepSound125 pex_block_step_sound_125(int id) {
         case BLOCK_TRAPDOOR: case BLOCK_BROWN_MUSHROOM_CAP:
         case BLOCK_RED_MUSHROOM_CAP: case BLOCK_MELON: case BLOCK_PUMPKIN_STEM:
         case BLOCK_MELON_STEM: case BLOCK_FENCE_GATE:
-            out.step_key = out.break_key = "step.wood"; break;
+            out.step_key = "step.wood"; out.break_key = out.place_key = "dig.wood"; break;
         case BLOCK_POWERED_RAIL: case BLOCK_DETECTOR_RAIL: case BLOCK_GOLD_BLOCK:
         case BLOCK_IRON_BLOCK: case BLOCK_MOB_SPAWNER: case BLOCK_DIAMOND_BLOCK:
         case BLOCK_RAILS: case BLOCK_IRON_DOOR: case BLOCK_IRON_BARS:

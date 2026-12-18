@@ -434,7 +434,7 @@ static int save_snapshot_add_chunk(PexSaveSnapshot *ss, int lcx, int lcz) {
     return 1;
 }
 
-static PexSaveSnapshot *pex_save_snapshot_create(int write_world_state) {
+static PexSaveSnapshot *pex_save_snapshot_metadata(int write_world_state) {
     player_capabilities_apply_game_mode();
     PexSaveSnapshot *ss = (PexSaveSnapshot*)calloc(1, sizeof(PexSaveSnapshot));
     if (!ss) return NULL;
@@ -483,6 +483,12 @@ static PexSaveSnapshot *pex_save_snapshot_create(int write_world_state) {
     snprintf(ss->loaded_world_dir, sizeof(ss->loaded_world_dir), "%s", g_loaded_world_dir);
     ss->ingame_ticks = g_ingame_ticks;
 
+    return ss;
+}
+
+static PexSaveSnapshot *pex_save_snapshot_create(int write_world_state) {
+    PexSaveSnapshot *ss = pex_save_snapshot_metadata(write_world_state);
+    if (!ss) return NULL;
     for (int lcz = 0; lcz < FLAT_RENDER_CHUNKS; lcz++) {
         for (int lcx = 0; lcx < FLAT_RENDER_CHUNKS; lcx++) {
             if (!save_snapshot_add_chunk(ss, lcx, lcz)) {
@@ -599,11 +605,52 @@ static int chunk_delta_read_payload(FILE *f, const char magic[8],
     return 0;
 }
 
+/* Stage writes beside their destination so a short write or failed flush
+   leaves the last complete file in place. */
+static int save_replace_file(const char *tmp, const char *path) {
+#if defined(_WIN32) && !defined(PEX_PLATFORM_XBOX_UWP)
+    return MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+#else
+    return MoveFileA(tmp, path);
+#endif
+}
+
+static int save_finish_file(FILE *f, const char *tmp, const char *path, int ok) {
+    if (ferror(f)) ok = 0;
+    if (fclose(f) != 0) ok = 0;
+    if (ok && save_replace_file(tmp, path)) return 1;
+    DeleteFileA(tmp);
+    pex_logf("save failed path=%s", path);
+    return 0;
+}
+
+static int save_previous_level(const char *path) {
+    if (!file_exists(path)) return 1;
+    char backup[MAX_PATHBUF + 8], tmp[MAX_PATHBUF + 16];
+    snprintf(backup, sizeof(backup), "%s_old", path);
+    snprintf(tmp, sizeof(tmp), "%s.tmp", backup);
+    FILE *in = fopen(path, "rb");
+    if (!in) return 0;
+    FILE *out = fopen(tmp, "wb");
+    if (!out) { fclose(in); return 0; }
+    unsigned char buf[8192];
+    size_t n;
+    int ok = 1;
+    while ((n = fread(buf, 1, sizeof(buf), in)) > 0) {
+        if (fwrite(buf, 1, n, out) != n) { ok = 0; break; }
+    }
+    if (ferror(in)) ok = 0;
+    fclose(in);
+    return save_finish_file(out, tmp, backup, ok);
+}
+
 static int chunk_delta_write_payload(const char *path, int cx, int cz,
                                                  const unsigned char *blocks,
                                                  const unsigned char *meta) {
     if (!path || !path[0] || !blocks || !meta) return 0;
 
+    char tmp[MAX_PATHBUF + 8];
+    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
 #if PEX_SAVE_ZLIB_CHUNK_DELTAS
     {
         uLongf blocks_len = compressBound((uLong)FLAT_CHUNK_BLOCK_COUNT);
@@ -614,7 +661,7 @@ static int chunk_delta_write_payload(const char *path, int cx, int cz,
             compress2(blocks_comp, &blocks_len, blocks, (uLong)FLAT_CHUNK_BLOCK_COUNT, Z_BEST_COMPRESSION) == Z_OK &&
             compress2(meta_comp, &meta_len, meta, (uLong)FLAT_CHUNK_BLOCK_COUNT, Z_BEST_COMPRESSION) == Z_OK &&
             blocks_len <= 0x7fffffffu && meta_len <= 0x7fffffffu) {
-            FILE *f = fopen(path, "wb");
+            FILE *f = fopen(tmp, "wb");
             if (f) {
                 char magic[8] = {'P','X','C','D','L','T','Z','1'};
                 int count = FLAT_CHUNK_BLOCK_COUNT;
@@ -628,10 +675,9 @@ static int chunk_delta_write_payload(const char *path, int cx, int cz,
                          fwrite(&meta_len32, sizeof(meta_len32), 1, f) == 1 &&
                          fwrite(blocks_comp, 1, (size_t)blocks_len, f) == (size_t)blocks_len &&
                          fwrite(meta_comp, 1, (size_t)meta_len, f) == (size_t)meta_len;
-                fclose(f);
                 free(blocks_comp);
                 free(meta_comp);
-                return ok ? 1 : 0;
+                return save_finish_file(f, tmp, path, ok);
             }
         }
         free(blocks_comp);
@@ -640,7 +686,7 @@ static int chunk_delta_write_payload(const char *path, int cx, int cz,
 #endif
 
     {
-        FILE *f = fopen(path, "wb");
+        FILE *f = fopen(tmp, "wb");
         if (!f) return 0;
         char magic[8] = {'C','H','N','K','D','L','T','2'};
         int count = FLAT_CHUNK_BLOCK_COUNT;
@@ -650,18 +696,17 @@ static int chunk_delta_write_payload(const char *path, int cx, int cz,
                  fwrite(&count, sizeof(count), 1, f) == 1 &&
                  fwrite(blocks, 1, FLAT_CHUNK_BLOCK_COUNT, f) == FLAT_CHUNK_BLOCK_COUNT &&
                  fwrite(meta, 1, FLAT_CHUNK_BLOCK_COUNT, f) == FLAT_CHUNK_BLOCK_COUNT;
-        fclose(f);
-        return ok ? 1 : 0;
+        return save_finish_file(f, tmp, path, ok);
     }
 }
 
-static void save_snapshot_one_chunk(PexSaveSnapshot *ss, PexSaveChunkSnapshot *cs) {
-    if (!ss || !cs || !ss->loaded_world_dir[0] || !cs->blocks || !cs->meta) return;
+static int save_snapshot_one_chunk(PexSaveSnapshot *ss, PexSaveChunkSnapshot *cs) {
+    if (!ss || !cs || !ss->loaded_world_dir[0] || !cs->blocks || !cs->meta) return 0;
 
     int cx = cs->cx;
     int cz = cs->cz;
     unsigned char *base = (unsigned char*)malloc(FLAT_CHUNK_BLOCK_COUNT);
-    if (!base) return;
+    if (!base) return 0;
 
     flat_generate_chunk_base(cx, cz, base, ss->world_type, ss->world_seed, NULL);
 
@@ -669,34 +714,40 @@ static void save_snapshot_one_chunk(PexSaveSnapshot *ss, PexSaveChunkSnapshot *c
     snapshot_chunk_delta_path(ss, cx, cz, path, sizeof(path));
     int meta_nonzero = 0;
     for (int i = 0; i < FLAT_CHUNK_BLOCK_COUNT; i++) { if (cs->meta[i]) { meta_nonzero = 1; break; } }
+    int ok;
     if (memcmp(base, cs->blocks, FLAT_CHUNK_BLOCK_COUNT) == 0 && !meta_nonzero) {
-        DeleteFileA(path);
+        ok = !file_exists(path) || DeleteFileA(path);
     } else {
-        chunk_delta_write_payload(path, cx, cz, cs->blocks, cs->meta);
+        ok = chunk_delta_write_payload(path, cx, cz, cs->blocks, cs->meta);
     }
 
     free(base);
+    return ok;
 }
 
-static void save_snapshot_flat_chunks(PexSaveSnapshot *ss) {
-    if (!ss || !ss->loaded_world_dir[0]) return;
+static int save_snapshot_flat_chunks(PexSaveSnapshot *ss) {
+    if (!ss || !ss->loaded_world_dir[0]) return 0;
+    int ok = 1;
     for (int i = 0; i < ss->chunk_count; i++) {
-        save_snapshot_one_chunk(ss, &ss->chunks[i]);
+        if (!save_snapshot_one_chunk(ss, &ss->chunks[i])) ok = 0;
     }
+    return ok;
 }
 
-static void save_snapshot_world_state(PexSaveSnapshot *ss) {
-    if (!ss || !ss->loaded_world_dir[0]) return;
+static int save_snapshot_world_state(PexSaveSnapshot *ss) {
+    if (!ss || !ss->loaded_world_dir[0]) return 0;
 
     migrate_legacy_chunk_folder(ss->loaded_world_dir);
-    save_snapshot_flat_chunks(ss);
+    if (!save_snapshot_flat_chunks(ss)) return 0;
 
-    if (!ss->write_world_state) return;
+    if (!ss->write_world_state) return 1;
 
     char path[MAX_PATHBUF];
     level_path_for_dir(ss->loaded_world_dir, path, sizeof(path));
-    FILE *f = fopen(path, "wb");
-    if (!f) { pex_logf("save world-state failed open path=%s", path); return; }
+    char tmp[MAX_PATHBUF + 8];
+    snprintf(tmp, sizeof(tmp), "%s_new", path);
+    FILE *f = fopen(tmp, "wb");
+    if (!f) { pex_logf("save world-state failed open path=%s", tmp); return 0; }
 
     char magic[8] = {'L','E','V','E','L','S','T','1'};
     int version = 37;
@@ -877,9 +928,11 @@ static void save_snapshot_world_state(PexSaveSnapshot *ss) {
         fwrite(m->colors, 1, sizeof(m->colors), f);
     }
 
-    fclose(f);
+    int ok = fflush(f) == 0 && !ferror(f) && save_previous_level(path);
+    if (!save_finish_file(f, tmp, path, ok)) return 0;
     write_session_lock(ss->loaded_world_dir);
     cleanup_legacy_world_metadata(ss->loaded_world_dir);
+    return 1;
 }
 
 static DWORD WINAPI pex_save_thread_proc(LPVOID param) {
@@ -903,7 +956,10 @@ static DWORD WINAPI pex_save_thread_proc(LPVOID param) {
             LeaveCriticalSection(&g_save_cs);
 
             if (ss) {
-                save_snapshot_world_state(ss);
+                if (!save_snapshot_world_state(ss)) {
+                    InterlockedExchange(&g_save_failed, 1);
+                    pex_logf("autosave failed dir=%s", ss->loaded_world_dir);
+                }
                 pex_save_snapshot_free(ss);
                 continue;
             }
@@ -933,7 +989,7 @@ static int pex_save_enqueue_snapshot(PexSaveSnapshot *ss) {
 #if defined(PEX_PLATFORM_WASM)
     /* Browser target has no pthreads. Preserve autosave semantics by writing the
        immutable snapshot synchronously; IDBFS is flushed by the platform loop. */
-    save_snapshot_world_state(ss);
+    if (!save_snapshot_world_state(ss)) { InterlockedExchange(&g_save_failed, 1); return 0; }
     pex_save_snapshot_free(ss);
     return 1;
 #else
@@ -982,176 +1038,18 @@ static void save_world_state_sync(void) {
 #endif
     if (!g_loaded_world_dir[0]) return;
 
-    /* Terrain comes from the seed + generator kind.  Only edited chunks are
-       stored separately; the player/inventory/world metadata now lives in level.dat. */
+    /* Final saves use the autosave serializer, but stream dirty chunks
+       individually to avoid copying the entire modified world at shutdown. */
+    PexSaveSnapshot *ss = pex_save_snapshot_metadata(1);
+    if (!ss) { g_save_dirty = 1; InterlockedExchange(&g_save_failed, 1); pex_logf("save sync snapshot failed"); return; }
     migrate_legacy_chunk_folder(g_loaded_world_dir);
-    save_modified_flat_chunks_sync();
-
-    char path[MAX_PATHBUF];
-    world_state_path(path, sizeof(path));
-    FILE *f = fopen(path, "wb");
-    if (!f) return;
-
-    char magic[8] = {'L','E','V','E','L','S','T','1'};
-    int version = 37;
-    int w = FLAT_WORLD_SIZE;
-    int h = FLAT_WORLD_HEIGHT;
-    int y_min = FLAT_WORLD_Y_MIN;
-    fwrite(magic, 1, 8, f);
-    fwrite(&version, sizeof(version), 1, f);
-    fwrite(&w, sizeof(w), 1, f);
-    fwrite(&h, sizeof(h), 1, f);
-    fwrite(&y_min, sizeof(y_min), 1, f);
-
-    fwrite(&g_world_seed, sizeof(g_world_seed), 1, f);
-    fwrite(&g_player_x, sizeof(g_player_x), 1, f);
-    fwrite(&g_player_y, sizeof(g_player_y), 1, f);
-    fwrite(&g_player_z, sizeof(g_player_z), 1, f);
-    fwrite(&g_player_yaw, sizeof(g_player_yaw), 1, f);
-    fwrite(&g_player_pitch, sizeof(g_player_pitch), 1, f);
-    fwrite(&g_player_health, sizeof(g_player_health), 1, f);
-    fwrite(&g_player_armor, sizeof(g_player_armor), 1, f);
-    fwrite(&g_selected_hotbar_slot, sizeof(g_selected_hotbar_slot), 1, f);
-    fwrite(&g_player_fall_distance, sizeof(g_player_fall_distance), 1, f);
-    fwrite(&g_player_dead, sizeof(g_player_dead), 1, f);
-    fwrite(&g_world_type, sizeof(g_world_type), 1, f);
-    fwrite(&g_flat_world_origin_x, sizeof(g_flat_world_origin_x), 1, f);
-    fwrite(&g_flat_world_origin_z, sizeof(g_flat_world_origin_z), 1, f);
-    fwrite(&g_player_food_level, sizeof(g_player_food_level), 1, f);
-    fwrite(&g_player_prev_food_level, sizeof(g_player_prev_food_level), 1, f);
-    fwrite(&g_player_food_saturation, sizeof(g_player_food_saturation), 1, f);
-    fwrite(&g_player_food_exhaustion, sizeof(g_player_food_exhaustion), 1, f);
-    fwrite(&g_player_food_timer, sizeof(g_player_food_timer), 1, f);
-    fwrite(&g_player_xp_level, sizeof(g_player_xp_level), 1, f);
-    fwrite(&g_player_xp_total, sizeof(g_player_xp_total), 1, f);
-    fwrite(&g_player_xp_progress, sizeof(g_player_xp_progress), 1, f);
-    fwrite(&g_world_time, sizeof(g_world_time), 1, f);
-    fwrite(&g_game_mode, sizeof(g_game_mode), 1, f);
-    fwrite(&g_current_dimension, sizeof(g_current_dimension), 1, f);
-    fwrite(&g_player_capabilities, sizeof(g_player_capabilities), 1, f);
-    fwrite(&g_player_fire_ticks, sizeof(g_player_fire_ticks), 1, f);
-
-    for (int i = 0; i < 36; i++) {
-        pex_write_item_stack_125(f, &g_inventory[i]);
-    }
-    for (int i = 0; i < 4; i++) {
-        pex_write_item_stack_125(f, &g_armor_inventory[i]);
-    }
-    /* Legacy shared chest payload retained as zeroed padding for v9-v13 save
-       migration. v14+ uses coordinate-bound ChestTile records below. */
-    ItemStack empty_legacy_chest[27];
-    memset(empty_legacy_chest, 0, sizeof(empty_legacy_chest));
-    for (int i = 0; i < 27; i++) {
-        pex_write_item_stack_125(f, &empty_legacy_chest[i]);
-    }
-
-    int chest_count = 0;
-    for (int c = 0; c < MAX_CHEST_TILES; c++) {
-        if (g_chest_tiles[c].active) chest_count++;
-    }
-    fwrite(&chest_count, sizeof(chest_count), 1, f);
-    for (int c = 0; c < MAX_CHEST_TILES; c++) {
-        ChestTile *ct = &g_chest_tiles[c];
-        if (!ct->active) continue;
-        fwrite(&ct->x, sizeof(int), 1, f);
-        fwrite(&ct->y, sizeof(int), 1, f);
-        fwrite(&ct->z, sizeof(int), 1, f);
-        for (int i = 0; i < 27; i++) {
-            pex_write_item_stack_125(f, &ct->slots[i]);
-        }
-    }
-
-    int furnace_count = 0;
-    for (int c = 0; c < MAX_FURNACE_TILES; c++) {
-        if (g_furnace_tiles[c].active) furnace_count++;
-    }
-    fwrite(&furnace_count, sizeof(furnace_count), 1, f);
-    for (int c = 0; c < MAX_FURNACE_TILES; c++) {
-        FurnaceTile *ft = &g_furnace_tiles[c];
-        if (!ft->active) continue;
-        fwrite(&ft->x, sizeof(int), 1, f);
-        fwrite(&ft->y, sizeof(int), 1, f);
-        fwrite(&ft->z, sizeof(int), 1, f);
-        fwrite(&ft->burn_time, sizeof(int), 1, f);
-        fwrite(&ft->current_item_burn_time, sizeof(int), 1, f);
-        fwrite(&ft->cook_time, sizeof(int), 1, f);
-        for (int i = 0; i < 3; i++) {
-            pex_write_item_stack_125(f, &ft->slots[i]);
-        }
-    }
-
-    int drop_count = 0;
-    for (int i = 0; i < MAX_DROP_ENTITIES; i++) {
-        if (g_drops[i].active && g_drops[i].stack.id > 0 && g_drops[i].stack.count > 0) drop_count++;
-    }
-    fwrite(&drop_count, sizeof(drop_count), 1, f);
-    for (int i = 0; i < MAX_DROP_ENTITIES; i++) {
-        FlatDroppedItem *e = &g_drops[i];
-        if (!e->active || e->stack.id <= 0 || e->stack.count <= 0) continue;
-        pex_write_item_stack_125(f, &e->stack);
-        fwrite(&e->x, sizeof(float), 1, f);
-        fwrite(&e->y, sizeof(float), 1, f);
-        fwrite(&e->z, sizeof(float), 1, f);
-        fwrite(&e->mx, sizeof(float), 1, f);
-        fwrite(&e->my, sizeof(float), 1, f);
-        fwrite(&e->mz, sizeof(float), 1, f);
-        fwrite(&e->rot, sizeof(float), 1, f);
-        fwrite(&e->age, sizeof(int), 1, f);
-        fwrite(&e->pickup_delay, sizeof(int), 1, f);
-        fwrite(&e->health, sizeof(int), 1, f);
-    }
-
-    int xp_orb_count = 0;
-    for (int i = 0; i < MAX_XP_ORBS; ++i) if (g_xp_orbs[i].active && g_xp_orbs[i].value > 0) ++xp_orb_count;
-    fwrite(&xp_orb_count, sizeof(xp_orb_count), 1, f);
-    for (int i = 0; i < MAX_XP_ORBS; ++i) {
-        FlatXPOrb *o = &g_xp_orbs[i];
-        if (!o->active || o->value <= 0) continue;
-        fwrite(&o->value, sizeof(int), 1, f);
-        fwrite(&o->x, sizeof(float), 1, f); fwrite(&o->y, sizeof(float), 1, f); fwrite(&o->z, sizeof(float), 1, f);
-        fwrite(&o->mx, sizeof(float), 1, f); fwrite(&o->my, sizeof(float), 1, f); fwrite(&o->mz, sizeof(float), 1, f);
-        fwrite(&o->rot, sizeof(float), 1, f);
-        fwrite(&o->age, sizeof(int), 1, f); fwrite(&o->color, sizeof(int), 1, f);
-        fwrite(&o->pickup_delay, sizeof(int), 1, f); fwrite(&o->health, sizeof(int), 1, f);
-    }
-
-    int projectile_count = 0;
-    for (int i=0;i<MAX_PROJECTILE_ENTITIES;++i) if(g_projectiles[i].active) ++projectile_count;
-    fwrite(&projectile_count,sizeof(projectile_count),1,f);
-    for (int i=0;i<MAX_PROJECTILE_ENTITIES;++i) if(g_projectiles[i].active) pex_write_projectile_125(f,&g_projectiles[i]);
-
-    int vehicle_count = 0;
-    for (int i = 0; i < MAX_VEHICLE_ENTITIES; ++i) if (g_vehicles[i].active) vehicle_count++;
-    fwrite(&vehicle_count, sizeof(vehicle_count), 1, f);
-    for (int i = 0; i < MAX_VEHICLE_ENTITIES; ++i) {
-        FlatVehicle *v = &g_vehicles[i];
-        if (!v->active) continue;
-        fwrite(&v->type, sizeof(int), 1, f);
-        fwrite(&v->x, sizeof(float), 1, f); fwrite(&v->y, sizeof(float), 1, f); fwrite(&v->z, sizeof(float), 1, f);
-        fwrite(&v->mx, sizeof(float), 1, f); fwrite(&v->my, sizeof(float), 1, f); fwrite(&v->mz, sizeof(float), 1, f);
-        fwrite(&v->yaw, sizeof(float), 1, f);
-        fwrite(&v->age, sizeof(int), 1, f);
-    }
-
-    int jukebox_count = 0;
-    for (int i = 0; i < MAX_JUKEBOX_TILES; ++i) if (g_jukebox_tiles[i].active && g_jukebox_tiles[i].record_item) jukebox_count++;
-    fwrite(&jukebox_count, sizeof(jukebox_count), 1, f);
-    for (int i = 0; i < MAX_JUKEBOX_TILES; ++i) {
-        JukeboxTile *jt = &g_jukebox_tiles[i];
-        if (!jt->active || !jt->record_item) continue;
-        fwrite(&jt->x, sizeof(int), 1, f); fwrite(&jt->y, sizeof(int), 1, f); fwrite(&jt->z, sizeof(int), 1, f);
-        fwrite(&jt->record_item, sizeof(int), 1, f);
-    }
-
-    passive_mobs_write_to_file(f, g_passive_mobs);
-
-    fclose(f);
-    write_session_lock(g_loaded_world_dir);
-    cleanup_legacy_world_metadata(g_loaded_world_dir);
+    int ok = save_modified_flat_chunks_sync() && save_snapshot_world_state(ss);
+    pex_save_snapshot_free(ss);
+    if (!ok) { g_save_dirty = 1; InterlockedExchange(&g_save_failed, 1); return; }
     g_save_dirty = 0;
     g_last_autosave_tick = g_ingame_ticks;
     g_save_message_ticks = SAVE_MESSAGE_TICKS;
-    pex_logf("save sync complete path=%s health=%d dead=%d origin=%d,%d", path, g_player_health, g_player_dead, g_flat_world_origin_x, g_flat_world_origin_z);
+    pex_logf("save sync complete dir=%s health=%d dead=%d origin=%d,%d", g_loaded_world_dir, g_player_health, g_player_dead, g_flat_world_origin_x, g_flat_world_origin_z);
 }
 
 static void save_current_world_state(void) {
@@ -1481,7 +1379,7 @@ static int load_current_world_state(void) {
                     e->prev_x = e->x;
                     e->prev_y = e->y;
                     e->prev_z = e->z;
-                    e->health = 5;
+                    if (version < 30) e->health = 5;
                 }
             }
         }
@@ -1624,6 +1522,7 @@ static int load_current_world_state(void) {
 
 
 static void finish_prepared_world_entry(int loaded_state) {
+    InterlockedExchange(&g_save_failed, 0);
     g_worldgen.active = 0;
     if (!loaded_state) {
         reset_flat_player_spawn();

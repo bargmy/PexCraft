@@ -2434,6 +2434,7 @@ static int g_psp_spawn_surface_ground_y = 0;
 #define AUTOSAVE_INTERVAL_TICKS 600
 #define SAVE_MESSAGE_TICKS 40
 static int g_save_dirty = 0;
+static volatile LONG g_save_failed = 0;
 static int g_last_autosave_tick = 0;
 static int g_save_message_ticks = 0;
 static ItemStack g_armor_inventory[4]; /* 0 boots, 1 leggings, 2 chestplate, 3 helmet */
@@ -2582,12 +2583,9 @@ static int g_block_hit_delay = 0;
 static float g_hand_swing = 0.0f;
 static float g_prev_hand_swing = 0.0f;
 static int g_hand_swing_ticks = 0;
-static float g_hand_swing_progress = 0.0f;
 static int g_hand_swing_active = 0;
 /* Air-click one-shot swing from the current branch:
    clicking air starts one swing, holding does not loop it. */
-static int g_air_swing_playing = 0;
-static int g_air_swing_ticks = 0;
 static int g_air_swing_consumed = 0;
 /* Block-breaking swing one-shot while LMB is held: play one full cycle, do not loop/flicker. */
 static int g_break_swing_consumed = 0;
@@ -2616,6 +2614,7 @@ static int g_player_on_ground = 1;
    stable at block edges. */
 static int g_player_server_on_ground = 1;
 static int g_player_was_in_water = 0;
+static float g_swim_distance = 0.0f;
 static float g_distance_walked = 0.0f, g_prev_distance_walked = 0.0f;
 static float g_next_footstep_distance = 0.0f;
 static float g_limb_swing = 0.0f, g_prev_limb_swing = 0.0f;
@@ -3298,7 +3297,6 @@ static int flat_player_suffocation_block(void);
 static int flat_player_head_block(void);
 static int flat_player_head_in_water(void);
 static int flat_player_head_in_lava(void);
-static void apply_player_fluid_velocity(int is_water);
 static void update_falling_blocks(void);
 static void passive_mobs_reset(void);
 static void passive_mobs_spawn_initial(void);
@@ -3341,7 +3339,7 @@ static int write_level_dat(const char *world_dir, const char *world_name, long l
 static int write_session_lock(const char *world_dir);
 static void pex_join_save_thread_for_exit(void);
 static void save_modified_flat_chunks(void);
-static void save_modified_flat_chunks_sync(void);
+static int save_modified_flat_chunks_sync(void);
 static void request_chunk_save_async(void);
 static void flat_load_chunk_delta(int cx, int cz);
 static void flat_mark_all_chunks_modified(void);

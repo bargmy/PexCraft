@@ -32,3 +32,7 @@ android_tv/third_party/SDL2/
 
 # Local downloaded toolchains and verified resource cache
 .cache/
+
+# Local session notes and Linux SDL2 executable
+/SESSION-MEMORY.md
+/pexcraft_sdl2

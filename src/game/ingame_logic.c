@@ -1056,67 +1056,7 @@ static void ingame_tick(void) {
         g_block_hit_delay = 0;
     }
 
-    if (g_break_swing_holding && !g_hand_swing_active) {
-        g_hand_swing_active = 1;
-        g_hand_swing_progress = 0.0f;
-        g_hand_swing_ticks = 0;
-        g_hand_swing = 0.0f;
-    }
-
-    if (g_air_swing_playing && !g_hand_swing_active) {
-        /* One air swing only. This advances for 8 ticks, then stops even if
-           the left mouse button is still held. */
-        g_air_swing_ticks++;
-        if (g_air_swing_ticks <= 8) {
-            g_hand_swing_active = 1;
-            g_hand_swing_progress = (float)g_air_swing_ticks;
-            g_hand_swing_ticks = g_air_swing_ticks;
-            g_hand_swing = (float)g_air_swing_ticks / 8.0f;
-        } else {
-            g_air_swing_playing = 0;
-            g_air_swing_ticks = 0;
-            g_hand_swing_progress = 0.0f;
-            g_hand_swing_ticks = 0;
-            g_hand_swing = 0.0f;
-            g_prev_hand_swing = 0.0f;
-        }
-    } else if (g_hand_swing_active) {
-        g_air_swing_playing = 0;
-        g_air_swing_ticks = 0;
-
-        if (g_break_swing_holding) {
-            /* While mining: loop forever and skip the last 10% of the swing.
-               The important part is that progress wraps at 7.2 ticks, never
-               reaching 0.90..1.00. */
-            const float loop_end = 8.0f * 0.90f;
-            g_hand_swing_progress += 1.35f;
-            if (g_hand_swing_progress >= loop_end) {
-                g_hand_swing_progress = fmodf(g_hand_swing_progress, loop_end);
-                g_prev_hand_swing = 0.0f;
-            }
-            g_hand_swing_ticks = (int)floorf(g_hand_swing_progress);
-            g_hand_swing = g_hand_swing_progress / 8.0f;
-            if (g_hand_swing >= 0.90f) g_hand_swing = 0.0f;
-        } else {
-            /* Release/place/air: finish a full normal cycle, then stop cleanly. */
-            g_hand_swing_progress += 1.0f;
-            g_hand_swing_ticks = (int)floorf(g_hand_swing_progress);
-            if (g_hand_swing_ticks <= 8) {
-                g_hand_swing = g_hand_swing_progress / 8.0f;
-                if (g_hand_swing > 1.0f) g_hand_swing = 1.0f;
-            } else {
-                g_hand_swing_progress = 0.0f;
-                g_hand_swing_ticks = 0;
-                g_hand_swing_active = 0;
-                g_hand_swing = 0.0f;
-                g_prev_hand_swing = 0.0f;
-            }
-        }
-    } else {
-        g_hand_swing_progress = 0.0f;
-        g_hand_swing_ticks = 0;
-        g_hand_swing = 0.0f;
-    }
+    advance_hand_swing();
 
     player_potion_update_tick();
     update_held_map_item_tick();
@@ -1151,7 +1091,10 @@ static void ingame_tick(void) {
     }
     if (in_water && !g_player_was_in_water) {
         spawn_water_entry_particles(g_player_x, g_player_y - 1.0f, g_player_z, g_player_motion_x, g_player_motion_z);
-        pex_sound_play("random.splash", 1.0f, 1.0f);
+        float impact = sqrtf(g_player_motion_y * g_player_motion_y +
+            0.2f * (g_player_motion_x * g_player_motion_x + g_player_motion_z * g_player_motion_z));
+        pex_sound_play("liquid.splash", fminf(1.0f, 0.15f + impact * 0.6f), pex_living_sound_pitch_125());
+        g_swim_distance = 0.0f;
     }
     g_player_was_in_water = in_water;
     if (!g_mp_connected) {
@@ -1172,7 +1115,7 @@ static void ingame_tick(void) {
     int in_ladder = flat_player_in_ladder();
     if (in_water || in_lava || in_ladder) {
         g_player_fall_distance = 0.0f;
-        if (in_water || in_lava) apply_player_fluid_velocity(in_water ? 1 : 0);
+        if (in_water && !g_creative_flying) player_fluid_contact(1, 1);
         if (in_lava && !g_mp_connected) {
             (void)player_attack_entity_from(pex_damage_source_simple(PEX_DAMAGE_LAVA), 4);
             if (g_player_fire_ticks < 300) g_player_fire_ticks = 300;
@@ -1322,22 +1265,7 @@ static void ingame_tick(void) {
     if (normal_jump && in_ladder) {
         g_player_motion_y = 0.20f;
         g_player_on_ground = 0;
-    } else if (normal_jump && in_water) {
-        if (trying_water_exit) {
-            /* Strong lift is only for shore/ledge exit attempts. */
-            g_player_motion_y += 0.08f;
-            if (g_player_motion_y < 0.26f) g_player_motion_y = 0.26f;
-            if (g_player_motion_y > 0.34f) g_player_motion_y = 0.34f;
-        } else {
-            /* Open water keeps normal slow swimming.  This prevents the old
-               "Jesus mode" where holding jump at the surface let the player
-               climb upward forever. */
-            g_player_motion_y += 0.035f;
-            if (g_player_motion_y < 0.08f) g_player_motion_y = 0.08f;
-            if (g_player_motion_y > 0.16f) g_player_motion_y = 0.16f;
-        }
-    } else if (normal_jump && in_lava) {
-        /* Lava remains heavy/slow. */
+    } else if (normal_jump && (in_water || in_lava)) {
         g_player_motion_y += 0.04f;
     } else if (normal_jump && g_player_on_ground &&
                (g_mp_join_backend != PEX_MP_JOIN_BACKEND_JAVA_PROTOCOL_47JE || g_java47_jump_ticks == 0)) {
@@ -1433,8 +1361,8 @@ static void ingame_tick(void) {
            motionY from before super.moveEntityWithHeading and damps it later. */
     } else if (in_ladder) {
         if (g_player_motion_y < -0.15f) g_player_motion_y = -0.15f;
-    } else if (!java_delayed_gravity) {
-        g_player_motion_y -= (in_water ? 0.010f : (in_lava ? 0.02f : 0.08f));
+    } else if (!java_delayed_gravity && !in_water && !in_lava) {
+        g_player_motion_y -= 0.08f;
     }
 
     if (g_mp_join_backend != PEX_MP_JOIN_BACKEND_JAVA_PROTOCOL_47JE &&
@@ -1560,33 +1488,6 @@ static void ingame_tick(void) {
 
     if (g_player_sprinting && g_player_collided_horiz) player_set_sprinting_125(0);
 
-    if (g_mp_join_backend != PEX_MP_JOIN_BACKEND_JAVA_PROTOCOL_47JE && normal_jump && in_water && trying_water_exit) {
-        /* Shore mantle: only run when the player is pressing into a detected
-           ledge.  Open water gets no direct Y teleport/lift, so it cannot fly. */
-        if (!flat_player_aabb_collides(g_player_x, g_player_y + 0.06f, g_player_z)) {
-            g_player_y += 0.06f;
-            if (g_player_motion_y < 0.18f) g_player_motion_y = 0.18f;
-        }
-
-        if (liquid_horizontal_collision ||
-            flat_player_has_water_exit_ledge(g_player_x, g_player_y, g_player_z, water_exit_dx, water_exit_dz)) {
-            int climbed = 0;
-            for (int i = 1; i <= 10; i++) {
-                float step_up = (float)i * 0.08f;
-                if (!flat_player_aabb_collides(g_player_x, g_player_y + step_up, g_player_z)) {
-                    g_player_y += step_up;
-                    g_player_motion_y = 0.20f;
-                    climbed = 1;
-                    break;
-                }
-            }
-            if (!climbed && !flat_player_aabb_collides(g_player_x, g_player_y + 0.55f, g_player_z) &&
-                g_player_motion_y < 0.24f) {
-                g_player_motion_y = 0.24f;
-            }
-        }
-    }
-
     /* Deobf EntityLiving.fall: damage is ceil(fallDistance - 3).  In
        multiplayer, only the server's health/status packets may apply damage. */
     if (g_player_on_ground) {
@@ -1631,14 +1532,14 @@ static void ingame_tick(void) {
         g_player_motion_y *= 0.50f;
     } else if (in_water) {
         g_player_motion_x *= 0.80f;
-        g_player_motion_y *= 0.80f;
+        g_player_motion_y = g_player_motion_y * 0.80f - 0.02f;
         g_player_motion_z *= 0.80f;
-        if (trying_water_exit && g_player_motion_y < 0.18f) {
-            g_player_motion_y = 0.18f;
-        }
+        if (trying_water_exit && liquid_horizontal_collision &&
+            !flat_player_aabb_collides(g_player_x, g_player_y + 0.6f, g_player_z))
+            g_player_motion_y = 0.30f;
     } else if (in_lava) {
         g_player_motion_x *= 0.50f;
-        g_player_motion_y *= 0.50f;
+        g_player_motion_y = g_player_motion_y * 0.50f - 0.02f;
         g_player_motion_z *= 0.50f;
     } else {
         g_player_motion_y *= 0.98f;
@@ -1668,7 +1569,14 @@ static void ingame_tick(void) {
         }
     }
     g_distance_walked += horizontal * 0.6f;
-    if (g_player_on_ground && horizontal > 0.015f && g_distance_walked >= g_next_footstep_distance) {
+    if (in_water && !g_creative_flying) {
+        g_swim_distance += horizontal;
+        if (g_swim_distance >= 1.6f) {
+            g_swim_distance = fmodf(g_swim_distance, 1.6f);
+            pex_sound_play("liquid.swim", fminf(horizontal * 2.0f, 0.6f), pex_living_sound_pitch_125());
+        }
+    }
+    if (!in_water && !in_lava && g_player_on_ground && horizontal > 0.015f && g_distance_walked >= g_next_footstep_distance) {
         int bx = (int)floorf(g_player_x);
         int by = (int)floorf(g_player_y - 1.75f);
         int bz = (int)floorf(g_player_z);

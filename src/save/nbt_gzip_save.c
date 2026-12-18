@@ -87,8 +87,8 @@ static int write_gzip_store(const char *path, const unsigned char *data, size_t 
     }
     write_le32(f, crc32_bytes(data, len));
     write_le32(f, (unsigned int)(len & 0xFFFFFFFFu));
-    fclose(f);
-    return 1;
+    int ok = !ferror(f);
+    return fclose(f) == 0 && ok;
 }
 
 static int make_dir_recursive(const char *path) {
@@ -163,8 +163,8 @@ static int write_session_lock(const char *world_dir) {
     FILE *f = fopen(path, "wb");
     if (!f) return 0;
     write_be64_file(f, (long long)time(NULL) * 1000LL);
-    fclose(f);
-    return 1;
+    int ok = !ferror(f);
+    return fclose(f) == 0 && ok;
 }
 
 /* -------------------------------------------------------------------------

@@ -150,11 +150,22 @@ static void set_screen(ScreenId s) {
 
 
 
+#include <errno.h>
+
 static int java_string_hash_compat(const char *s) {
-    int32_t h = 0;
-    if (!s) return 0;
-    while (*s) h = (int32_t)(31 * h + (unsigned char)*s++);
-    return (int)h;
+    /* String.hashCode operates on UTF-16 code units, with 32-bit wraparound. */
+    uint32_t h = 0;
+    const unsigned char *p = (const unsigned char *)s;
+    while (p && *p) {
+        unsigned int cp = font_utf8_next(&p);
+        if (cp > 0xffffu) {
+            cp -= 0x10000u;
+            h = 31u * h + 0xd800u + (cp >> 10);
+            cp = 0xdc00u + (cp & 1023u);
+        }
+        h = 31u * h + cp;
+    }
+    return (int32_t)h;
 }
 
 static void trim_ascii_in_place(char *s) {
@@ -603,6 +614,19 @@ static void clamp_world_save_scroll(void) {
     if (g_world_save_scroll > max_scroll) g_world_save_scroll = max_scroll;
 }
 
+/* Binary level.dat contains the full player state and has no name field.
+   Keep the display name independent of the save format and directory name. */
+static int read_world_display_name(WorldSaveEntry *e) {
+    char path[MAX_PATHBUF + 16];
+    snprintf(path, sizeof(path), "%s\\levelname.txt", e->path);
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    int ok = fgets(e->display_name, sizeof(e->display_name), f) != NULL;
+    fclose(f);
+    e->display_name[strcspn(e->display_name, "\r\n")] = 0;
+    return ok && e->display_name[0];
+}
+
 static void scan_world_saves(void) {
     char selected_dir[MAX_LABEL] = "";
     if (g_selected_world_index >= 0 && g_selected_world_index < g_world_save_count) {
@@ -628,7 +652,8 @@ static void scan_world_saves(void) {
             snprintf(level_path, sizeof(level_path), "%s\\level.dat", e->path);
             if (!file_exists(level_path)) continue;
 
-            if (!read_level_string_tag_for_dir(e->path, "LevelName", e->display_name, sizeof(e->display_name)) || !e->display_name[0]) {
+            if (!read_world_display_name(e) &&
+                (!read_level_string_tag_for_dir(e->path, "LevelName", e->display_name, sizeof(e->display_name)) || !e->display_name[0])) {
                 snprintf(e->display_name, sizeof(e->display_name), "%s", e->dir_name);
             }
             read_level_long_tag_for_dir(e->path, "LastPlayed", &e->last_played);
@@ -794,28 +819,19 @@ static void create_world_prepare_defaults(void) {
 }
 
 static int create_world_parse_seed(void) {
-    char seed_text[MAX_LABEL];
-    snprintf(seed_text, sizeof(seed_text), "%s", g_pending_seed_text);
-    trim_ascii_in_place(seed_text);
-    if (!seed_text[0]) {
-        g_pending_seed_set = 0;
-        g_pending_world_seed = create_world_random_seed();
-        return 1;
-    }
+    const char *text = g_pending_seed_text;
     char *end = NULL;
-    long long parsed = strtoll(seed_text, &end, 10);
-    if (end && *end == 0 && parsed != 0) {
-        g_pending_seed_set = 1;
-        g_pending_world_seed = parsed;
-        return 1;
-    }
-    if (end && *end == 0 && parsed == 0) {
-        g_pending_seed_set = 0;
-        g_pending_world_seed = create_world_random_seed();
-        return 1;
+    errno = 0;
+    long long value = strtoll(text, &end, 10);
+    /* Java rejects leading whitespace and out-of-range numbers. Both
+       become text seeds, including every space entered by the player. */
+    if (*text && (errno == ERANGE || *end || (unsigned char)*text <= ' ')) {
+        value = java_string_hash_compat(text);
+    } else if (value == 0) {
+        value = create_world_random_seed();
     }
     g_pending_seed_set = 1;
-    g_pending_world_seed = (long long)java_string_hash_compat(seed_text);
+    g_pending_world_seed = value;
     return 1;
 }
 
@@ -833,32 +849,14 @@ static void rename_selected_world_save(void) {
     trim_ascii_in_place(g_rename_world_text);
     if (!g_rename_world_text[0]) return;
     WorldSaveEntry *e = &g_world_saves[g_selected_world_index];
-    long long seed = 0;
-    if (!read_world_seed_for_dir(e->path, &seed)) seed = (long long)time(NULL);
-    int old_type = read_world_type_for_dir(e->path);
-    int old_features = 1;
-    int old_game_mode = 0;
-    read_level_int_tag_for_dir(e->path, "MapFeatures", &old_features);
-    read_level_int_tag_for_dir(e->path, "GameType", &old_game_mode);
-    int old_pending_type = g_pending_world_type;
-    int old_pending_features = g_pending_map_features;
-    int old_pending_game_mode = g_pending_game_mode;
-    int old_world_type = g_world_type;
-    int old_world_features = g_world_map_features;
-    int old_active_game_mode = g_game_mode;
-    g_pending_world_type = old_type;
-    g_pending_map_features = old_features ? 1 : 0;
-    g_pending_game_mode = old_game_mode ? 1 : 0;
-    g_world_type = old_type;
-    g_world_map_features = old_features ? 1 : 0;
-    g_game_mode = old_game_mode ? 1 : 0;
-    write_level_dat(e->path, g_rename_world_text, seed, 50, 5, 50, (long long)e->size_on_disk);
-    g_pending_world_type = old_pending_type;
-    g_pending_map_features = old_pending_features;
-    g_pending_game_mode = old_pending_game_mode;
-    g_world_type = old_world_type;
-    g_world_map_features = old_world_features;
-    g_game_mode = old_active_game_mode;
+    char path[MAX_PATHBUF + 16], tmp[MAX_PATHBUF + 24];
+    snprintf(path, sizeof(path), "%s\\levelname.txt", e->path);
+    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    FILE *f = fopen(tmp, "wb");
+    if (!f) { pex_logf("rename failed path=%s", tmp); return; }
+    size_t len = strlen(g_rename_world_text);
+    int ok = fwrite(g_rename_world_text, 1, len, f) == len;
+    if (!save_finish_file(f, tmp, path, ok)) return;
     set_screen(SCREEN_WORLD_SELECT);
 }
 
@@ -1145,8 +1143,8 @@ static void rebuild_screen(void) {
         create->enabled = g_pending_world_name[0] != 0;
         if (!g_create_more_options) {
             char gm_label[96];
-            snprintf(gm_label, sizeof(gm_label), "%s: %s",
-                     tr_key_default("selectWorld.gameMode", "Game Mode"),
+            snprintf(gm_label, sizeof(gm_label), "%s %s",
+                     tr_key_default("selectWorld.gameMode", "Game Mode:"),
                      g_pending_game_mode ? tr_key_default("selectWorld.gameMode.creative", "Creative") : tr_key_default("selectWorld.gameMode.survival", "Survival"));
             add_button_full(2, g_gui_w / 2 - 75, 100, 150, 20, gm_label, BUTTON_NORMAL);
             add_button_full(3, g_gui_w / 2 - 75, 172, 150, 20, tr_key_default("selectWorld.moreWorldOptions", "More World Options..."), BUTTON_NORMAL);
@@ -2506,7 +2504,7 @@ static void handle_keydown(WPARAM vk) {
         if (vk == VK_RETURN && (pex_tv_remote_platform_enabled() || pex_virtual_keyboard_enabled()) && !g_ui_text_input_active) { pex_ui_text_input_begin_for_current_field(); return; }
         char *field = g_create_more_options ? g_pending_seed_text : g_pending_world_name;
         size_t len = strlen(field);
-        if (vk == VK_BACK && len > 0) { field[len - 1] = 0; if (!g_create_more_options) create_world_update_folder(); rebuild_screen(); }
+        if (vk == VK_BACK && len > 0) { pex_utf8_backspace(field); if (!g_create_more_options) create_world_update_folder(); rebuild_screen(); }
         else if (vk == VK_TAB) { g_create_more_options = !g_create_more_options; g_create_edit_field = g_create_more_options ? 1 : 0; rebuild_screen(); }
         else if (vk == VK_RETURN && g_pending_world_name[0]) create_world_start();
         return;
@@ -2581,7 +2579,8 @@ static void pex_utf8_backspace(char *s) {
     if (!s) return;
     len = strlen(s);
     if (len == 0) return;
-    do { s[--len] = 0; } while (len > 0 && (((unsigned char)s[len] & 0xC0u) == 0x80u));
+    do { --len; } while (len > 0 && (((unsigned char)s[len] & 0xC0u) == 0x80u));
+    s[len] = 0;
 }
 
 static void pex_chat_append_utf8_text(const char *text) {
@@ -2626,7 +2625,19 @@ static void handle_text_input_utf8(const char *text) {
         pex_chat_append_utf8_text(text);
         return;
     }
-    /* Non-chat legacy edit boxes are still intentionally ASCII/command-safe. */
+    if (g_screen == SCREEN_CREATE_WORLD && g_create_more_options) {
+        const unsigned char *p = (const unsigned char *)text;
+        size_t len = strlen(g_pending_seed_text);
+        while (*p) {
+            unsigned int cp = font_utf8_next(&p);
+            if (pex_utf8_cp_printable_for_chat(cp) &&
+                !font_utf8_put(g_pending_seed_text, sizeof(g_pending_seed_text), &len, cp)) break;
+        }
+        g_pending_seed_text[len] = 0;
+        rebuild_screen();
+        return;
+    }
+    /* Other legacy edit boxes remain ASCII-only. */
     const unsigned char *p = (const unsigned char *)text;
     while (*p) {
         if (*p >= 32 && *p < 127) handle_char((WPARAM)*p);

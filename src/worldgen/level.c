@@ -123,9 +123,18 @@ static int32_t jr_next_int_bound(JavaRandom *r, int32_t bound) {
     } while ((int32_t)((uint32_t)bits - (uint32_t)val + (uint32_t)(bound - 1)) < 0);
     return val;
 }
-static int64_t jr_next_long(JavaRandom *r) { return ((int64_t)jr_next(r, 32) << 32) + (int64_t)jr_next(r, 32); }
+static int64_t jr_next_long(JavaRandom *r) {
+    /* Draw in Java order. The low word is sign-extended before addition. */
+    uint64_t high = (uint32_t)jr_next(r, 32);
+    int64_t low = jr_next(r, 32);
+    return (int64_t)((high << 32) + (uint64_t)low);
+}
 static float jr_next_float(JavaRandom *r) { return (float)jr_next(r, 24) / (float)(1 << 24); }
-static double jr_next_double(JavaRandom *r) { return (((int64_t)jr_next(r, 26) << 27) + (int64_t)jr_next(r, 27)) / (double)(INT64_C(1) << 53); }
+static double jr_next_double(JavaRandom *r) {
+    int64_t high = jr_next(r, 26);
+    int64_t low = jr_next(r, 27);
+    return ((high << 27) + low) / (double)(INT64_C(1) << 53);
+}
 
 static float beta_sin_table[65536];
 static int beta_sin_ready = 0;

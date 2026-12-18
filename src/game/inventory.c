@@ -2657,21 +2657,21 @@ static void flat_copy_chunk_buffers(int cx, int cz, const unsigned char *buf, co
     if (!g_copy_chunk_skip_main_light && flat_chunk_buffer_has_light_source(buf)) flat_mark_chunk_block_light_dirty(cx, cz);
 }
 
-static void save_one_modified_flat_chunk(int lcx, int lcz) {
+static int save_one_modified_flat_chunk(int lcx, int lcz) {
 #if defined(PEX_PLATFORM_PSP) && defined(PEX_PSP_MEMORY_ONLY) && PEX_PSP_MEMORY_ONLY
     if (lcz >= 0 && lcz < FLAT_RENDER_CHUNKS && lcx >= 0 && lcx < FLAT_RENDER_CHUNKS) g_flat_world_chunk_modified[lcz][lcx] = 0;
-    return;
+    return 1;
 #endif
-    if (!g_loaded_world_dir[0]) return;
-    if (lcx < 0 || lcx >= FLAT_RENDER_CHUNKS || lcz < 0 || lcz >= FLAT_RENDER_CHUNKS) return;
-    if (!g_flat_world_chunk_modified[lcz][lcx]) return;
+    if (!g_loaded_world_dir[0]) return 1;
+    if (lcx < 0 || lcx >= FLAT_RENDER_CHUNKS || lcz < 0 || lcz >= FLAT_RENDER_CHUNKS) return 1;
+    if (!g_flat_world_chunk_modified[lcz][lcx]) return 1;
 
     int cx = floor_div16(g_flat_world_origin_x) + lcx;
     int cz = floor_div16(g_flat_world_origin_z) + lcz;
     unsigned char *base = (unsigned char*)malloc(FLAT_CHUNK_BLOCK_COUNT);
     unsigned char *cur = (unsigned char*)malloc(FLAT_CHUNK_BLOCK_COUNT);
     unsigned char *cur_meta = (unsigned char*)calloc(FLAT_CHUNK_BLOCK_COUNT, 1);
-    if (!base || !cur || !cur_meta) { free(base); free(cur); free(cur_meta); return; }
+    if (!base || !cur || !cur_meta) { free(base); free(cur); free(cur_meta); return 0; }
 
     flat_generate_chunk_base_to_buffer(cx, cz, base);
     memset(cur, 0, FLAT_CHUNK_BLOCK_COUNT);
@@ -2695,28 +2695,32 @@ static void save_one_modified_flat_chunk(int lcx, int lcz) {
     flat_chunk_delta_path(cx, cz, path, sizeof(path));
     int meta_nonzero = 0;
     for (int i = 0; i < FLAT_CHUNK_BLOCK_COUNT; i++) { if (cur_meta[i]) { meta_nonzero = 1; break; } }
+    int ok;
     if (memcmp(base, cur, FLAT_CHUNK_BLOCK_COUNT) == 0 && !meta_nonzero) {
-        DeleteFileA(path);
+        ok = !file_exists(path) || DeleteFileA(path);
     } else {
-        chunk_delta_write_payload(path, cx, cz, cur, cur_meta);
+        ok = chunk_delta_write_payload(path, cx, cz, cur, cur_meta);
     }
-    g_flat_world_chunk_modified[lcz][lcx] = 0;
+    if (ok) g_flat_world_chunk_modified[lcz][lcx] = 0;
     free(base);
     free(cur);
     free(cur_meta);
+    return ok;
 }
 
-static void save_modified_flat_chunks_sync(void) {
+static int save_modified_flat_chunks_sync(void) {
 #if defined(PEX_PLATFORM_PSP) && defined(PEX_PSP_MEMORY_ONLY) && PEX_PSP_MEMORY_ONLY
     memset(g_flat_world_chunk_modified, 0, sizeof(g_flat_world_chunk_modified));
-    return;
+    return 1;
 #endif
-    if (!g_loaded_world_dir[0]) return;
+    if (!g_loaded_world_dir[0]) return 1;
+    int ok = 1;
     for (int lcz = 0; lcz < FLAT_RENDER_CHUNKS; lcz++) {
         for (int lcx = 0; lcx < FLAT_RENDER_CHUNKS; lcx++) {
-            save_one_modified_flat_chunk(lcx, lcz);
+            if (!save_one_modified_flat_chunk(lcx, lcz)) ok = 0;
         }
     }
+    return ok;
 }
 
 static void save_modified_flat_chunks(void) {
@@ -3275,7 +3279,7 @@ static void flat_set_block_raw(int x, int y, int z, int id) {
             g_save_dirty = 1;
         }
     }
-    if (id == BLOCK_LAVA || id == BLOCK_STILL_LAVA) fluid_check_for_harden(x, y, z);
+    if (block_is_liquid(id)) fluid_check_for_harden(x, y, z);
 }
 
 static void wake_falling_blocks_around(int x, int y, int z);
@@ -4259,6 +4263,15 @@ static void wake_neighbor_liquids(int x, int y, int z) {
 
 static void fluid_check_for_harden(int x, int y, int z) {
     int id = flat_get_block(x, y, z);
+    if (block_is_water(id)) {
+        /* Water arriving beside or above stationary lava must react immediately. */
+        static const int offsets[5][3] = {{1,0,0},{-1,0,0},{0,0,1},{0,0,-1},{0,-1,0}};
+        for (int i = 0; i < 5; ++i) {
+            int nx = x + offsets[i][0], ny = y + offsets[i][1], nz = z + offsets[i][2];
+            if (block_is_lava(flat_get_block(nx, ny, nz))) fluid_check_for_harden(nx, ny, nz);
+        }
+        return;
+    }
     if (!block_is_lava(id)) return;
 
     int touches_water =
@@ -4270,8 +4283,9 @@ static void fluid_check_for_harden(int x, int y, int z) {
     if (!touches_water) return;
 
     int level = flat_get_level(x, y, z);
-    if (level == 0) flat_set_block_raw(x, y, z, BLOCK_OBSIDIAN);
-    else if (level <= 4) flat_set_block_raw(x, y, z, BLOCK_COBBLESTONE);
+    if (level > 4) return;
+    flat_set_block(x, y, z, level == 0 ? BLOCK_OBSIDIAN : BLOCK_COBBLESTONE);
+    pex_sound_play_at("random.fizz", x + 0.5f, y + 0.5f, z + 0.5f, 0.5f, 1.6f);
 }
 
 static int flat_block_is_solid(int id) {
@@ -4909,15 +4923,27 @@ static float block_relative_strength_with_player_effects_188(int block_id) {
 }
 
 static void restart_hand_swing(void) {
-    /* A new click/use action should visibly restart the first-person arm
-       animation even if the previous swing has not finished yet. */
-    g_air_swing_playing = 0;
-    g_air_swing_ticks = 0;
+    /* Keep the first half of a swing visible even under rapid input. */
+    if (g_hand_swing_active && g_hand_swing_ticks < 3) return;
     g_hand_swing_active = 1;
     g_hand_swing_ticks = 0;
-    g_hand_swing_progress = 0.0f;
-    g_prev_hand_swing = 0.0f;
-    g_hand_swing = 0.0f;
+    g_prev_hand_swing = g_hand_swing = 0.0f;
+}
+
+static void advance_hand_swing(void) {
+    if (g_break_swing_holding && !g_hand_swing_active) restart_hand_swing();
+    if (!g_hand_swing_active) return;
+    if (++g_hand_swing_ticks >= 6) {
+        g_hand_swing_ticks = 0;
+        g_hand_swing_active = g_break_swing_holding;
+    }
+    g_hand_swing = (float)g_hand_swing_ticks / 6.0f;
+}
+
+static float interpolated_hand_swing(float partial) {
+    float delta = g_hand_swing - g_prev_hand_swing;
+    if (delta < 0.0f) delta += 1.0f;
+    return g_prev_hand_swing + delta * partial;
 }
 
 static void trigger_hand_swing(void) {
@@ -6511,13 +6537,9 @@ static int flat_raycast_liquid_source(int *ox, int *oy, int *oz) {
 }
 
 static void start_air_swing_once(void) {
-    if (g_air_swing_consumed || g_air_swing_playing) return;
+    if (g_air_swing_consumed) return;
     g_air_swing_consumed = 1;
-    g_air_swing_playing = 1;
-    g_air_swing_ticks = 0;
-    g_prev_hand_swing = 0.0f;
-    g_hand_swing = 0.0f;
-    g_hand_swing_ticks = 0;
+    restart_hand_swing();
 }
 
 static void reset_breaking_state(void) {
@@ -9360,7 +9382,7 @@ static void ingame_right_click_impl(void) {
         if (!g_mp_connected) g_save_dirty = 1;
         {
             PexBlockStepSound125 sound = pex_block_step_sound_125(door_item_id == ITEM_DOOR_IRON ? BLOCK_IRON_DOOR : BLOCK_WOOD_DOOR);
-            pex_sound_play_at(sound.step_key, (float)px + 0.5f, (float)py + 0.5f, (float)pz + 0.5f,
+            pex_sound_play_at(sound.place_key, (float)px + 0.5f, (float)py + 0.5f, (float)pz + 0.5f,
                               (sound.volume + 1.0f) * 0.5f, sound.pitch * 0.8f);
         }
         pex_stats_add_used(door_item_id, 1);
@@ -9427,7 +9449,7 @@ static void ingame_right_click_impl(void) {
     pex_stats_add_used(placed_item_id, 1);
     {
         PexBlockStepSound125 sound = pex_block_step_sound_125(place_id);
-        pex_sound_play_at(sound.step_key, (float)px + 0.5f, (float)py + 0.5f, (float)pz + 0.5f,
+        pex_sound_play_at(sound.place_key, (float)px + 0.5f, (float)py + 0.5f, (float)pz + 0.5f,
                           (sound.volume + 1.0f) * 0.5f, sound.pitch * 0.8f);
     }
     restart_hand_swing();
@@ -10113,12 +10135,11 @@ static void reset_flat_player_spawn(void) {
     g_camera_pitch = g_prev_camera_pitch = 0.0f;
     g_render_arm_yaw = g_prev_render_arm_yaw = 0.0f;
     g_render_arm_pitch = g_prev_render_arm_pitch = 0.0f;
+    g_player_was_in_water = 0;
+    g_swim_distance = 0.0f;
     g_hand_swing = g_prev_hand_swing = 0.0f;
     g_hand_swing_ticks = 0;
-    g_hand_swing_progress = 0.0f;
     g_hand_swing_active = 0;
-    g_air_swing_playing = 0;
-    g_air_swing_ticks = 0;
     g_air_swing_consumed = 0;
     g_break_swing_consumed = 0;
     g_break_swing_holding = 0;
@@ -10152,7 +10173,7 @@ static int fluid_same_family(int id, int is_water) {
 static int fluid_cell_replaceable(int id, int is_water) {
     if (id == 0) return 1;
     if (fluid_same_family(id, is_water)) return 0;
-    if (block_is_lava(id)) return 0;
+    if (block_is_liquid(id)) return 0;
     return !block_material_blocks_liquid(id);
 }
 
@@ -10225,11 +10246,11 @@ static int fluid_effective_level_at(int x, int y, int z, int is_water) {
     return level;
 }
 
-static int fluid_side_exposed_for_flow(int x, int y, int z) {
+static int fluid_side_blocks_flow(int x, int y, int z) {
     int id = flat_get_block(x, y, z);
     if (block_is_liquid(id)) return 0;
     if (id == BLOCK_ICE) return 0;
-    return !block_material_blocks_liquid(id);
+    return block_material_blocks_liquid(id);
 }
 
 static void fluid_flow_vector_at(int x, int y, int z, int is_water, float *vx, float *vy, float *vz) {
@@ -10259,14 +10280,14 @@ static void fluid_flow_vector_at(int x, int y, int z, int is_water, float *vx, f
 
     if (flat_get_level(x, y, z) >= 8) {
         int edge =
-            fluid_side_exposed_for_flow(x, y, z - 1) ||
-            fluid_side_exposed_for_flow(x, y, z + 1) ||
-            fluid_side_exposed_for_flow(x - 1, y, z) ||
-            fluid_side_exposed_for_flow(x + 1, y, z) ||
-            fluid_side_exposed_for_flow(x, y + 1, z - 1) ||
-            fluid_side_exposed_for_flow(x, y + 1, z + 1) ||
-            fluid_side_exposed_for_flow(x - 1, y + 1, z) ||
-            fluid_side_exposed_for_flow(x + 1, y + 1, z);
+            fluid_side_blocks_flow(x, y, z - 1) ||
+            fluid_side_blocks_flow(x, y, z + 1) ||
+            fluid_side_blocks_flow(x - 1, y, z) ||
+            fluid_side_blocks_flow(x + 1, y, z) ||
+            fluid_side_blocks_flow(x, y + 1, z - 1) ||
+            fluid_side_blocks_flow(x, y + 1, z + 1) ||
+            fluid_side_blocks_flow(x - 1, y + 1, z) ||
+            fluid_side_blocks_flow(x + 1, y + 1, z);
         if (edge) {
             float len = sqrtf(ax * ax + ay * ay + az * az);
             if (len > 0.0001f) { ax /= len; ay /= len; az /= len; }
@@ -10282,6 +10303,11 @@ static void fluid_flow_vector_at(int x, int y, int z, int is_water, float *vx, f
     }
 }
 
+static float fluid_surface_y(int x, int y, int z, int water) {
+    if (fluid_same_family(flat_get_block(x, y + 1, z), water)) return (float)y + 1.0f;
+    return (float)y + 1.0f - fluid_decay_height(flat_get_level(x, y, z));
+}
+
 static int flat_entity_handle_water_025(float x, float y, float z, float *mx, float *my, float *mz) {
     const float half = 0.125f;
     float min_x = x - half, max_x = x + half;
@@ -10294,8 +10320,7 @@ static int flat_entity_handle_water_025(float x, float y, float z, float *mx, fl
     int touched = 0;
     for (int yy = y0; yy < y1; ++yy) for (int zz = z0; zz < z1; ++zz) for (int xx = x0; xx < x1; ++xx) {
         if (!fluid_same_family(flat_get_block(xx, yy, zz), 1)) continue;
-        float surface = (float)(yy + 1) - fluid_decay_height(flat_get_level(xx, yy, zz));
-        if (max_y < surface) continue;
+        if (min_y >= fluid_surface_y(xx, yy, zz, 1) || max_y <= yy) continue;
         touched = 1;
         fluid_flow_vector_at(xx, yy, zz, 1, &vx, &vy, &vz);
     }
@@ -10308,12 +10333,13 @@ static int flat_entity_handle_water_025(float x, float y, float z, float *mx, fl
     return touched;
 }
 
-static void apply_player_fluid_velocity(int is_water) {
+static int player_fluid_contact(int is_water, int apply_current) {
+    int touched = 0;
     float vx = 0.0f, vy = 0.0f, vz = 0.0f;
     float min_x = g_player_x - 0.30f;
     float max_x = g_player_x + 0.30f;
-    float min_y = g_player_y - 1.62f - 0.40f;
-    float max_y = g_player_y;
+    float min_y = g_player_y - 1.62f + 0.001f;
+    float max_y = g_player_y + 0.18f - 0.001f;
     float min_z = g_player_z - 0.30f;
     float max_z = g_player_z + 0.30f;
 
@@ -10324,8 +10350,10 @@ static void apply_player_fluid_velocity(int is_water) {
         for (int z = z0; z < z1; z++) {
             for (int x = x0; x < x1; x++) {
                 if (!fluid_same_family(flat_get_block(x, y, z), is_water)) continue;
-                float surface = (float)(y + 1) - fluid_decay_height(flat_get_level(x, y, z));
-                if (max_y < surface) continue;
+                if (min_y >= fluid_surface_y(x, y, z, is_water) || max_y <= y ||
+                    min_x >= x + 1 || max_x <= x || min_z >= z + 1 || max_z <= z) continue;
+                if (!apply_current) return 1;
+                touched = 1;
                 fluid_flow_vector_at(x, y, z, is_water, &vx, &vy, &vz);
             }
         }
@@ -10333,11 +10361,12 @@ static void apply_player_fluid_velocity(int is_water) {
 
     float len = sqrtf(vx * vx + vy * vy + vz * vz);
     if (len > 0.0001f) {
-        const float push = 0.004f;
+        const float push = 0.014f;
         g_player_motion_x += (vx / len) * push;
         g_player_motion_y += (vy / len) * push;
         g_player_motion_z += (vz / len) * push;
     }
+    return touched;
 }
 
 static void update_liquids(void) {
@@ -10361,7 +10390,7 @@ static void update_liquids(void) {
     int tick_lava = (g_ingame_ticks % 60) == 0;
 #else
     int tick_water = (g_ingame_ticks % 5) == 0;
-    int tick_lava = (g_ingame_ticks % 30) == 0;
+    int tick_lava = (g_ingame_ticks % (g_current_dimension == -1 ? 10 : 30)) == 0;
 #endif
     if (!tick_water && !tick_lava) return;
 
@@ -10412,6 +10441,8 @@ static void update_liquids(void) {
         }
     }
 
+    /* Finish all directions for each cell before checking the budget. A cell
+       that becomes still here may never be scheduled again. */
     for (int i = 0; i < fluid_tick_count && changes_left > 0; i++) {
         int x = fluid_ticks[i].x;
         int y = fluid_ticks[i].y;
@@ -10420,7 +10451,7 @@ static void update_liquids(void) {
         int id = flat_get_block(x, y, z);
         if (!block_is_flowing_liquid(id) || !fluid_same_family(id, is_water)) continue;
 
-        int decay = is_water ? 1 : 2;
+        int decay = (is_water || g_current_dimension == -1) ? 1 : 2;
 
         fluid_check_for_harden(x, y, z);
         id = flat_get_block(x, y, z);
@@ -10459,25 +10490,29 @@ static void update_liquids(void) {
                     continue;
                 }
                 flat_set_fluid(x, y, z, fluid_flow_id(is_water), new_level);
+                if (!fluid_same_family(flat_get_block(x, y, z), is_water)) continue;
                 wake_neighbor_liquids(x, y, z);
                 level = new_level;
                 moved = 1;
                 changes_left--;
-                if (changes_left <= 0) continue;
             } else {
                 fluid_set_still_if_stable(x, y, z, is_water, level);
                 moved = 1;
                 changes_left--;
-                if (changes_left <= 0) continue;
             }
         } else {
             fluid_set_still_if_stable(x, y, z, is_water, level);
             moved = 1;
             changes_left--;
-            if (changes_left <= 0) continue;
         }
 
         int below = flat_get_block(x, y - 1, z);
+        if (!is_water && block_is_water(below)) {
+            flat_set_block(x, y - 1, z, BLOCK_STONE);
+            pex_sound_play_at("random.fizz", x + 0.5f, y, z + 0.5f, 0.5f, 1.6f);
+            changes_left--;
+            continue;
+        }
         if (fluid_cell_replaceable(below, is_water)) {
             int fall_level = (level >= 8) ? level : level + 8;
             fluid_spread_to(x, y - 1, z, is_water, fall_level);
@@ -10492,7 +10527,7 @@ static void update_liquids(void) {
 
         int dirs[4];
         fluid_optimal_dirs(x, y, z, is_water, dirs);
-        for (int d = 0; d < 4 && changes_left > 0; d++) {
+        for (int d = 0; d < 4; d++) {
             if (!dirs[d]) continue;
             int nx = x + FLUID_DX[d], nz = z + FLUID_DZ[d];
             if (!fluid_cell_replaceable(flat_get_block(nx, y, nz), is_water)) continue;
@@ -12371,7 +12406,9 @@ static int flat_player_head_block(void) {
     int bx = (int)floorf(g_player_x);
     int by = (int)floorf(g_player_y);
     int bz = (int)floorf(g_player_z);
-    return flat_get_block(bx, by, bz);
+    int id = flat_get_block(bx, by, bz);
+    if (block_is_liquid(id) && g_player_y >= fluid_surface_y(bx, by, bz, block_is_water(id))) return 0;
+    return id;
 }
 
 static int flat_player_head_in_water(void) {
@@ -12383,17 +12420,9 @@ static int flat_player_head_in_lava(void) {
 }
 
 static int flat_player_in_water(void) {
-    /* Physics/swimming intentionally still checks body/feet contact. */
-    int bx = (int)floorf(g_player_x);
-    int by = (int)floorf(g_player_y - 0.25f);
-    int bz = (int)floorf(g_player_z);
-    return block_is_water(flat_get_block(bx, by, bz)) || block_is_water(flat_get_block(bx, by - 1, bz));
+    return player_fluid_contact(1, 0);
 }
 
 static int flat_player_in_lava(void) {
-    /* Physics/swimming intentionally still checks body/feet contact. */
-    int bx = (int)floorf(g_player_x);
-    int by = (int)floorf(g_player_y - 0.25f);
-    int bz = (int)floorf(g_player_z);
-    return block_is_lava(flat_get_block(bx, by, bz)) || block_is_lava(flat_get_block(bx, by - 1, bz));
+    return player_fluid_contact(0, 0);
 }
