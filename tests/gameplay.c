@@ -113,6 +113,8 @@ int main(void) {
     assert(flat_chunk_generated_at_block(5, 5));
 
     restart_hand_swing();
+    advance_hand_swing();
+    assert(g_hand_swing_active && g_hand_swing_ticks == 0);
     for (int i = 0; i < 6; ++i) {
         g_prev_hand_swing = g_hand_swing;
         advance_hand_swing();
@@ -122,6 +124,7 @@ int main(void) {
 
     g_air_swing_consumed = 0;
     start_air_swing_once();
+    advance_hand_swing();
     for (int i = 0; i < 4; ++i) advance_hand_swing();
     g_air_swing_consumed = 0;
     start_air_swing_once();
@@ -130,6 +133,35 @@ int main(void) {
     advance_hand_swing();
     assert(!g_hand_swing_active);
 
+    /* Holding on a target repeats at half duration plus the wrap tick.
+       Do not let a block break or the hit cooldown reset the pose. */
+    g_player_x = 8.5f; g_player_y = 94.5f; g_player_z = 8.5f;
+    g_player_pitch = g_player_yaw = 0;
+    g_game_mode = 0;
+    flat_set_block(8,94,10,BLOCK_STONE);
+    flat_set_block(8,94,11,BLOCK_STONE);
+    g_sdl2_mouse_buttons[1] = 1;
+    for (int tick = 0; tick < 12; ++tick) {
+        g_prev_hand_swing = g_hand_swing;
+        if (tick == 3) g_break_damage = 1.0f;
+        update_breaking();
+        assert(g_break_swing_holding);
+        advance_hand_swing();
+        assert(g_hand_swing_ticks == tick % 4);
+        if (tick == 3) assert(g_block_hit_delay == 5 && !flat_get_block(8,94,10));
+        if (tick == 4) assert(fabsf(interpolated_hand_swing(0.5f) - 0.75f) < 1e-5f);
+    }
+    g_sdl2_mouse_buttons[1] = 0;
+    world_left_mouse_released();
+    for (int tick = 0; tick < 3; ++tick) advance_hand_swing();
+    assert(!g_hand_swing_active && g_hand_swing == 0);
+    g_player_potion_effects[PEX_POTION_HASTE].duration = 10;
+    assert(hand_swing_duration() == 5);
+    g_player_potion_effects[PEX_POTION_HASTE].duration = 0;
+    g_player_potion_effects[PEX_POTION_MINING_FATIGUE].duration = 10;
+    assert(hand_swing_duration() == 8);
+    g_player_potion_effects[PEX_POTION_MINING_FATIGUE].duration = 0;
+    memset(g_drops, 0, sizeof(g_drops));
     g_opts.fov = 110;
     g_prev_fov_modifier_hand = g_fov_modifier_hand = 1.1f;
     assert(player_projection_fov(1) == 70.0 && player_projection_fov(0) > 120);

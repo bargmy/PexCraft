@@ -2587,8 +2587,7 @@ static int g_hand_swing_active = 0;
 /* Air-click one-shot swing from the current branch:
    clicking air starts one swing, holding does not loop it. */
 static int g_air_swing_consumed = 0;
-/* Block-breaking swing one-shot while LMB is held: play one full cycle, do not loop/flicker. */
-static int g_break_swing_consumed = 0;
+/* Set by the mining raycast, independently of block damage cooldown. */
 static int g_break_swing_holding = 0;
 static int g_last_sent_mine_stage = -1;
 

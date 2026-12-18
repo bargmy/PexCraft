@@ -4935,22 +4935,33 @@ static float block_relative_strength_with_player_effects_188(int block_id) {
     return strength;
 }
 
+static int hand_swing_duration(void) {
+    if (player_has_potion(PEX_POTION_HASTE)) {
+        int duration = 6 - (player_potion_amplifier(PEX_POTION_HASTE) + 1);
+        return duration > 0 ? duration : 1;
+    }
+    if (player_has_potion(PEX_POTION_MINING_FATIGUE))
+        return 6 + 2 * (player_potion_amplifier(PEX_POTION_MINING_FATIGUE) + 1);
+    return 6;
+}
+
 static void restart_hand_swing(void) {
-    /* Keep the first half of a swing visible even under rapid input. */
-    if (g_hand_swing_active && g_hand_swing_ticks < 3) return;
+    if (g_hand_swing_active && g_hand_swing_ticks < hand_swing_duration() / 2) return;
+    /* Queue the next cycle. Preserve the prior pose until the next tick so
+       interpolation can finish the return stroke instead of snapping to rest. */
     g_hand_swing_active = 1;
-    g_hand_swing_ticks = 0;
-    g_prev_hand_swing = g_hand_swing = 0.0f;
+    g_hand_swing_ticks = -1;
 }
 
 static void advance_hand_swing(void) {
-    if (g_break_swing_holding && !g_hand_swing_active) restart_hand_swing();
+    if (g_break_swing_holding) restart_hand_swing();
     if (!g_hand_swing_active) return;
-    if (++g_hand_swing_ticks >= 6) {
+    int duration = hand_swing_duration();
+    if (++g_hand_swing_ticks >= duration) {
         g_hand_swing_ticks = 0;
-        g_hand_swing_active = g_break_swing_holding;
+        g_hand_swing_active = 0;
     }
-    g_hand_swing = (float)g_hand_swing_ticks / 6.0f;
+    g_hand_swing = (float)g_hand_swing_ticks / duration;
 }
 
 static float interpolated_hand_swing(float partial) {
@@ -4960,12 +4971,7 @@ static float interpolated_hand_swing(float partial) {
 }
 
 static void trigger_hand_swing(void) {
-    /* Holding mine must not reset every tick, otherwise the hand freezes at
-       the start of the swing.  For discrete re-click/place actions use
-       restart_hand_swing(). */
-    if (!g_hand_swing_active && g_hand_swing_ticks == 0) {
-        restart_hand_swing();
-    }
+    if (!g_hand_swing_active) restart_hand_swing();
 }
 
 static int flat_player_aabb_collides(float px, float py, float pz) {
@@ -7153,7 +7159,6 @@ static void break_target_block(void) {
             door_break_at(g_break_x, g_break_y, g_break_z, !player_is_creative() && held_item_can_harvest_drop(id));
             redstone_update_near(g_break_x, g_break_y, g_break_z);
         }
-        restart_hand_swing();
         return;
     }
 
@@ -7165,7 +7170,6 @@ static void break_target_block(void) {
         pex_net_send_player_action(PEX_ACTION_BREAK, g_break_x, g_break_y, g_break_z, g_break_face, id);
         flat_set_block(g_break_x, g_break_y, g_break_z, 0);
         pex_net_send_block_action(PEX_BLOCK_BREAK, g_break_x, g_break_y, g_break_z, g_break_face, 0);
-        restart_hand_swing();
         return;
     }
 
@@ -7207,30 +7211,30 @@ static void break_target_block(void) {
         if (drop > 0)
             spawn_item_stack((float)g_break_x + 0.5f, (float)g_break_y + 0.7f, (float)g_break_z + 0.5f, make_stack(drop, 1, 0), 1);
     }
-    restart_hand_swing();
 }
 
 static void update_breaking(void) {
     g_prev_break_damage = g_break_damage;
-
-    if (g_block_hit_delay > 0) {
-        g_block_hit_delay--;
-        return;
-    }
-
+    g_break_swing_holding = 0;
+    int waiting = g_block_hit_delay > 0;
+    if (waiting) --g_block_hit_delay;
     if (!key_down_vk(VK_LBUTTON)) {
         reset_breaking_state();
         return;
     }
 
     FlatRayHit hit = flat_raycast();
-    if (!hit.hit) {
+    int id = hit.hit ? flat_get_block(hit.bx, hit.by, hit.bz) : 0;
+    if (!id || block_is_liquid(id)) {
         reset_breaking_state();
         return;
     }
 
-    int id = flat_get_block(hit.bx, hit.by, hit.bz);
-    if (id == 0 || (id == BLOCK_BEDROCK && !player_is_creative()) || block_is_liquid(id)) {
+    /* The hit delay gates damage, not the arm. Keep swinging while there
+       is a target, including on the first tick of a different block. */
+    g_break_swing_holding = 1;
+    if (waiting) return;
+    if (id == BLOCK_BEDROCK && !player_is_creative()) {
         reset_breaking_state();
         return;
     }
@@ -7247,7 +7251,6 @@ static void update_breaking(void) {
         g_last_sent_mine_stage = -1;
         break_target_block();
         g_block_hit_delay = 5;
-        g_break_swing_holding = 1;
         return;
     }
 
@@ -7269,7 +7272,7 @@ static void update_breaking(void) {
         return;
     }
 
-    g_break_swing_holding = 1;
+    g_break_face = hit.face;
 
     if (g_ingame_ticks != g_last_hit_particle_tick ||
         g_break_x != g_last_hit_particle_x || g_break_y != g_last_hit_particle_y ||
@@ -7311,7 +7314,7 @@ static void update_breaking(void) {
     }
 }
 
-static void world_left_mouse_released(void) { reset_breaking_state(); g_block_hit_delay = 0; g_left_click_counter = 0; g_left_click_counter_just_set = 0; g_break_swing_consumed = 0; g_break_swing_holding = 0; }
+static void world_left_mouse_released(void) { reset_breaking_state(); g_block_hit_delay = 0; g_left_click_counter = 0; g_left_click_counter_just_set = 0; g_break_swing_holding = 0; }
 
 static int item_is_placeable_block_id(int id) {
     if (id <= 0 || (id == BLOCK_BEDROCK && !player_is_creative())) return 0;
@@ -10162,7 +10165,6 @@ static void reset_flat_player_spawn(void) {
     g_hand_swing_ticks = 0;
     g_hand_swing_active = 0;
     g_air_swing_consumed = 0;
-    g_break_swing_consumed = 0;
     g_break_swing_holding = 0;
 }
 
