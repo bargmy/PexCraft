@@ -1422,6 +1422,15 @@ static void pex_upload_animated_terrain_tile(int tile, int tile_size,
     if (upload != stack_upload) free(upload);
 }
 
+/* Keep cosmetic randomness independent of gameplay and liquid animation. */
+static float fire_noise_125(void) {
+    static unsigned int state = 0x7e35a09bu;
+    state ^= state << 13;
+    state ^= state >> 17;
+    state ^= state << 5;
+    return (state >> 8) * (1.f / 16777216.f);
+}
+
 static void update_liquid_texture_animation(void) {
     int do_water = stivufine_animate_water_texture();
     int do_lava = stivufine_animate_lava_texture();
@@ -1436,19 +1445,28 @@ static void update_liquid_texture_animation(void) {
     int steps = fire_atlas == tex_terrain.rgba ? !!g_opts.sf_animated_fire : 20;
     fire_atlas = tex_terrain.rgba;
     for (int f = 0; steps && f < 2; ++f) {
-        for (int step = 0; step < steps; ++step)
-        for (int y = 0; y < 20; ++y) for (int x = 0; x < 16; ++x) {
-            float *row = heat[f][(y+1)%20];
-            float h = y == 19 ? 0.25f + 1.4f * pex_liquid_rand01() :
-                (row[(x+15)&15] + 4*row[x] + row[(x+1)&15]) * 0.155f;
-            heat[f][y][x] = h;
-            if (y >= 16) continue;
-            float t = fminf(1.f,h * 1.65f);
-            unsigned char *px = tilebuf + 4*(y*16+x);
+        for (int step = 0; step < steps; ++step) {
+            /* Carry heat mostly straight up. Small lateral diffusion and
+               intermittent embers preserve distinct tongues of flame. */
+            for (int y = 0; y < 19; ++y) {
+                const float *row = heat[f][y+1];
+                for (int x = 0; x < 16; ++x) {
+                    float sides = row[(x+15)&15] + row[(x+1)&15];
+                    heat[f][y][x] = row[x]*0.82f + sides*0.04f + heat[f][y][x]*0.045f;
+                }
+            }
+            for (int x = 0; x < 16; ++x) {
+                float ember = fire_noise_125();
+                heat[f][19][x] = 0.2f + 2.2f*ember*ember*ember;
+            }
+        }
+        for (int i = 0; i < 256; ++i) {
+            float t = fminf(1.f,heat[f][i/16][i%16] * 1.8f);
+            unsigned char *px = tilebuf + 4*i;
             px[0] = (unsigned char)(100+155*t);
             px[1] = (unsigned char)(255*t*t);
             px[2] = (unsigned char)(255*powf(t,10));
-            px[3] = t > 0.42f ? 255 : 0;
+            px[3] = t >= 0.5f ? 255 : 0;
         }
         pex_upload_animated_terrain_tile(31+16*f,1,tilebuf);
     }

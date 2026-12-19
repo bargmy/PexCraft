@@ -123,12 +123,13 @@ int main(void) {
         for (int i=0;i<32*32;++i) assert(sky[i*4]<30 && sky[i*4+1]<30 && sky[i*4+2]<30);
         update_liquid_texture_animation();
         for (int tile=31; tile<=47; tile+=16) {
-            int visible=0;
+            int visible=0, edges=0;
             for (int y=0;y<16;++y) for (int x=0;x<16;++x) {
                 unsigned char *pixel = tex_terrain.rgba + 4*((tile/16*16+y)*256+240+x);
+                if (x && pixel[3]!=pixel[-1]) ++edges;
                 if (pixel[3]) { assert(pixel[1]>0); ++visible; }
             }
-            assert(visible>0 && visible<256);
+            assert(visible>0 && visible<256 && edges>=8);
         }
         puts("End sky and animated fire checks passed");
     }
