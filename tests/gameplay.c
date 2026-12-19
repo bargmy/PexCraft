@@ -187,10 +187,10 @@ static void test_release_recipes(void) {
     memset(g_armor_inventory,0,sizeof(g_armor_inventory));
     armor_sync_player_armor();
     g_player_damage_remainder = 0;
-    assert(harvest_stack(BLOCK_WOOL,14).damage == 14);
-    assert(harvest_stack(BLOCK_GLASS,0).count == 0);
-    assert(harvest_stack(BLOCK_CLAY,0).count == 4);
-    assert(harvest_stack(BLOCK_LAPIS_ORE,0).damage == 4);
+    assert(harvest_stack(BLOCK_WOOL,14,NULL).damage == 14);
+    assert(harvest_stack(BLOCK_GLASS,0,NULL).count == 0);
+    assert(harvest_stack(BLOCK_CLAY,0,NULL).count == 4);
+    assert(harvest_stack(BLOCK_LAPIS_ORE,0,NULL).damage == 4);
 }
 
 static void test_use_actions(void) {
@@ -422,6 +422,149 @@ static void test_bow_enchantments(void) {
     g_bow_use_ticks = 20;
     assert(release_bow_item_use() && !g_projectiles[2].player_arrow && bow->damage==1);
     g_game_mode = 0;
+}
+
+static void test_harvest_and_melee(void) {
+    memset(g_player_potion_effects,0,sizeof(g_player_potion_effects));
+    g_game_mode = g_mp_connected = g_selected_hotbar_slot = g_player_dead = 0;
+    ItemStack *held = g_inventory;
+    *held = make_stack(ITEM_PICKAXE_DIAMOND,1,0);
+    assert(item_stack_set_enchant_125(held,PEX_ENCHANT_SILK_TOUCH,1));
+    assert(harvest_stack(BLOCK_GLASS,0,held).id == BLOCK_GLASS);
+    assert(!harvest_stack(BLOCK_GLASS_PANE,0,held).count);
+    assert(!harvest_stack(BLOCK_ICE,0,held).count);
+    assert(harvest_stack(BLOCK_LEAVES,7,held).damage == 7);
+    ItemStack slab = harvest_stack(BLOCK_DOUBLE_SLAB,3,held);
+    assert(slab.id == BLOCK_SLAB && slab.count == 1 && slab.damage == 3);
+    assert(harvest_stack(BLOCK_REDSTONE_ORE_GLOWING,0,held).id == BLOCK_REDSTONE_ORE);
+
+    *held = make_stack(ITEM_PICKAXE_DIAMOND,1,0);
+    assert(item_stack_set_enchant_125(held,PEX_ENCHANT_FORTUNE,3));
+    int diamonds[5] = {0};
+    const int ranges[][3] = {{BLOCK_LAPIS_ORE,4,32},{BLOCK_REDSTONE_ORE,4,8},
+        {BLOCK_GLOWSTONE,2,4},{BLOCK_MELON,3,9},{BLOCK_NETHER_WART,2,7}};
+    for (unsigned i=0; i<sizeof(ranges)/sizeof(*ranges); ++i) {
+        int low = 100, high = 0;
+        for (int j=0; j<2000; ++j) {
+            int n = harvest_stack(ranges[i][0],7,held).count;
+            if (n < low) low = n;
+            if (n > high) high = n;
+            ItemStack d = harvest_stack(BLOCK_DIAMOND_ORE,0,held);
+            assert(d.id == ITEM_DIAMOND && d.count >= 1 && d.count <= 4);
+            ++diamonds[d.count];
+            assert(harvest_stack(BLOCK_GRAVEL,0,held).id == ITEM_FLINT);
+        }
+        assert(low == ranges[i][1] && high == ranges[i][2]);
+    }
+    assert(diamonds[1] > 3600 && diamonds[1] < 4400);
+    for (int i=2; i<=4; ++i) assert(diamonds[i] > 1700 && diamonds[i] < 2300);
+    assert(item_stack_set_enchant_125(held,PEX_ENCHANT_UNBREAKING,3));
+    int worn = 0;
+    for (int i=0; i<4000; ++i) {
+        held->damage = 0;
+        damage_held_item(held,2);
+        assert(!held->damage || held->damage == 2);
+        worn += held->damage != 0;
+    }
+    assert(worn > 850 && worn < 1150);
+
+    g_break_x = g_break_z = 7; g_break_y = 84;
+    *held = make_stack(ITEM_SHEARS,1,0);
+    const int cuts[][4] = {{BLOCK_WEB,ITEM_STRING,0,1},{BLOCK_LEAVES,BLOCK_LEAVES,3,2},
+                           {BLOCK_DEAD_BUSH,BLOCK_DEAD_BUSH,0,2},{BLOCK_VINE,BLOCK_VINE,0,3}};
+    g_player_food_exhaustion = 0;
+    for (int i=0; i<4; ++i) {
+        memset(g_drops,0,sizeof(g_drops));
+        flat_set_block(7,84,7,cuts[i][0]);
+        flat_set_meta_raw(7,84,7,i==1 ? 7 : 0);
+        break_target_block();
+        assert(g_drops[0].active && g_drops[0].stack.id == cuts[i][1]);
+        assert(g_drops[0].stack.damage == cuts[i][2] && held->damage == cuts[i][3]);
+    }
+    assert(fabsf(g_player_food_exhaustion-.025f)<1e-6f);
+    int seeds = 0;
+    for (int i=0; i<100; ++i) {
+        memset(g_drops,0,sizeof(g_drops));
+        flat_set_block_raw(7,83,7,0);
+        flat_set_block_raw(7,84,7,BLOCK_CROPS);
+        flat_set_meta_raw(7,84,7,7);
+        unsupported_block_neighbor_cleanup(7,83,7);
+        assert(!flat_get_block(7,84,7) && g_drops[0].active && g_drops[0].stack.id == ITEM_WHEAT);
+        for (int k=1; k<MAX_DROP_ENTITIES; ++k)
+            if (g_drops[k].active && g_drops[k].stack.id == ITEM_SEEDS) seeds += g_drops[k].stack.count;
+    }
+    assert(seeds > 100 && seeds < 220);
+
+    PassiveMob *m = g_passive_mobs;
+    *m = (PassiveMob){.active=1,.type=PASSIVE_MOB_COW,.health=10,.x=8,.z=10};
+    *held = make_stack(ITEM_WOODEN_SWORD,1,0);
+    assert(item_stack_set_enchant_125(held,PEX_ENCHANT_SMITE,2));
+    assert(!player_melee_enchantment_roll(held,m));
+    m->type = PASSIVE_MOB_ZOMBIE;
+    int seen = 0;
+    for (int i=0; i<256; ++i) seen |= 1 << player_melee_enchantment_roll(held,m);
+    assert(seen == 0x1fe);
+    m->type = PASSIVE_MOB_CAVE_SPIDER;
+    assert(!player_melee_enchantment_roll(held,m));
+    assert(item_stack_set_enchant_125(held,PEX_ENCHANT_BANE,1));
+    seen = 0;
+    for (int i=0; i<256; ++i) seen |= 1 << player_melee_enchantment_roll(held,m);
+    assert(seen == 0x1e);
+    m->type = PASSIVE_MOB_COW;
+    assert(item_stack_set_enchant_125(held,PEX_ENCHANT_SHARPNESS,1));
+    seen = 0;
+    for (int i=0; i<256; ++i) seen |= 1 << player_melee_enchantment_roll(held,m);
+    assert(seen == 0xe);
+
+    g_player_x = g_player_z = 8.5f; g_player_y = 101.f;
+    g_player_on_ground = 0; g_player_fall_distance = 1; g_player_riding_passive_mob = -1;
+    flat_set_block_raw(8,99,8,0);
+    assert(player_melee_can_crit());
+    flat_set_block_raw(8,99,8,BLOCK_VINE);
+    assert(!player_melee_can_crit());
+    flat_set_block_raw(8,99,8,BLOCK_WATER);
+    assert(!player_melee_can_crit());
+    flat_set_block_raw(8,99,8,0);
+    g_player_potion_effects[PEX_POTION_BLINDNESS].duration = 10;
+    assert(!player_melee_can_crit());
+    g_player_potion_effects[PEX_POTION_BLINDNESS].duration = 0;
+    g_player_riding_passive_mob = 1;
+    assert(!player_melee_can_crit());
+    g_player_riding_passive_mob = -1;
+    *held = make_stack(ITEM_DIAMOND_SWORD,1,0);
+    seen = 0;
+    for (int i=0; i<128; ++i) {
+        m->damage_cooldown = 0;
+        m->health = 20;
+        player_melee_hit_125(m);
+        assert(m->health >= 9 && m->health <= 13);
+        seen |= 1 << (13 - m->health);
+    }
+    assert(seen == 31);
+    m->health = 10;
+    m->damage_cooldown = 0;
+    g_player_on_ground = 1;
+    assert(!player_melee_can_crit());
+    g_player_food_exhaustion = 0;
+    *held = make_stack(ITEM_WOODEN_SWORD,1,0);
+    assert(item_stack_set_enchant_125(held,PEX_ENCHANT_FIRE_ASPECT,2));
+    player_melee_hit_125(m);
+    assert(m->health == 6 && m->burn_time == 160 && held->damage == 1);
+    m->burn_time = 0;
+    player_melee_hit_125(m);
+    assert(m->health == 6 && m->burn_time == 160 && held->damage == 2);
+    assert(fabsf(g_player_food_exhaustion-.6f)<1e-6f);
+    *held = make_stack(ITEM_WOODEN_AXE,1,57);
+    player_melee_hit_125(m);
+    assert(held->damage == 59);
+    g_game_mode = 1;
+    player_melee_hit_125(m);
+    assert(held->damage == 59);
+    g_game_mode = 0;
+    player_melee_hit_125(m);
+    assert(stack_empty(held));
+    memset(m,0,sizeof(*m));
+    memset(g_drops,0,sizeof(g_drops));
 }
 
 static void test_survival_modifiers(void) {
@@ -1022,6 +1165,7 @@ int main(int argc, char **argv) {
     assert(pex_spawn_projectile_with_speed(FLAT_PROJECTILE_ARROW,0,3,2,1));
     assert(g_projectiles[0].arrow_knockback==2);
     test_bow_enchantments();
+    test_harvest_and_melee();
     test_survival_modifiers();
     const char *assets = getenv("PEX_TEST_ASSETS");
     if (assets) {

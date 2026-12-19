@@ -7167,12 +7167,14 @@ static int reeds_can_stay_at(int x, int y, int z) {
            block_is_water(flat_get_block(x, y - 1, z + 1)) || block_is_water(flat_get_block(x, y - 1, z - 1));
 }
 
+static void drop_harvest_at(int x, int y, int z, int id, int meta, const ItemStack *tool);
+
 static void drop_block_no_particles(int x, int y, int z, int drop_ok) {
     int id = flat_get_block(x, y, z);
     if (id == 0) return;
+    int meta = flat_get_meta(x,y,z);
     flat_set_block(x, y, z, 0);
-    int drop = block_drop_id(id);
-    if (drop_ok && drop > 0) spawn_item_stack((float)x + 0.5f, (float)y + 0.7f, (float)z + 0.5f, make_stack(drop, 1, 0), 1);
+    if (drop_ok && id != BLOCK_SNOW_LAYER) drop_harvest_at(x,y,z,id,meta,NULL);
 }
 
 static void unsupported_block_neighbor_cleanup(int x, int y, int z) {
@@ -7245,7 +7247,50 @@ static void unsupported_block_neighbor_cleanup(int x, int y, int z) {
         }
     }
 }
-static ItemStack harvest_stack(int id, int meta) {
+static int harvest_fortune(const ItemStack *tool) {
+    int level = item_stack_enchant_level_125(tool, PEX_ENCHANT_FORTUNE);
+    return level > 3 ? 3 : level;
+}
+
+static int harvest_sheared(int id, const ItemStack *tool) {
+    return !stack_empty(tool) && tool->id == ITEM_SHEARS &&
+           (id == BLOCK_LEAVES || id == BLOCK_TALL_GRASS || id == BLOCK_DEAD_BUSH || id == BLOCK_VINE);
+}
+
+static ItemStack harvest_stack(int id, int meta, const ItemStack *tool) {
+    if (harvest_sheared(id,tool))
+        return make_stack(id,1,id == BLOCK_VINE ? 0 : meta & 3);
+
+    /* Only special Silk Touch results need overrides. The release's ice
+       block returns no silk stack, and panes do not support Silk Touch. */
+    int silk = item_stack_enchant_level_125(tool, PEX_ENCHANT_SILK_TOUCH);
+    if (silk) {
+        switch (id) {
+            case BLOCK_STONE: case BLOCK_GRASS: case BLOCK_MYCELIUM: case BLOCK_GRAVEL:
+            case BLOCK_GLASS: case BLOCK_COAL_ORE: case BLOCK_DIAMOND_ORE: case BLOCK_LAPIS_ORE:
+            case BLOCK_BOOKSHELF: case BLOCK_CLAY: case BLOCK_SNOW_BLOCK: case BLOCK_GLOWSTONE:
+            case BLOCK_MELON: case BLOCK_BROWN_MUSHROOM_CAP: case BLOCK_RED_MUSHROOM_CAP:
+                return make_stack(id,1,0);
+            case BLOCK_REDSTONE_ORE: case BLOCK_REDSTONE_ORE_GLOWING:
+                return make_stack(BLOCK_REDSTONE_ORE,1,0);
+            case BLOCK_LOG: case BLOCK_PLANKS: case BLOCK_LEAVES:
+            case BLOCK_SANDSTONE: case BLOCK_STONE_BRICK:
+                return make_stack(id,1,meta & 15);
+            case BLOCK_REDSTONE_LAMP_ON: return make_stack(id,1,0);
+            case BLOCK_DOUBLE_SLAB: return make_stack(BLOCK_SLAB,1,meta & 7);
+            case BLOCK_SILVERFISH:
+                return make_stack(meta == 1 ? BLOCK_COBBLESTONE : meta == 2 ? BLOCK_STONE_BRICK : BLOCK_STONE,1,0);
+        }
+    }
+
+    int fortune = harvest_fortune(tool);
+    if (id == BLOCK_GRAVEL)
+        return make_stack(rand() % (10 - 3 * fortune) ? BLOCK_GRAVEL : ITEM_FLINT,1,0);
+    if (id == BLOCK_TALL_GRASS) {
+        int trials = 1 + rand() % (2 * fortune + 1), seeds = 0;
+        for (int i = 0; i < trials; ++i) if (rand() % 8 == 0) ++seeds;
+        return make_stack(seeds ? ITEM_SEEDS : 0,seeds,0);
+    }
     int drop = block_drop_id(id), count = 1, damage = 0;
     switch (id) {
         case BLOCK_LOG: case BLOCK_SAPLING: case BLOCK_PLANKS:
@@ -7253,14 +7298,35 @@ static ItemStack harvest_stack(int id, int meta) {
         case BLOCK_WOOL: damage = meta & 15; break;
         case BLOCK_DOUBLE_SLAB: count = 2; damage = meta & 7; break;
         case BLOCK_SLAB: damage = meta & 7; break;
-        case BLOCK_LAPIS_ORE: damage = 4; count = 4 + rand() % 5; break;
-        case BLOCK_REDSTONE_ORE: case BLOCK_REDSTONE_ORE_GLOWING: count = 4 + rand() % 2; break;
+        case BLOCK_LAPIS_ORE: case BLOCK_COAL_ORE: case BLOCK_DIAMOND_ORE: {
+            int multiplier = fortune ? rand() % (fortune + 2) : 1;
+            if (id == BLOCK_LAPIS_ORE) { damage = 4; count = 4 + rand() % 5; }
+            if (multiplier > 1) count *= multiplier;
+            break;
+        }
+        case BLOCK_REDSTONE_ORE: case BLOCK_REDSTONE_ORE_GLOWING:
+            count = 4 + rand() % 2;
+            count += rand() % (fortune + 1);
+            break;
         case BLOCK_CLAY: case BLOCK_SNOW_BLOCK: count = 4; break;
         case BLOCK_BOOKSHELF: count = 3; break;
-        case BLOCK_GLOWSTONE: count = 2 + rand() % 3; break;
-        case BLOCK_MELON: count = 3 + rand() % 5; break;
-        case BLOCK_CROPS: if (meta >= 7) drop = ITEM_WHEAT; break;
-        case BLOCK_NETHER_WART: if (meta >= 3) count = 2 + rand() % 3; break;
+        case BLOCK_GLOWSTONE: case BLOCK_MELON:
+            count = id == BLOCK_GLOWSTONE ? 2 + rand() % 3 : 3 + rand() % 5;
+            count += rand() % (fortune + 1);
+            if (count > (id == BLOCK_GLOWSTONE ? 4 : 9)) count = id == BLOCK_GLOWSTONE ? 4 : 9;
+            break;
+        case BLOCK_BROWN_MUSHROOM_CAP: case BLOCK_RED_MUSHROOM_CAP:
+            drop = id == BLOCK_BROWN_MUSHROOM_CAP ? BLOCK_BROWN_MUSHROOM : BLOCK_RED_MUSHROOM;
+            count = rand() % 10 - 7;
+            if (count <= 0) drop = 0;
+            break;
+        case BLOCK_CROPS: if (meta == 7) drop = ITEM_WHEAT; break;
+        case BLOCK_NETHER_WART:
+            if (meta >= 3) {
+                count = 2 + rand() % 3;
+                count += rand() % (fortune + 1);
+            }
+            break;
         case BLOCK_LEAVES:
             if (rand() % ((meta & 3) == 3 ? 40 : 20) == 0) {
                 drop = BLOCK_SAPLING;
@@ -7271,10 +7337,27 @@ static ItemStack harvest_stack(int id, int meta) {
     return make_stack(drop, drop > 0 ? count : 0, damage);
 }
 
-static void wear_mining_tool(ItemStack *held) {
+static void drop_harvest_at(int x, int y, int z, int id, int meta, const ItemStack *tool) {
+    ItemStack drop = harvest_stack(id, meta, tool);
+    if (!stack_empty(&drop)) spawn_item_stack(x+.5f,y+.7f,z+.5f,drop,1);
+    if (id == BLOCK_CROPS || id == BLOCK_PUMPKIN_STEM || id == BLOCK_MELON_STEM) {
+        int seed = id == BLOCK_CROPS ? ITEM_SEEDS : id == BLOCK_PUMPKIN_STEM ? ITEM_PUMPKIN_SEEDS : ITEM_MELON_SEEDS;
+        int trials = 3 + (id == BLOCK_CROPS ? harvest_fortune(tool) : 0);
+        for (int i = 0; i < trials; ++i)
+            if (rand() % 15 <= meta) spawn_item_stack(x+.5f,y+.7f,z+.5f,make_stack(seed,1,0),1);
+    }
+    if (id == BLOCK_LEAVES && !(meta & 3) && !harvest_sheared(id,tool) &&
+        !item_stack_enchant_level_125(tool,PEX_ENCHANT_SILK_TOUCH) && rand() % 200 == 0)
+        spawn_item_stack(x+.5f,y+.7f,z+.5f,make_stack(ITEM_APPLE_RED,1,0),1);
+}
+
+static void wear_mining_tool(ItemStack *held, int id) {
     if (stack_empty(held)) return;
     if (held_is_sword(held->id)) damage_held_item(held, 2);
     else if (held_is_shovel(held->id) || held_is_pickaxe(held->id) || held_is_axe(held->id))
+        damage_held_item(held, 1);
+    else if (held->id == ITEM_SHEARS &&
+             (id == BLOCK_WEB || id == BLOCK_LEAVES || id == BLOCK_TALL_GRASS || id == BLOCK_VINE))
         damage_held_item(held, 1);
 }
 
@@ -7282,7 +7365,9 @@ static void break_target_block(void) {
     int id = flat_get_block(g_break_x, g_break_y, g_break_z);
     int break_meta = flat_get_meta(g_break_x, g_break_y, g_break_z);
     if (id == 0 || (id == BLOCK_BEDROCK && !player_is_creative())) return;
-    player_add_exhaustion(0.025f);
+    int harvestable = !player_is_creative() && held_item_can_harvest_drop(id);
+    if (harvestable && !harvest_sheared(id, &g_inventory[g_selected_hotbar_slot]))
+        player_add_exhaustion(0.025f);
     {
         PexBlockStepSound125 sound = pex_block_step_sound_125(id);
         pex_sound_play_at(sound.break_key, (float)g_break_x + 0.5f, (float)g_break_y + 0.5f,
@@ -7297,7 +7382,7 @@ static void break_target_block(void) {
             flat_set_block(g_break_x, g_break_y, g_break_z, 0);
         } else {
             door_break_at(g_break_x, g_break_y, g_break_z, !player_is_creative() && held_item_can_harvest_drop(id));
-            wear_mining_tool(&g_inventory[g_selected_hotbar_slot]);
+            wear_mining_tool(&g_inventory[g_selected_hotbar_slot], id);
             redstone_update_near(g_break_x, g_break_y, g_break_z);
         }
         return;
@@ -7339,27 +7424,9 @@ static void break_target_block(void) {
     flat_end_persistent_edit();
     redstone_update_near(g_break_x, g_break_y, g_break_z);
     ItemStack *held = &g_inventory[g_selected_hotbar_slot];
-    if (!player_is_creative() && held && !stack_empty(held) && held->id == ITEM_SHEARS &&
-        (id == BLOCK_WEB || id == BLOCK_LEAVES || id == BLOCK_TALL_GRASS || id == BLOCK_VINE)) {
-        int drop_meta = 0;
-        int drop_id = id;
-        if (id == BLOCK_LEAVES) drop_meta = break_meta & 3;
-        else if (id == BLOCK_TALL_GRASS) drop_meta = break_meta & 3;
-        spawn_item_stack((float)g_break_x + 0.5f, (float)g_break_y + 0.7f, (float)g_break_z + 0.5f, make_stack(drop_id, 1, drop_meta), 1);
-        damage_held_item(held, 1);
-    } else if (!player_is_creative() && held_item_can_harvest_drop(id)) {
-        if (id == BLOCK_CROPS || id == BLOCK_PUMPKIN_STEM || id == BLOCK_MELON_STEM) {
-            int seed = id == BLOCK_CROPS ? ITEM_SEEDS : id == BLOCK_PUMPKIN_STEM ? ITEM_PUMPKIN_SEEDS : ITEM_MELON_SEEDS;
-            for (int i = 0; i < 3; ++i) {
-                if (rand() % 15 <= break_meta)
-                    spawn_item_stack(g_break_x+0.5f, g_break_y+0.7f, g_break_z+0.5f, make_stack(seed,1,0), 1);
-            }
-        }
-        ItemStack drop = harvest_stack(id, break_meta);
-        if (!stack_empty(&drop))
-            spawn_item_stack(g_break_x + 0.5f, g_break_y + 0.7f, g_break_z + 0.5f, drop, 1);
-    }
-    wear_mining_tool(held);
+    if (harvestable)
+        drop_harvest_at(g_break_x,g_break_y,g_break_z,id,break_meta,held);
+    wear_mining_tool(held,id);
 }
 
 static void mine_target(FlatRayHit hit, int pressed) {
@@ -7601,6 +7668,9 @@ static void damage_held_item(ItemStack *held, int amount) {
     old_id = held->id;
     maxd = item_max_damage_for_gameplay(held->id);
     if (maxd <= 0) return;
+    /* aan.a rolls once per damage event, even for a two-point hit. */
+    int unbreaking = item_stack_enchant_level_125(held, PEX_ENCHANT_UNBREAKING);
+    if (unbreaking && rand() % (1u + (unsigned)unbreaking)) return;
     held->damage += amount;
     if (held->damage > maxd) { stack_clear(held); pex_stats_add_broken(old_id, 1); }
 }

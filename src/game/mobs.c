@@ -2047,7 +2047,7 @@ static int held_damage_vs_mob(void) {
     uint32_t total = (uint32_t)damage;
     if (player_has_potion(PEX_POTION_STRENGTH)) total += 3u << (player_potion_amplifier(PEX_POTION_STRENGTH) & 31);
     if (player_has_potion(PEX_POTION_WEAKNESS)) total -= 2u << (player_potion_amplifier(PEX_POTION_WEAKNESS) & 31);
-    return total <= INT32_MAX ? (int)total : 0;
+    return total <= INT32_MAX ? (int)total : -1 - (int)(UINT32_MAX - total);
 }
 
 
@@ -2589,6 +2589,52 @@ static void passive_owned_wolves_defend_player_125(PassiveMob *attacker) {
     passive_owned_wolves_target_mob_125(attacker);
 }
 
+static int player_melee_enchantment_roll(const ItemStack *held, const PassiveMob *m) {
+    int sharp = item_stack_enchant_level_125(held, PEX_ENCHANT_SHARPNESS);
+    int special = 0;
+    if (pex_passive_is_undead(m))
+        special = item_stack_enchant_level_125(held, PEX_ENCHANT_SMITE);
+    else if (m->type == PASSIVE_MOB_SPIDER || m->type == PASSIVE_MOB_CAVE_SPIDER ||
+             m->type == PASSIVE_MOB_SILVERFISH)
+        special = item_stack_enchant_level_125(held, PEX_ENCHANT_BANE);
+    int limit = 3 * (sharp > 5 ? 5 : sharp) + 4 * (special > 5 ? 5 : special);
+    return limit ? 1 + rand() % limit : 0;
+}
+
+static int player_melee_can_crit(void) {
+    if (g_player_fall_distance <= 0 || g_player_on_ground || g_player_riding_passive_mob >= 0 ||
+        player_has_potion(PEX_POTION_BLINDNESS) || flat_player_in_water()) return 0;
+    int feet = flat_get_block((int)floorf(g_player_x), (int)floorf(g_player_y - 1.62f),
+                              (int)floorf(g_player_z));
+    return feet != BLOCK_LADDER && feet != BLOCK_VINE;
+}
+
+static void player_melee_hit_125(PassiveMob *m) {
+    ItemStack *held = &g_inventory[g_selected_hotbar_slot];
+    int damage = held_damage_vs_mob();
+    int extra = player_melee_enchantment_roll(held, m);
+    if (damage <= 0 && !extra) return;
+    int crit_range = damage / 2 + 2;
+    if (crit_range > 0 && player_melee_can_crit()) extra += rand() % crit_range;
+    damage = damage > INT32_MAX - extra ? INT32_MAX : damage + extra;
+    if (m->type == PASSIVE_MOB_ENDER_DRAGON) damage = passive_dragon_player_part_damage_125(m, damage);
+
+    /* Only knockback requires accepted damage. Wear and exhaustion also
+       apply to attempts during the target's hurt cooldown. */
+    PexDamageSource source = pex_damage_source_player();
+    source.hunger_damage = 0;
+    if (pex_mob_attack_entity_from(m, source, damage))
+        player_melee_bonus_impulse(m, item_stack_enchant_level_125(held, PEX_ENCHANT_KNOCKBACK));
+    if (held_is_sword(held->id)) damage_held_item(held, 1);
+    else if (held_is_pickaxe(held->id) || held_is_axe(held->id) || held_is_shovel(held->id))
+        damage_held_item(held, 2);
+    if (m->active && m->death_time <= 0) passive_owned_wolves_target_mob_125(m);
+    int fire = item_stack_enchant_level_125(held, PEX_ENCHANT_FIRE_ASPECT);
+    int ticks = (fire > 2 ? 2 : fire) * 80;
+    if (ticks > m->burn_time && !passive_mob_is_fire_immune_125(m->type)) m->burn_time = ticks;
+    player_add_exhaustion(0.3f);
+}
+
 static int passive_mobs_attack_from_player(void) {
     if (g_mp_connected || g_player_dead) return 0;
     float mob_t = 0.0f;
@@ -2607,12 +2653,7 @@ static int passive_mobs_attack_from_player(void) {
     restart_hand_swing();
     if (m->type == PASSIVE_MOB_WOLF && !passive_mob_is_owned_by_player(m)) { m->rideable = 1; m->tame_state = 2; }
     g_player_last_attacked_mob_entity_id=m->entity_id; g_player_last_attacked_mob_ticks=100;
-    int bonus = item_stack_enchant_level_125(&g_inventory[g_selected_hotbar_slot], PEX_ENCHANT_KNOCKBACK);
-    int damage = held_damage_vs_mob();
-    if (m->type == PASSIVE_MOB_ENDER_DRAGON) damage = passive_dragon_player_part_damage_125(m, damage);
-    if (pex_mob_attack_entity_from(m, pex_damage_source_player(), damage))
-        player_melee_bonus_impulse(m, bonus);
-    if (m->active && m->death_time <= 0) passive_owned_wolves_target_mob_125(m);
+    player_melee_hit_125(m);
     return 1;
 }
 
