@@ -4435,6 +4435,8 @@ static void draw_projectiles(float partial) {
             float scale=0.5f;
             if(p->type==FLAT_PROJECTILE_XP_BOTTLE)item=ITEM_EXP_BOTTLE;
             else if(p->type==FLAT_PROJECTILE_SNOWBALL)item=ITEM_SNOWBALL;
+            else if(p->type==FLAT_PROJECTILE_EGG)item=ITEM_EGG;
+            else if(p->type==FLAT_PROJECTILE_PEARL)item=ITEM_ENDER_PEARL;
             else if(p->type==FLAT_PROJECTILE_SMALL_FIREBALL){item=ITEM_FIREBALL_CHARGE;scale=0.5f;}
             else if(p->type==FLAT_PROJECTILE_LARGE_FIREBALL){item=ITEM_FIREBALL_CHARGE;scale=2.0f;}
             glBindTexture(GL_TEXTURE_2D,tex_items.id);
@@ -4447,7 +4449,7 @@ static void draw_projectiles(float partial) {
                 draw_projectile_billboard_quad(141);
                 glColor4f(1,1,1,1);
             }
-            draw_projectile_billboard_quad(item_icon_tile(item));
+            draw_projectile_billboard_quad(item == ITEM_POTION ? 154 : item_icon_tile(item));
         }
         glPopMatrix();
         if (p->fire_ticks > 0) draw_projectile_fire_overlay_125(x, y, z);
@@ -4705,7 +4707,7 @@ static int cross_plant_tile_for_block_meta(int id, int meta) {
     if (id == BLOCK_PUMPKIN_STEM || id == BLOCK_MELON_STEM) return 19;
     if (id == BLOCK_FIRE) return 31;
     if (id == BLOCK_REDSTONE_WIRE) return 84;
-    if (id == BLOCK_CROPS) return 88;
+    if (id == BLOCK_CROPS) return 88 + (meta & 7);
     return 12;
 }
 static int cross_plant_tile_for_block(int id) { return cross_plant_tile_for_block_meta(id, 0); }
@@ -6548,6 +6550,9 @@ static void draw_fence_block_model(int id, int x, int y, int z) {
 
 static int block_uses_special_model(int id) {
     return id == BLOCK_CHEST || id == BLOCK_FURNACE || id == BLOCK_FURNACE_LIT || block_is_door_id(id) || id == BLOCK_LADDER || id == BLOCK_BED || id == BLOCK_SNOW_LAYER ||
+           id == BLOCK_CAKE || id == BLOCK_TRAPDOOR || id == BLOCK_FENCE_GATE ||
+           id == BLOCK_REDSTONE_REPEATER_OFF || id == BLOCK_REDSTONE_REPEATER_ON ||
+           id == BLOCK_BREWING_STAND || id == BLOCK_CAULDRON ||
            id == BLOCK_SLAB || id == BLOCK_WOOD_STAIRS || id == BLOCK_COBBLE_STAIRS ||
            id == BLOCK_BRICK_STAIRS || id == BLOCK_STONE_BRICK_STAIRS || id == BLOCK_NETHER_BRICK_STAIRS ||
            id == BLOCK_FENCE || id == BLOCK_NETHER_BRICK_FENCE || id == BLOCK_GLASS_PANE || id == BLOCK_IRON_BARS ||
@@ -6639,6 +6644,33 @@ static void draw_vine_block_model(int x, int y, int z) {
     glColor4f(1, 1, 1, 1);
 }
 
+/* Gate coordinates are in sixteenths along and across the opening. */
+static void gate_piece(int x, int y, int z, int dir, int a, int b, int c, int d, int e, int f) {
+    if (dir == 1 || dir == 2) { int tmp = c; c = 16-f; f = 16-tmp; }
+    if (dir & 1) emit_block_cuboid_faces(BLOCK_FENCE_GATE,x,y,z,c/16.f,b/16.f,a/16.f,f/16.f,e/16.f,d/16.f);
+    else emit_block_cuboid_faces(BLOCK_FENCE_GATE,x,y,z,a/16.f,b/16.f,c/16.f,d/16.f,e/16.f,f/16.f);
+}
+
+static void draw_gate(int x, int y, int z, int meta) {
+    int dir = meta & 3;
+    glBegin(GL_QUADS);
+    for (int side = 0; side < 2; ++side) {
+        int post = side ? 14 : 0;
+        gate_piece(x,y,z,dir,post,5,7,post+2,16,9);
+        if (meta & 4) {
+            gate_piece(x,y,z,dir,post,6,13,post+2,15,15);
+            for (int h = 6; h <= 13; h += 7)
+                gate_piece(x,y,z,dir,post,h,9,post+2,h+2,13);
+        } else {
+            int rail = side ? 10 : 2;
+            for (int h = 6; h <= 13; h += 7)
+                gate_piece(x,y,z,dir,rail,h,7,rail+4,h+2,9);
+        }
+    }
+    if (!(meta & 4)) gate_piece(x,y,z,dir,6,6,7,10,15,9);
+    glEnd();
+}
+
 static void draw_special_block_model(int id, int x, int y, int z) {
     world_style_set_pos(x, y, z);
     world_light_set_pos(x, y, z);
@@ -6657,7 +6689,37 @@ static void draw_special_block_model(int id, int x, int y, int z) {
     if (block_is_door_id(id)) { draw_door_block_model(id, x, y, z); return; }
     if (id == BLOCK_LADDER) { draw_ladder_block_model(x, y, z); return; }
     if (id == BLOCK_VINE) { draw_vine_block_model(x, y, z); return; }
-    if (id == BLOCK_SLAB) { draw_cuboid_model_for_block(id, (float)x, (float)y, (float)z, 0,0,0,1,0.5f,1); return; }
+    if (id == BLOCK_SLAB || id == BLOCK_CAKE || id == BLOCK_TRAPDOOR ||
+        id == BLOCK_REDSTONE_REPEATER_OFF || id == BLOCK_REDSTONE_REPEATER_ON) {
+        BlockBounds b = block_bounds_for_selection(id,x,y,z);
+        draw_cuboid_model_for_block_meta(id, flat_get_meta(x,y,z), x,y,z,
+                                         b.x0-x,b.y0-y,b.z0-z,b.x1-x,b.y1-y,b.z1-z);
+        return;
+    }
+    if (id == BLOCK_FENCE_GATE) { draw_gate(x,y,z,flat_get_meta(x,y,z)); return; }
+    if (id == BLOCK_CAULDRON) {
+        glBegin(GL_QUADS);
+        emit_block_cuboid_faces(id,x,y,z,0,0,0,1,0.3125f,1);
+        for (int side = 0; side < 2; ++side) {
+            float a = side * 0.875f;
+            emit_block_cuboid_faces(id,x,y,z,a,0.3125f,0,a+0.125f,1,1);
+            emit_block_cuboid_faces(id,x,y,z,0.125f,0.3125f,a,0.875f,1,a+0.125f);
+        }
+        int level = flat_get_meta(x,y,z) & 3;
+        if (level) {
+            float h = (6+3*level)/16.f;
+            world_set_shade(1);
+            emit_cuboid_face_tile(x+0.125f,y,z+0.125f,x+0.875f,y+h,z+0.875f,
+                                  0.125f,0,0.125f,0.875f,h,0.875f,1,205);
+        }
+        glEnd();
+        return;
+    }
+    if (id == BLOCK_BREWING_STAND) {
+        draw_cuboid_model_for_block(id,x,y,z,0.4375f,0,0.4375f,0.5625f,0.875f,0.5625f);
+        draw_cuboid_model_tile(x,y,z,0.125f,0,0.125f,0.875f,0.125f,0.875f,156);
+        return;
+    }
     if (id == BLOCK_WOOD_STAIRS || id == BLOCK_COBBLE_STAIRS || id == BLOCK_BRICK_STAIRS || id == BLOCK_STONE_BRICK_STAIRS || id == BLOCK_NETHER_BRICK_STAIRS) { draw_stairs_block_model(id, x, y, z); return; }
     if (id == BLOCK_FENCE || id == BLOCK_NETHER_BRICK_FENCE) { draw_fence_block_model(id, x, y, z); draw_better_snow_overlay_if(x, y, z, 2.0f / 16.0f); return; }
     if (id == BLOCK_GLASS_PANE || id == BLOCK_IRON_BARS) {
@@ -11131,7 +11193,12 @@ static void draw_first_person_hand(void) {
             glRotatef(-80.0f, 1.0f, 0.0f, 0.0f);
             glRotatef(60.0f, 0.0f, 1.0f, 0.0f);
         }
-        draw_stack_layers(held, item_light, draw_item3d_from_atlas);
+        if (held->id == ITEM_BOW && g_bow_item_in_use && g_bow_use_ticks > 0) {
+            int tile = g_bow_use_ticks >= 18 ? 133 : g_bow_use_ticks > 13 ? 117 : 101;
+            dropped_item_set_rgb(item_light, 0xffffff);
+            draw_item3d_from_atlas(tile);
+            glColor4f(1,1,1,1);
+        } else draw_stack_layers(held, item_light, draw_item3d_from_atlas);
         glPopMatrix();
     } else {
         glBindTexture(GL_TEXTURE_2D, local_skin->id);

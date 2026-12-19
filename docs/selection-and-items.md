@@ -1,5 +1,7 @@
 # Block selection and item audit against Java release 1.2.5
 
+> Historical snapshot. See [the subsequent survival checks](survival-checks.md) for updated crafting, armor, drops, item use and remaining gaps.
+
 The rail in the screenshot had three independent problems. Powered and detector rails inherited the full block selection box. The placed mesh always used the bright item texture. Placement also accepted ice. The fixes apply to new placement and rendering of stored states. They do not delete unsupported rails from old saves on load.
 
 ## What changed

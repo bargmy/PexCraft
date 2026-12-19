@@ -2069,6 +2069,18 @@ static void passive_mob_shear_sheep(PassiveMob *m) {
     g_save_dirty = 1;
 }
 
+static void hatch_thrown_egg(float x, float y, float z) {
+    if (g_mp_connected || rand() % 8) return;
+    int count = rand() % 32 == 0 ? 4 : 1;
+    for (int i = 0; i < count; ++i) {
+        PassiveMob *baby = passive_mob_alloc();
+        if (!baby) break;
+        passive_mob_init(baby, PASSIVE_MOB_CHICKEN, x, y, z);
+        baby->baby_age = -24000;
+        g_save_dirty = 1;
+    }
+}
+
 static int passive_mobs_spawn_from_egg_damage(int egg_damage, float x, float y, float z) {
     int type = passive_mob_type_from_egg(egg_damage);
     PassiveMob *m;

@@ -107,7 +107,7 @@ static const CreativeItemDef g_creative_blocks_125[] = {
     {BLOCK_PLANKS,2}, {BLOCK_PLANKS,3}, {BLOCK_SAPLING,0}, {BLOCK_SAPLING,1}, {BLOCK_SAPLING,2}, {BLOCK_SAPLING,3}, {BLOCK_DEAD_BUSH,0}, {BLOCK_SPONGE,0},
     {BLOCK_ICE,0}, {BLOCK_SNOW_BLOCK,0}, {BLOCK_YELLOW_FLOWER,0}, {BLOCK_RED_ROSE,0}, {BLOCK_BROWN_MUSHROOM,0}, {BLOCK_RED_MUSHROOM,0}, {BLOCK_CACTUS,0}, {BLOCK_MELON,0},
     {BLOCK_PUMPKIN,0}, {BLOCK_JACK_O_LANTERN,0}, {BLOCK_VINE,0}, {BLOCK_IRON_BARS,0}, {BLOCK_GLASS_PANE,0}, {BLOCK_NETHER_BRICK,0}, {BLOCK_NETHER_BRICK_FENCE,0}, {BLOCK_NETHER_BRICK_STAIRS,0},
-    {BLOCK_END_STONE,0}, {BLOCK_END_PORTAL_FRAME,0}, {BLOCK_MYCELIUM,0}, {BLOCK_LILY_PAD,0}, {BLOCK_TALL_GRASS,1}, {BLOCK_TALL_GRASS,2}, {BLOCK_CHEST,0}, {BLOCK_CRAFTING_TABLE,0}, {BLOCK_GLASS,0},
+    {BLOCK_END_STONE,0}, {BLOCK_MYCELIUM,0}, {BLOCK_LILY_PAD,0}, {BLOCK_TALL_GRASS,1}, {BLOCK_TALL_GRASS,2}, {BLOCK_CHEST,0}, {BLOCK_CRAFTING_TABLE,0}, {BLOCK_GLASS,0},
     {BLOCK_TNT,0}, {BLOCK_BOOKSHELF,0}, {BLOCK_WOOL,0}, {BLOCK_WOOL,1}, {BLOCK_WOOL,2}, {BLOCK_WOOL,3}, {BLOCK_WOOL,4}, {BLOCK_WOOL,5},
     {BLOCK_WOOL,6}, {BLOCK_WOOL,7}, {BLOCK_WOOL,8}, {BLOCK_WOOL,9}, {BLOCK_WOOL,10}, {BLOCK_WOOL,11}, {BLOCK_WOOL,12}, {BLOCK_WOOL,13},
     {BLOCK_WOOL,14}, {BLOCK_WOOL,15}, {BLOCK_DISPENSER,0}, {BLOCK_FURNACE,0}, {BLOCK_NOTE_BLOCK,0}, {BLOCK_JUKEBOX,0}, {BLOCK_STICKY_PISTON,0}, {BLOCK_PISTON,0},
@@ -134,14 +134,19 @@ static const int g_creative_items_125[] = {
     ITEM_ENDER_PEARL, ITEM_BLAZE_ROD, ITEM_GHAST_TEAR, ITEM_GOLD_NUGGET, ITEM_NETHER_WART, ITEM_GLASS_BOTTLE, ITEM_SPIDER_EYE, ITEM_FERMENTED_SPIDER_EYE,
     ITEM_BLAZE_POWDER, ITEM_MAGMA_CREAM, ITEM_BREWING_STAND, ITEM_CAULDRON, ITEM_EYE_OF_ENDER, ITEM_SPECKLED_MELON, ITEM_EXP_BOTTLE, ITEM_FIREBALL_CHARGE,
     ITEM_RECORD13, ITEM_RECORD_CAT, ITEM_RECORD_BLOCKS, ITEM_RECORD_CHIRP, ITEM_RECORD_FAR, ITEM_RECORD_MALL, ITEM_RECORD_MELLOHI, ITEM_RECORD_STAL,
-    ITEM_RECORD_STRAD, ITEM_RECORD_WARD, ITEM_RECORD_11, ITEM_RECORD_TWOFACE
+    ITEM_RECORD_STRAD, ITEM_RECORD_WARD, ITEM_RECORD_11
 };
 
 static const int g_creative_spawn_egg_damage_125[] = {
-    /* Java 1.2.5 official eggs plus hidden IDs for mobs that exist but did not
-       have a creative egg entry in vanilla (Giant, Dragon, Snow/Iron Golem). */
-    50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63,
-    90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 120
+    /* The release container iterates a map. Use the observed client order. */
+    96, 98, 50, 51, 52, 54, 55, 56, 120, 57, 58, 90, 59, 91, 60, 92, 61, 93, 62, 94, 95
+};
+
+/* Preserve existing PexCraft extras after the standard catalog. */
+static const CreativeItemDef creative_extras[] = {
+    {BLOCK_END_PORTAL_FRAME,0}, {ITEM_RECORD_TWOFACE,0},
+    {ITEM_MONSTER_PLACER,53}, {ITEM_MONSTER_PLACER,63},
+    {ITEM_MONSTER_PLACER,97}, {ITEM_MONSTER_PLACER,99}
 };
 
 #define CREATIVE_COLS 8
@@ -152,7 +157,7 @@ static const int g_creative_spawn_egg_damage_125[] = {
 static int creative_catalog_count(void) {
     return (int)(sizeof(g_creative_blocks_125) / sizeof(g_creative_blocks_125[0])) +
            (int)(sizeof(g_creative_items_125) / sizeof(g_creative_items_125[0])) +
-           15 +
+           15 + (int)(sizeof(creative_extras) / sizeof(creative_extras[0])) +
            (int)(sizeof(g_creative_spawn_egg_damage_125) / sizeof(g_creative_spawn_egg_damage_125[0]));
 }
 
@@ -214,7 +219,8 @@ static ItemStack creative_stack_for_index(int idx) {
     idx -= 15;
     int neggs = (int)(sizeof(g_creative_spawn_egg_damage_125) / sizeof(g_creative_spawn_egg_damage_125[0]));
     if (idx < neggs) return make_stack(ITEM_MONSTER_PLACER, 1, g_creative_spawn_egg_damage_125[idx]);
-    return make_stack(0, 0, 0);
+    idx -= neggs;
+    return make_stack(creative_extras[idx].id, 1, creative_extras[idx].damage);
 }
 
 static int creative_item_index_at(int mx, int my) {
@@ -301,7 +307,7 @@ static void creative_mouse_click(int mx, int my, int button) {
     if (idx >= 0) {
         ItemStack clicked = creative_stack_for_index(idx);
         int shift = key_down_vk(VK_SHIFT);
-        if (!stack_empty(&g_carried_stack) && !stack_empty(&clicked) && g_carried_stack.id == clicked.id) {
+        if (stack_same_item(&g_carried_stack, &clicked)) {
             if (button == 0) {
                 if (shift) g_carried_stack.count = stack_limit_for_id(g_carried_stack.id);
                 else if (g_carried_stack.count < stack_limit_for_id(g_carried_stack.id)) g_carried_stack.count++;
@@ -371,9 +377,11 @@ static int armor_stack_max_damage(int id) {
 }
 
 static int armor_stack_damage_reduce_amount(int id) {
-    static const int reduce_by_type[4] = {3, 8, 6, 3};
-    int type = armor_stack_type(id);
-    return (type >= 0) ? reduce_by_type[type] : 0;
+    static const int points[][4] = {
+        {1,3,2,1}, {2,5,4,1}, {2,6,5,2}, {3,8,6,3}, {2,5,3,1}
+    };
+    int type = armor_stack_type(id), material = armor_stack_material_index(id);
+    return type < 0 || material < 0 ? 0 : points[material][type];
 }
 
 static int armor_slot_is_armor(int slot) { return slot >= 110 && slot < 114; }
@@ -396,20 +404,11 @@ static int armor_stack_valid_for_slot(const ItemStack *st, int slot) {
 
 static int armor_total_value(void) {
     int total_reduce = 0;
-    int total_remaining = 0;
-    int total_max = 0;
-    for (int i = 0; i < 4; i++) {
-        ItemStack *s = &g_armor_inventory[i];
-        if (stack_empty(s) || armor_stack_type(s->id) < 0) continue;
-        int max_damage = armor_stack_max_damage(s->id);
-        int remaining = max_damage - s->damage;
-        if (remaining < 0) remaining = 0;
-        total_reduce += armor_stack_damage_reduce_amount(s->id);
-        total_remaining += remaining;
-        total_max += max_damage;
+    for (int i = 0; i < 4; ++i) {
+        const ItemStack *s = &g_armor_inventory[i];
+        if (!stack_empty(s)) total_reduce += armor_stack_damage_reduce_amount(s->id);
     }
-    if (total_max == 0) return 0;
-    return (total_reduce - 1) * total_remaining / total_max + 1;
+    return total_reduce;
 }
 
 static void armor_sync_player_armor(void) {
@@ -436,7 +435,7 @@ static int armor_apply_damage_reduction(int incoming) {
     if (incoming <= 0) return 0;
     int armor = armor_total_value();
     int scaled = incoming * (25 - armor) + g_player_damage_remainder;
-    armor_damage_equipped(incoming);
+    armor_damage_equipped(incoming < 4 ? 1 : incoming / 4);
     int out = scaled / 25;
     g_player_damage_remainder = scaled % 25;
     if (out < 0) out = 0;
@@ -4304,7 +4303,7 @@ static int flat_block_is_solid(int id) {
            id != BLOCK_BROWN_MUSHROOM && id != BLOCK_RED_MUSHROOM &&
            id != BLOCK_TORCH && id != BLOCK_FIRE && id != BLOCK_REDSTONE_WIRE &&
            id != BLOCK_REDSTONE_TORCH_OFF && id != BLOCK_REDSTONE_TORCH_ON &&
-           id != BLOCK_REEDS && id != BLOCK_SNOW_LAYER && id != BLOCK_LADDER &&
+           id != BLOCK_CROPS && id != BLOCK_REEDS && id != BLOCK_SNOW_LAYER && id != BLOCK_LADDER &&
            id != BLOCK_TALL_GRASS && id != BLOCK_DEAD_BUSH && id != BLOCK_VINE &&
            id != BLOCK_WEB && id != BLOCK_FENCE_GATE && id != BLOCK_BED &&
            id != BLOCK_SOUL_SAND && id != BLOCK_CAKE && id != BLOCK_ENCHANTMENT_TABLE &&
@@ -4601,7 +4600,28 @@ static void psp_ensure_spawn_surface(float *px, float *py, float *pz, int force_
 #endif
 
 static int block_drop_id(int block_id) {
-    /* Java grass drops dirt through the normal block-drop path. */
+    switch (block_id) {
+        case BLOCK_GLASS: case BLOCK_GLASS_PANE: case BLOCK_ICE: case BLOCK_FIRE:
+        case BLOCK_PORTAL: case BLOCK_END_PORTAL: case BLOCK_END_PORTAL_FRAME:
+        case BLOCK_MOB_SPAWNER: case BLOCK_CAKE: case BLOCK_VINE:
+        case BLOCK_PISTON_EXTENSION: case BLOCK_PISTON_MOVING: return 0;
+        case BLOCK_FARMLAND: return BLOCK_DIRT;
+        case BLOCK_WEB: return ITEM_STRING;
+        case BLOCK_LAPIS_ORE: return ITEM_DYE_POWDER;
+        case BLOCK_DOUBLE_SLAB: return BLOCK_SLAB;
+        case BLOCK_BOOKSHELF: return ITEM_BOOK;
+        case BLOCK_REDSTONE_WIRE: return ITEM_REDSTONE;
+        case BLOCK_REDSTONE_TORCH_OFF: return BLOCK_REDSTONE_TORCH_ON;
+        case BLOCK_REDSTONE_REPEATER_OFF: case BLOCK_REDSTONE_REPEATER_ON: return ITEM_REDSTONE_REPEATER;
+        case BLOCK_REDSTONE_LAMP_ON: return BLOCK_REDSTONE_LAMP_OFF;
+        case BLOCK_SNOW_BLOCK: return ITEM_SNOWBALL;
+        case BLOCK_MELON: return ITEM_MELON;
+        case BLOCK_BREWING_STAND: return ITEM_BREWING_STAND;
+        case BLOCK_CAULDRON: return ITEM_CAULDRON;
+        case BLOCK_CROPS: case BLOCK_MELON_STEM: case BLOCK_PUMPKIN_STEM: return 0;
+        case BLOCK_NETHER_WART: return ITEM_NETHER_WART;
+        case BLOCK_GRAVEL: return rand() % 10 == 0 ? ITEM_FLINT : BLOCK_GRAVEL;
+    }
     if (block_id == BLOCK_GRASS || block_id == BLOCK_MYCELIUM) return BLOCK_DIRT;
     if (block_id == BLOCK_SNOW_LAYER) return ITEM_SNOWBALL;
     if (block_id == BLOCK_TALL_GRASS) return rand() % 8 == 0 ? ITEM_SEEDS : 0;
@@ -5773,7 +5793,16 @@ static int furnace_smelting_result(int id) {
     if (id == ITEM_FISH_RAW) return ITEM_FISH_COOKED;
     if (id == BLOCK_COBBLESTONE) return BLOCK_STONE;
     if (id == ITEM_CLAY) return ITEM_BRICK;
+    if (id == BLOCK_LOG || id == BLOCK_COAL_ORE) return ITEM_COAL;
+    if (id == BLOCK_CACTUS || id == BLOCK_LAPIS_ORE) return ITEM_DYE_POWDER;
+    if (id == BLOCK_REDSTONE_ORE) return ITEM_REDSTONE;
     return -1;
+}
+
+static ItemStack furnace_output(int id) {
+    int meta = id == BLOCK_LOG ? 1 : id == BLOCK_CACTUS ? 2 : id == BLOCK_LAPIS_ORE ? 4 : 0;
+    int result = furnace_smelting_result(id);
+    return result < 0 ? make_stack(0, 0, 0) : make_stack(result, 1, meta);
 }
 
 static int furnace_is_wood_material_block(int id) {
@@ -5789,6 +5818,13 @@ static int furnace_is_wood_material_block(int id) {
         case BLOCK_SIGN_POST:
         case BLOCK_WALL_SIGN:
         case BLOCK_WOOD_DOOR:
+        case BLOCK_NOTE_BLOCK:
+        case BLOCK_WOOD_PRESSURE_PLATE:
+        case BLOCK_LOCKED_CHEST:
+        case BLOCK_TRAPDOOR:
+        case BLOCK_BROWN_MUSHROOM_CAP:
+        case BLOCK_RED_MUSHROOM_CAP:
+        case BLOCK_FENCE_GATE:
             return 1;
         default:
             return 0;
@@ -5799,7 +5835,8 @@ static int furnace_item_burn_time(const ItemStack *fuel) {
     if (stack_empty(fuel)) return 0;
     int id = fuel->id;
     if (id < 256 && furnace_is_wood_material_block(id)) return 300;
-    if (id == ITEM_STICK) return 100;
+    if (id == ITEM_STICK || id == BLOCK_SAPLING) return 100;
+    if (id == ITEM_BLAZE_ROD) return 2400;
     if (id == ITEM_COAL) return 1600;
     if (id == ITEM_LAVA_BUCKET) return 20000;
     return 0;
@@ -5807,18 +5844,16 @@ static int furnace_item_burn_time(const ItemStack *fuel) {
 
 static int furnace_can_smelt(const FurnaceTile *ft) {
     if (!ft || stack_empty(&ft->slots[0])) return 0;
-    int out_id = furnace_smelting_result(ft->slots[0].id);
-    if (out_id < 0) return 0;
+    ItemStack result = furnace_output(ft->slots[0].id);
+    if (stack_empty(&result)) return 0;
     const ItemStack *out = &ft->slots[2];
-    if (stack_empty(out)) return 1;
-    if (out->id != out_id || out->damage != 0) return 0;
-    return out->count < 64 && out->count < stack_limit_for_id(out_id);
+    return stack_empty(out) || (stack_same_item(out, &result) &&
+           out->count < stack_limit_for_id(result.id));
 }
 
 static void furnace_smelt_item(FurnaceTile *ft) {
     if (!furnace_can_smelt(ft)) return;
-    int out_id = furnace_smelting_result(ft->slots[0].id);
-    if (stack_empty(&ft->slots[2])) ft->slots[2] = make_stack(out_id, 1, 0);
+    if (stack_empty(&ft->slots[2])) ft->slots[2] = furnace_output(ft->slots[0].id);
     else ft->slots[2].count++;
 
     ft->slots[0].count--;
@@ -5953,214 +5988,83 @@ static void inventory_drop_selected_one(void) {
 
 
 
-static int craft_id_at(const ItemStack *grid, int w, int x, int y) {
-    const ItemStack *s = &grid[y * w + x];
-    if (stack_empty(s)) return 0;
-    if (stack_is_dear_memories_book(s)) return -1;
-    return s->id;
+typedef struct { int id, meta; } CraftIngredient;
+typedef struct {
+    int id, count, meta, width, height, occupied;
+    CraftIngredient inputs[9];
+} CraftRecipe;
+
+#define CRAFT_GAP {0,0}
+#define CRAFT_ONE(id) {id,0}
+#define CRAFT_SUB(id,meta) {id,meta}
+#define CRAFT_ANY(id) {id,-1}
+static const CraftRecipe craft_recipes[] = {
+#include "crafting_recipes.inc"
+};
+#undef CRAFT_GAP
+#undef CRAFT_ONE
+#undef CRAFT_SUB
+#undef CRAFT_ANY
+
+static int item_max_damage_for_gameplay(int id);
+
+static int ingredient_matches(CraftIngredient want, const ItemStack *s) {
+    return want.id == s->id && (want.meta < 0 || want.meta == s->damage);
 }
 
-static int craft_count_nonempty(const ItemStack *grid, int n) {
-    int c = 0;
-    for (int i = 0; i < n; i++) if (!stack_empty(&grid[i])) c++;
-    return c;
-}
-
-static int crafting_pattern_width(const char **rows, int h) {
-    int w = 0;
-    for (int y = 0; y < h; y++) {
-        int len = (int)strlen(rows[y]);
-        if (len > w) w = len;
-    }
-    return w;
-}
-
-static int crafting_match_at(const ItemStack *grid, int gw, int gh,
-                             const char **rows, int pw, int ph,
-                             const int map[256], int ox, int oy, int mirror) {
-    for (int y = 0; y < gh; y++) {
-        for (int x = 0; x < gw; x++) {
-            int expected = 0;
-            int rx = x - ox;
-            int ry = y - oy;
-            if (rx >= 0 && ry >= 0 && rx < pw && ry < ph) {
-                int sx = mirror ? (pw - 1 - rx) : rx;
-                char ch = ' ';
-                if (sx < (int)strlen(rows[ry])) ch = rows[ry][sx];
-                if (ch != ' ') expected = map[(unsigned char)ch];
-            }
-            if (craft_id_at(grid, gw, x, y) != expected) return 0;
+/* Check occupied cells only. Equal counts and one-to-one matching guarantee
+   that no ingredient is missing and all required gaps are empty. */
+static int craft_matches(const CraftRecipe *r, const ItemStack *grid, int gw,
+                         const int *slots, int left, int top, int mirror) {
+    unsigned used = 0;
+    for (int i = 0; i < r->occupied; ++i) {
+        int pos = slots[i];
+        if (r->width) {
+            int x = pos % gw - left, y = pos / gw - top;
+            if (x >= r->width || y >= r->height) return 0;
+            if (mirror) x = r->width - 1 - x;
+            if (!ingredient_matches(r->inputs[y * r->width + x], &grid[pos])) return 0;
+        } else {
+            /* Unordered recipes in this registry have exact subtypes. */
+            int j = 0;
+            while (j < r->occupied && ((used & (1u << j)) ||
+                   !ingredient_matches(r->inputs[j], &grid[pos]))) ++j;
+            if (j == r->occupied) return 0;
+            used |= 1u << j;
         }
     }
     return 1;
 }
 
-static int crafting_match_recipe(const ItemStack *grid, int gw, int gh,
-                                 const char **rows, int ph,
-                                 int a_ch, int a_id, int b_ch, int b_id, int c_ch, int c_id) {
-    int map[256]; memset(map, 0, sizeof(map));
-    if (a_ch) map[(unsigned char)a_ch] = a_id;
-    if (b_ch) map[(unsigned char)b_ch] = b_id;
-    if (c_ch) map[(unsigned char)c_ch] = c_id;
-    int pw = crafting_pattern_width(rows, ph);
-    if (pw <= 0 || ph <= 0 || pw > gw || ph > gh) return 0;
-    for (int oy = 0; oy <= gh - ph; oy++) {
-        for (int ox = 0; ox <= gw - pw; ox++) {
-            if (crafting_match_at(grid, gw, gh, rows, pw, ph, map, ox, oy, 0)) return 1;
-            if (crafting_match_at(grid, gw, gh, rows, pw, ph, map, ox, oy, 1)) return 1;
+static ItemStack crafting_output_for_grid(const ItemStack *grid, int gw, int gh) {
+    ItemStack empty = {0};
+    int slots[9], n = 0, left = gw, top = gh;
+    if (!grid || gw < 1 || gh < 1 || gw > 3 || gh > 3) return empty;
+    for (int i = 0; i < gw * gh; ++i) {
+        if (stack_empty(&grid[i])) continue;
+        if (stack_is_dear_memories_book(&grid[i])) return empty;
+        slots[n++] = i;
+        if (i % gw < left) left = i % gw;
+        if (i / gw < top) top = i / gw;
+    }
+    if (!n) return empty;
+    if (n == 2) {
+        const ItemStack *a = &grid[slots[0]], *b = &grid[slots[1]];
+        int limit = item_max_damage_for_gameplay(a->id);
+        if (limit && a->id == b->id && a->count == 1 && b->count == 1) {
+            int damage = a->damage + b->damage - limit - limit / 10;
+            return make_stack(a->id, 1, damage > 0 ? damage : 0);
         }
     }
-    return 0;
-}
-
-static ItemStack crafting_make_result_if_match(const ItemStack *grid, int gw, int gh,
-                                               int out_id, int out_count,
-                                               const char **rows, int ph,
-                                               int a_ch, int a_id, int b_ch, int b_id, int c_ch, int c_id) {
-    if (crafting_match_recipe(grid, gw, gh, rows, ph, a_ch, a_id, b_ch, b_id, c_ch, c_id)) {
-        return make_stack(out_id, out_count, 0);
+    for (size_t i = 0; i < sizeof(craft_recipes) / sizeof(craft_recipes[0]); ++i) {
+        const CraftRecipe *r = &craft_recipes[i];
+        if (n != r->occupied || left + r->width > gw || top + r->height > gh) continue;
+        if (craft_matches(r, grid, gw, slots, left, top, 0) ||
+            (r->width > 1 && craft_matches(r, grid, gw, slots, left, top, 1)))
+            return make_stack(r->id, r->count, r->meta);
     }
-    ItemStack empty; memset(&empty, 0, sizeof(empty)); return empty;
-}
-
-#define TRY_RECIPE(OUT,COUNT,ROWS,PH,A,AI,B,BI,C,CI) do { \
-    ItemStack r = crafting_make_result_if_match(grid, gw, gh, (OUT), (COUNT), (ROWS), (PH), (A), (AI), (B), (BI), (C), (CI)); \
-    if (!stack_empty(&r)) return r; \
-} while(0)
-
-static ItemStack crafting_output_for_grid(const ItemStack *grid, int gw, int gh) {
-    ItemStack empty; memset(&empty, 0, sizeof(empty));
-
-    /* Java Beta 1.0 recipe groups from the uploaded deobfuscated source:
-       RecipesTools, RecipesWeapons, RecipesIngots, RecipesFood, RecipesCrafting,
-       RecipesArmor, then CraftingManager's direct recipes.  This expands to all
-       99 registered Java recipes.  Matching is shaped and mirrorable like
-       CraftingRecipe.matchRecipe(). */
-    const int mats[5] = {BLOCK_PLANKS, BLOCK_COBBLESTONE, ITEM_INGOT_IRON, ITEM_DIAMOND, ITEM_INGOT_GOLD};
-    const int pick[5] = {ITEM_WOODEN_PICKAXE, ITEM_STONE_PICKAXE, ITEM_IRON_PICKAXE, ITEM_DIAMOND_PICKAXE, ITEM_GOLD_PICKAXE};
-    const int shovel[5] = {ITEM_WOODEN_SHOVEL, ITEM_STONE_SHOVEL, ITEM_IRON_SHOVEL, ITEM_DIAMOND_SHOVEL, ITEM_GOLD_SHOVEL};
-    const int axe[5] = {ITEM_WOODEN_AXE, ITEM_STONE_AXE, ITEM_IRON_AXE, ITEM_DIAMOND_AXE, ITEM_GOLD_AXE};
-    const int hoe[5] = {ITEM_WOODEN_HOE, ITEM_STONE_HOE, ITEM_IRON_HOE, ITEM_DIAMOND_HOE, ITEM_GOLD_HOE};
-    const int sword[5] = {ITEM_WOODEN_SWORD, ITEM_STONE_SWORD, ITEM_IRON_SWORD, ITEM_DIAMOND_SWORD, ITEM_GOLD_SWORD};
-    const char *pick_pat[3] = {"XXX", " # ", " # "};
-    const char *shovel_pat[3] = {"X", "#", "#"};
-    const char *axe_pat[3] = {"XX", "X#", " #"};
-    const char *hoe_pat[3] = {"XX", " #", " #"};
-    const char *sword_pat[3] = {"X", "X", "#"};
-    for (int i = 0; i < 5; i++) {
-        TRY_RECIPE(pick[i], 1, pick_pat, 3, 'X', mats[i], '#', ITEM_STICK, 0, 0);
-        TRY_RECIPE(shovel[i], 1, shovel_pat, 3, 'X', mats[i], '#', ITEM_STICK, 0, 0);
-        TRY_RECIPE(axe[i], 1, axe_pat, 3, 'X', mats[i], '#', ITEM_STICK, 0, 0);
-        TRY_RECIPE(hoe[i], 1, hoe_pat, 3, 'X', mats[i], '#', ITEM_STICK, 0, 0);
-        TRY_RECIPE(sword[i], 1, sword_pat, 3, 'X', mats[i], '#', ITEM_STICK, 0, 0);
-    }
-
-    const char *bow_pat[3] = {" #X", "# X", " #X"};
-    TRY_RECIPE(ITEM_BOW, 1, bow_pat, 3, 'X', ITEM_STRING, '#', ITEM_STICK, 0, 0);
-    const char *arrow_pat[3] = {"X", "#", "Y"};
-    TRY_RECIPE(ITEM_ARROW, 4, arrow_pat, 3, 'X', ITEM_FLINT, '#', ITEM_STICK, 'Y', ITEM_FEATHER);
-
-    const int block_mats[3] = {BLOCK_GOLD_BLOCK, BLOCK_IRON_BLOCK, BLOCK_DIAMOND_BLOCK};
-    const int ingots[3] = {ITEM_INGOT_GOLD, ITEM_INGOT_IRON, ITEM_DIAMOND};
-    const char *block9_pat[3] = {"###", "###", "###"};
-    const char *one_pat[1] = {"#"};
-    for (int i = 0; i < 3; i++) {
-        TRY_RECIPE(block_mats[i], 1, block9_pat, 3, '#', ingots[i], 0, 0, 0, 0);
-        TRY_RECIPE(ingots[i], 9, one_pat, 1, '#', block_mats[i], 0, 0, 0, 0);
-    }
-
-    const char *soup1[3] = {"Y", "X", "#"};
-    TRY_RECIPE(ITEM_MUSHROOM_STEW, 1, soup1, 3, 'X', BLOCK_BROWN_MUSHROOM, 'Y', BLOCK_RED_MUSHROOM, '#', ITEM_BOWL_EMPTY);
-    TRY_RECIPE(ITEM_MUSHROOM_STEW, 1, soup1, 3, 'X', BLOCK_RED_MUSHROOM, 'Y', BLOCK_BROWN_MUSHROOM, '#', ITEM_BOWL_EMPTY);
-
-    const char *chest_pat[3] = {"###", "# #", "###"};
-    TRY_RECIPE(BLOCK_CHEST, 1, chest_pat, 3, '#', BLOCK_PLANKS, 0, 0, 0, 0);
-    TRY_RECIPE(BLOCK_FURNACE, 1, chest_pat, 3, '#', BLOCK_COBBLESTONE, 0, 0, 0, 0);
-    const char *workbench_pat[2] = {"##", "##"};
-    TRY_RECIPE(BLOCK_CRAFTING_TABLE, 1, workbench_pat, 2, '#', BLOCK_PLANKS, 0, 0, 0, 0);
-
-    const int armor_mats[5] = {ITEM_LEATHER, BLOCK_FIRE, ITEM_INGOT_IRON, ITEM_DIAMOND, ITEM_INGOT_GOLD};
-    const int helmets[5] = {ITEM_HELMET_LEATHER, ITEM_HELMET_CHAIN, ITEM_HELMET_IRON, ITEM_HELMET_DIAMOND, ITEM_HELMET_GOLD};
-    const int plates[5]  = {ITEM_PLATE_LEATHER, ITEM_PLATE_CHAIN, ITEM_PLATE_IRON, ITEM_PLATE_DIAMOND, ITEM_PLATE_GOLD};
-    const int legs[5]    = {ITEM_LEGS_LEATHER, ITEM_LEGS_CHAIN, ITEM_LEGS_IRON, ITEM_LEGS_DIAMOND, ITEM_LEGS_GOLD};
-    const int boots[5]   = {ITEM_BOOTS_LEATHER, ITEM_BOOTS_CHAIN, ITEM_BOOTS_IRON, ITEM_BOOTS_DIAMOND, ITEM_BOOTS_GOLD};
-    const char *helmet_pat[2] = {"XXX", "X X"};
-    const char *plate_pat[3] = {"X X", "XXX", "XXX"};
-    const char *legs_pat[3] = {"XXX", "X X", "X X"};
-    const char *boots_pat[2] = {"X X", "X X"};
-    for (int i = 0; i < 5; i++) {
-        TRY_RECIPE(helmets[i], 1, helmet_pat, 2, 'X', armor_mats[i], 0, 0, 0, 0);
-        TRY_RECIPE(plates[i], 1, plate_pat, 3, 'X', armor_mats[i], 0, 0, 0, 0);
-        TRY_RECIPE(legs[i], 1, legs_pat, 3, 'X', armor_mats[i], 0, 0, 0, 0);
-        TRY_RECIPE(boots[i], 1, boots_pat, 2, 'X', armor_mats[i], 0, 0, 0, 0);
-    }
-
-    const char *paper_pat[1] = {"###"};
-    TRY_RECIPE(ITEM_PAPER, 3, paper_pat, 1, '#', ITEM_REED, 0, 0, 0, 0);
-    const char *book_pat[3] = {"#", "#", "#"};
-    TRY_RECIPE(ITEM_BOOK, 1, book_pat, 3, '#', ITEM_PAPER, 0, 0, 0, 0);
-    const char *fence_pat[2] = {"###", "###"};
-    TRY_RECIPE(BLOCK_FENCE, 2, fence_pat, 2, '#', ITEM_STICK, 0, 0, 0, 0);
-    const char *jukebox_pat[3] = {"###", "#X#", "###"};
-    TRY_RECIPE(BLOCK_JUKEBOX, 1, jukebox_pat, 3, '#', BLOCK_PLANKS, 'X', ITEM_DIAMOND, 0, 0);
-    const char *bookshelf_pat[3] = {"###", "XXX", "###"};
-    TRY_RECIPE(BLOCK_BOOKSHELF, 1, bookshelf_pat, 3, '#', BLOCK_PLANKS, 'X', ITEM_BOOK, 0, 0);
-    TRY_RECIPE(BLOCK_SNOW_BLOCK, 1, workbench_pat, 2, '#', ITEM_SNOWBALL, 0, 0, 0, 0);
-    TRY_RECIPE(BLOCK_CLAY, 1, workbench_pat, 2, '#', ITEM_CLAY, 0, 0, 0, 0);
-    TRY_RECIPE(BLOCK_BRICK, 1, workbench_pat, 2, '#', ITEM_BRICK, 0, 0, 0, 0);
-    TRY_RECIPE(BLOCK_GLOWSTONE, 1, block9_pat, 3, '#', ITEM_GLOWSTONE_DUST, 0, 0, 0, 0);
-    TRY_RECIPE(BLOCK_WOOL, 1, block9_pat, 3, '#', ITEM_STRING, 0, 0, 0, 0);
-    const char *tnt_pat[3] = {"X#X", "#X#", "X#X"};
-    TRY_RECIPE(BLOCK_TNT, 1, tnt_pat, 3, 'X', ITEM_GUNPOWDER, '#', BLOCK_SAND, 0, 0);
-    TRY_RECIPE(BLOCK_SLAB, 3, paper_pat, 1, '#', BLOCK_COBBLESTONE, 0, 0, 0, 0);
-    const char *ladder_pat[3] = {"# #", "###", "# #"};
-    TRY_RECIPE(BLOCK_LADDER, 1, ladder_pat, 3, '#', ITEM_STICK, 0, 0, 0, 0);
-    const char *door_pat[3] = {"##", "##", "##"};
-    TRY_RECIPE(ITEM_DOOR_WOOD, 1, door_pat, 3, '#', BLOCK_PLANKS, 0, 0, 0, 0);
-    TRY_RECIPE(ITEM_DOOR_IRON, 1, door_pat, 3, '#', ITEM_INGOT_IRON, 0, 0, 0, 0);
-    const char *sign_pat[3] = {"###", "###", " X "};
-    TRY_RECIPE(ITEM_SIGN, 1, sign_pat, 3, '#', BLOCK_PLANKS, 'X', ITEM_STICK, 0, 0);
-    TRY_RECIPE(BLOCK_PLANKS, 4, one_pat, 1, '#', BLOCK_LOG, 0, 0, 0, 0);
-    const char *stick_pat[2] = {"#", "#"};
-    TRY_RECIPE(ITEM_STICK, 4, stick_pat, 2, '#', BLOCK_PLANKS, 0, 0, 0, 0);
-    const char *torch_pat[2] = {"X", "#"};
-    TRY_RECIPE(BLOCK_TORCH, 4, torch_pat, 2, 'X', ITEM_COAL, '#', ITEM_STICK, 0, 0);
-    const char *bowl_pat[2] = {"# #", " # "};
-    TRY_RECIPE(ITEM_BOWL_EMPTY, 4, bowl_pat, 2, '#', BLOCK_PLANKS, 0, 0, 0, 0);
-    const char *rail_pat[3] = {"X X", "X#X", "X X"};
-    TRY_RECIPE(BLOCK_RAILS, 16, rail_pat, 3, 'X', ITEM_INGOT_IRON, '#', ITEM_STICK, 0, 0);
-    const char *minecart_pat[2] = {"# #", "###"};
-    TRY_RECIPE(ITEM_MINECART, 1, minecart_pat, 2, '#', ITEM_INGOT_IRON, 0, 0, 0, 0);
-    const char *stack2_pat[2] = {"A", "B"};
-    TRY_RECIPE(BLOCK_JACK_O_LANTERN, 1, stack2_pat, 2, 'A', BLOCK_PUMPKIN, 'B', BLOCK_TORCH, 0, 0);
-    TRY_RECIPE(ITEM_MINECART_CRATE, 1, stack2_pat, 2, 'A', BLOCK_CHEST, 'B', ITEM_MINECART, 0, 0);
-    TRY_RECIPE(ITEM_MINECART_POWERED, 1, stack2_pat, 2, 'A', BLOCK_FURNACE, 'B', ITEM_MINECART, 0, 0);
-    TRY_RECIPE(ITEM_BOAT, 1, minecart_pat, 2, '#', BLOCK_PLANKS, 0, 0, 0, 0);
-    TRY_RECIPE(ITEM_BUCKET_EMPTY, 1, bowl_pat, 2, '#', ITEM_INGOT_IRON, 0, 0, 0, 0);
-    const char *flintsteel_pat[2] = {"A ", " B"};
-    TRY_RECIPE(ITEM_FLINT_AND_IRON, 1, flintsteel_pat, 2, 'A', ITEM_INGOT_IRON, 'B', ITEM_FLINT, 0, 0);
-    TRY_RECIPE(ITEM_BREAD, 1, paper_pat, 1, '#', ITEM_WHEAT, 0, 0, 0, 0);
-    const char *stairs_pat[3] = {"#  ", "## ", "###"};
-    TRY_RECIPE(BLOCK_WOOD_STAIRS, 4, stairs_pat, 3, '#', BLOCK_PLANKS, 0, 0, 0, 0);
-    const char *rod_pat[3] = {"  #", " #X", "# X"};
-    TRY_RECIPE(ITEM_FISHING_ROD, 1, rod_pat, 3, '#', ITEM_STICK, 'X', ITEM_STRING, 0, 0);
-    TRY_RECIPE(BLOCK_COBBLE_STAIRS, 4, stairs_pat, 3, '#', BLOCK_COBBLESTONE, 0, 0, 0, 0);
-    const char *painting_pat[3] = {"###", "#X#", "###"};
-    TRY_RECIPE(ITEM_PAINTING, 1, painting_pat, 3, '#', ITEM_STICK, 'X', BLOCK_WOOL, 0, 0);
-    TRY_RECIPE(ITEM_APPLE_GOLD, 1, painting_pat, 3, '#', BLOCK_GOLD_BLOCK, 'X', ITEM_APPLE_RED, 0, 0);
-    TRY_RECIPE(BLOCK_LEVER, 1, torch_pat, 2, 'X', ITEM_STICK, '#', BLOCK_COBBLESTONE, 0, 0);
-    TRY_RECIPE(BLOCK_REDSTONE_TORCH_ON, 1, torch_pat, 2, 'X', ITEM_REDSTONE, '#', ITEM_STICK, 0, 0);
-    const char *clock_pat[3] = {" # ", "#X#", " # "};
-    TRY_RECIPE(ITEM_CLOCK, 1, clock_pat, 3, '#', ITEM_INGOT_GOLD, 'X', ITEM_REDSTONE, 0, 0);
-    TRY_RECIPE(ITEM_COMPASS, 1, clock_pat, 3, '#', ITEM_INGOT_IRON, 'X', ITEM_REDSTONE, 0, 0);
-    TRY_RECIPE(BLOCK_STONE_BUTTON, 1, stick_pat, 2, '#', BLOCK_STONE, 0, 0, 0, 0);
-    TRY_RECIPE(BLOCK_STONE_PRESSURE_PLATE, 1, paper_pat, 1, '#', BLOCK_STONE, 0, 0, 0, 0);
-    TRY_RECIPE(BLOCK_WOOD_PRESSURE_PLATE, 1, paper_pat, 1, '#', BLOCK_PLANKS, 0, 0, 0, 0);
-
     return empty;
 }
-
-#undef TRY_RECIPE
 
 static ItemStack workbench_crafting_output(void) {
     return crafting_output_for_grid(g_workbench_grid, 3, 3);
@@ -6201,19 +6105,15 @@ static int inventory_take_crafting_output(void) {
         return 0;
     }
 
-    if (g_screen == SCREEN_WORKBENCH) {
-        for (int i = 0; i < 9; i++) {
-            if (!stack_empty(&g_workbench_grid[i])) {
-                g_workbench_grid[i].count--;
-                if (g_workbench_grid[i].count <= 0) stack_clear(&g_workbench_grid[i]);
-            }
-        }
-    } else {
-        for (int i = 0; i < 4; i++) {
-            if (!stack_empty(&g_craft_grid[i])) {
-                g_craft_grid[i].count--;
-                if (g_craft_grid[i].count <= 0) stack_clear(&g_craft_grid[i]);
-            }
+    int workbench = g_screen == SCREEN_WORKBENCH;
+    ItemStack *grid = workbench ? g_workbench_grid : g_craft_grid;
+    for (int i = 0; i < (workbench ? 9 : 4); ++i) {
+        if (stack_empty(&grid[i])) continue;
+        int milk = grid[i].id == ITEM_BUCKET_MILK;
+        if (--grid[i].count <= 0) stack_clear(&grid[i]);
+        if (milk) {
+            ItemStack bucket = make_stack(ITEM_BUCKET_EMPTY, 1, 0);
+            if (!inventory_add_stack(bucket)) grid[i] = bucket;
         }
     }
     pex_achievement_on_crafted(out.id, out.count);
@@ -7243,13 +7143,17 @@ static void unsupported_block_neighbor_cleanup(int x, int y, int z) {
 
         if (id == BLOCK_TALL_GRASS || id == BLOCK_DEAD_BUSH ||
             id == BLOCK_SNOW_LAYER || id == BLOCK_CROPS || id == BLOCK_SAPLING ||
+            id == BLOCK_PUMPKIN_STEM || id == BLOCK_MELON_STEM || id == BLOCK_NETHER_WART ||
+            id == BLOCK_CAKE || id == BLOCK_REDSTONE_REPEATER_OFF || id == BLOCK_REDSTONE_REPEATER_ON ||
             id == BLOCK_YELLOW_FLOWER || id == BLOCK_RED_ROSE ||
             id == BLOCK_BROWN_MUSHROOM || id == BLOCK_RED_MUSHROOM ||
             block_is_pressure_plate(id) || block_is_rail_id(id) || id == BLOCK_REDSTONE_WIRE) {
             int below = flat_get_block(nx, ny - 1, nz);
             int ok = below != 0 && !block_is_liquid(below);
             if (block_is_rail_id(id)) ok = block_is_normal_cube_125(below);
-            if (id == BLOCK_CROPS) ok = (below == BLOCK_FARMLAND);
+            if (id == BLOCK_CROPS || id == BLOCK_PUMPKIN_STEM || id == BLOCK_MELON_STEM) ok = below == BLOCK_FARMLAND;
+            if (id == BLOCK_NETHER_WART) ok = below == BLOCK_SOUL_SAND;
+            if (id == BLOCK_REDSTONE_REPEATER_OFF || id == BLOCK_REDSTONE_REPEATER_ON) ok = block_is_normal_cube_125(below);
             if (!ok) drop_block_no_particles(nx, ny, nz, 1);
             continue;
         }
@@ -7277,6 +7181,39 @@ static void unsupported_block_neighbor_cleanup(int x, int y, int z) {
         }
     }
 }
+static ItemStack harvest_stack(int id, int meta) {
+    int drop = block_drop_id(id), count = 1, damage = 0;
+    switch (id) {
+        case BLOCK_LOG: case BLOCK_SAPLING: case BLOCK_PLANKS:
+        case BLOCK_STONE_BRICK: case BLOCK_SANDSTONE: damage = meta & 3; break;
+        case BLOCK_WOOL: damage = meta & 15; break;
+        case BLOCK_DOUBLE_SLAB: count = 2; damage = meta & 7; break;
+        case BLOCK_SLAB: damage = meta & 7; break;
+        case BLOCK_LAPIS_ORE: damage = 4; count = 4 + rand() % 5; break;
+        case BLOCK_REDSTONE_ORE: case BLOCK_REDSTONE_ORE_GLOWING: count = 4 + rand() % 2; break;
+        case BLOCK_CLAY: case BLOCK_SNOW_BLOCK: count = 4; break;
+        case BLOCK_BOOKSHELF: count = 3; break;
+        case BLOCK_GLOWSTONE: count = 2 + rand() % 3; break;
+        case BLOCK_MELON: count = 3 + rand() % 5; break;
+        case BLOCK_CROPS: if (meta >= 7) drop = ITEM_WHEAT; break;
+        case BLOCK_NETHER_WART: if (meta >= 3) count = 2 + rand() % 3; break;
+        case BLOCK_LEAVES:
+            if (rand() % ((meta & 3) == 3 ? 40 : 20) == 0) {
+                drop = BLOCK_SAPLING;
+                damage = meta & 3;
+            }
+            break;
+    }
+    return make_stack(drop, drop > 0 ? count : 0, damage);
+}
+
+static void wear_mining_tool(ItemStack *held) {
+    if (stack_empty(held)) return;
+    if (held_is_sword(held->id)) damage_held_item(held, 2);
+    else if (held_is_shovel(held->id) || held_is_pickaxe(held->id) || held_is_axe(held->id))
+        damage_held_item(held, 1);
+}
+
 static void break_target_block(void) {
     int id = flat_get_block(g_break_x, g_break_y, g_break_z);
     int break_meta = flat_get_meta(g_break_x, g_break_y, g_break_z);
@@ -7296,6 +7233,7 @@ static void break_target_block(void) {
             flat_set_block(g_break_x, g_break_y, g_break_z, 0);
         } else {
             door_break_at(g_break_x, g_break_y, g_break_z, !player_is_creative() && held_item_can_harvest_drop(id));
+            wear_mining_tool(&g_inventory[g_selected_hotbar_slot]);
             redstone_update_near(g_break_x, g_break_y, g_break_z);
         }
         return;
@@ -7346,10 +7284,18 @@ static void break_target_block(void) {
         spawn_item_stack((float)g_break_x + 0.5f, (float)g_break_y + 0.7f, (float)g_break_z + 0.5f, make_stack(drop_id, 1, drop_meta), 1);
         damage_held_item(held, 1);
     } else if (!player_is_creative() && held_item_can_harvest_drop(id)) {
-        int drop = block_drop_id(id);
-        if (drop > 0)
-            spawn_item_stack((float)g_break_x + 0.5f, (float)g_break_y + 0.7f, (float)g_break_z + 0.5f, make_stack(drop, 1, 0), 1);
+        if (id == BLOCK_CROPS || id == BLOCK_PUMPKIN_STEM || id == BLOCK_MELON_STEM) {
+            int seed = id == BLOCK_CROPS ? ITEM_SEEDS : id == BLOCK_PUMPKIN_STEM ? ITEM_PUMPKIN_SEEDS : ITEM_MELON_SEEDS;
+            for (int i = 0; i < 3; ++i) {
+                if (rand() % 15 <= break_meta)
+                    spawn_item_stack(g_break_x+0.5f, g_break_y+0.7f, g_break_z+0.5f, make_stack(seed,1,0), 1);
+            }
+        }
+        ItemStack drop = harvest_stack(id, break_meta);
+        if (!stack_empty(&drop))
+            spawn_item_stack(g_break_x + 0.5f, g_break_y + 0.7f, g_break_z + 0.5f, drop, 1);
     }
+    wear_mining_tool(held);
 }
 
 static void mine_target(FlatRayHit hit, int pressed) {
@@ -7458,6 +7404,9 @@ static void world_left_mouse_released(void) { reset_breaking_state(); g_block_hi
 
 static int item_is_placeable_block_id(int id) {
     if (id <= 0 || (id == BLOCK_BEDROCK && !player_is_creative())) return 0;
+    if (id == BLOCK_END_PORTAL_FRAME || id == ITEM_CAKE || id == ITEM_REDSTONE_REPEATER ||
+        id == ITEM_PUMPKIN_SEEDS || id == ITEM_MELON_SEEDS || id == ITEM_NETHER_WART ||
+        id == ITEM_BREWING_STAND || id == ITEM_CAULDRON) return 1;
     if (id == ITEM_DOOR_WOOD || id == ITEM_DOOR_IRON || id == ITEM_REED || id == ITEM_SIGN ||
         id == ITEM_REDSTONE || id == ITEM_SEEDS) return 1;
     if (block_is_liquid(id)) return 0; /* water/lava need bucket logic, not block mining/placing */
@@ -7520,7 +7469,11 @@ static void consume_held_stack_one(ItemStack *held, int replacement_id) {
         else stack_clear(held);
     } else {
         held->count--;
-        if (replacement_id > 0) inventory_add_stack(make_stack(replacement_id, 1, 0));
+        if (replacement_id > 0) {
+            ItemStack returned = make_stack(replacement_id, 1, 0);
+            if (!inventory_add_stack(returned))
+                spawn_item_stack(g_player_x,g_player_y-0.3f,g_player_z,returned,0);
+        }
     }
 }
 
@@ -7544,8 +7497,8 @@ static int try_eat_held_food(ItemStack *held) {
     if (g_food_ticks_left || held != &g_inventory[g_selected_hotbar_slot]) return 0;
     if (!held || stack_empty(held) || g_player_dead || g_player_health <= 0) return 0;
     int food = item_food_heal_amount(held->id);
-    if (food <= 0) return 0;
-    if (!player_can_eat(item_food_always_edible(held->id))) return 0;
+    int drink = held->id == ITEM_BUCKET_MILK || (held->id == ITEM_POTION && !(held->damage & 16384));
+    if (!drink && (food <= 0 || !player_can_eat(item_food_always_edible(held->id)))) return 0;
 
     g_food_ticks_left = FOOD_USE_TICKS;
     g_food_slot = g_selected_hotbar_slot;
@@ -8293,7 +8246,7 @@ static int pex_spawn_projectile_with_speed(int type, int damage, float speed, in
     p->critical = critical;
     if (type == FLAT_PROJECTILE_ARROW) {
         p->tile_x = p->tile_y = p->tile_z = -1;
-        p->player_arrow = 1;
+        p->player_arrow = !player_is_creative();
     }
     p->x = p->prev_x = g_player_x + lx * 0.35f;
     p->y = p->prev_y = g_player_y - 0.10f + ly * 0.35f;
@@ -8476,6 +8429,28 @@ static int pex_xp_orb_split_value(int value) {
     return 1;
 }
 
+static void hatch_thrown_egg(float x, float y, float z);
+
+static void land_ender_pearl(const FlatProjectile *p) {
+    if (g_player_dead || g_mp_connected) return;
+    /* Back up along the last movement segment to avoid placing the player
+       inside the wall that stopped the projectile. */
+    for (int i = 0; i <= 16; ++i) {
+        float t = i / 16.f;
+        float x = p->x + t * (p->prev_x - p->x);
+        float y = p->y + t * (p->prev_y - p->y) + 1.62f;
+        float z = p->z + t * (p->prev_z - p->z);
+        if (!flat_in_bounds((int)floorf(x),(int)floorf(y),(int)floorf(z)) || flat_player_aabb_collides(x,y,z)) continue;
+        g_player_x = g_player_prev_x = x;
+        g_player_y = g_player_prev_y = y;
+        g_player_z = g_player_prev_z = z;
+        g_player_fall_distance = 0;
+        player_attack_entity_from(pex_damage_source_simple(PEX_DAMAGE_FALL), 5);
+        g_save_dirty = 1;
+        break;
+    }
+}
+
 static void pex_projectile_impact(FlatProjectile *p) {
     if (!p || !p->active) return;
     if (p->type == FLAT_PROJECTILE_POTION) {
@@ -8503,7 +8478,10 @@ static void pex_projectile_impact(FlatProjectile *p) {
         for (int i = 0; i < 24; ++i) add_splash_particle(p->x, p->y, p->z, (pex_rand_float01()-0.5f)*0.25f, pex_rand_float01()*0.25f, (pex_rand_float01()-0.5f)*0.25f);
     } else if (p->type == FLAT_PROJECTILE_ARROW) {
         pex_sound_play_at("random.bowhit", p->x, p->y, p->z, 1.0f, 1.2f);
-    } else if (p->type == FLAT_PROJECTILE_SNOWBALL) {
+    } else if (p->type == FLAT_PROJECTILE_PEARL) {
+        land_ender_pearl(p);
+    } else if (p->type == FLAT_PROJECTILE_SNOWBALL || p->type == FLAT_PROJECTILE_EGG) {
+        if (p->type == FLAT_PROJECTILE_EGG) hatch_thrown_egg(p->x,p->y,p->z);
         for (int i = 0; i < 8; ++i) add_splash_particle(p->x, p->y, p->z, (pex_rand_float01()-0.5f)*0.15f, pex_rand_float01()*0.15f, (pex_rand_float01()-0.5f)*0.15f);
     }
     p->active = 0;
@@ -8732,7 +8710,7 @@ static void update_projectiles(void) {
             if(p->type==FLAT_PROJECTILE_ARROW&&!accepted){pex_arrow_bounce_from_rejected_hit_125(p);continue;}
             pex_projectile_impact(p);continue;
         }
-        if ((p->owner_type == 0 || p->owner_type == 1) && p->age > 2 &&
+        if ((p->owner_type == 0 || p->owner_type == 1) && (p->owner_type == 0 || p->age > 2) &&
             pex_projectile_passive_hit_excluding_owner(p, p->x, p->y, p->z, nx, ny, nz, &et, &ehx, &ehy, &ehz, &passive_hit_idx)) {
             hit = 1; hit_t = et; hx = ehx; hy = ehy; hz = ehz;
         }
@@ -8775,7 +8753,9 @@ static void update_projectiles(void) {
         if (p->type == FLAT_PROJECTILE_SMALL_FIREBALL || p->type == FLAT_PROJECTILE_LARGE_FIREBALL) {
             add_smoke_particle(p->x, p->y + 0.5f, p->z, 0.0f, 0.0f, 0.0f, 1.0f);
         } else {
-            p->my -= (p->type == FLAT_PROJECTILE_XP_BOTTLE) ? 0.07f : 0.05f;
+            int thrown = p->type == FLAT_PROJECTILE_EGG || p->type == FLAT_PROJECTILE_SNOWBALL ||
+                         p->type == FLAT_PROJECTILE_PEARL;
+            p->my -= thrown ? 0.03f : (p->type == FLAT_PROJECTILE_XP_BOTTLE ? 0.07f : 0.05f);
         }
         if (p->fire_ticks > 0) add_flame_particle(p->x, p->y, p->z, -p->mx * 0.05f, 0.01f, -p->mz * 0.05f);
         if (p->y < -32.0f || (p->type != FLAT_PROJECTILE_ARROW && p->age > 1200)) p->active = 0;
@@ -8896,20 +8876,32 @@ static void cancel_food_use(void) {
 static void update_food_use_tick(void) {
     if (!g_food_ticks_left) return;
     ItemStack *held = &g_inventory[g_food_slot];
+    int drink = g_food_id == ITEM_BUCKET_MILK || g_food_id == ITEM_POTION;
     if (!g_right_use_button_down || g_screen != SCREEN_INGAME || g_player_dead ||
-        g_player_health <= 0 || player_is_creative() || g_food_slot != g_selected_hotbar_slot ||
+        g_player_health <= 0 || (!drink && player_is_creative()) || g_food_slot != g_selected_hotbar_slot ||
         stack_empty(held) || held->id != g_food_id || held->damage != g_food_damage) {
         cancel_food_use();
         return;
     }
     if ((g_food_ticks_left <= 25 && g_food_ticks_left % 4 == 0) || g_food_ticks_left == 1) {
-        spawn_food_particles(g_food_id, g_food_ticks_left == 1 ? 16 : 5);
-        pex_sound_play("random.eat", (rand() & 1) ? 1.0f : 0.5f,
+        if (drink) pex_sound_play("random.drink", 0.5f, 0.9f + pex_rand_float01() * 0.1f);
+        else {
+            spawn_food_particles(g_food_id, g_food_ticks_left == 1 ? 16 : 5);
+            pex_sound_play("random.eat", (rand() & 1) ? 1.0f : 0.5f,
                        1.0f + (pex_rand_float01() - pex_rand_float01()) * 0.2f);
+        }
     }
     if (--g_food_ticks_left || g_mp_connected) return;
 
     int id = held->id;
+    if (drink) {
+        if (id == ITEM_BUCKET_MILK) memset(g_player_potion_effects, 0, sizeof(g_player_potion_effects));
+        else player_apply_potion_damage(held->damage, 1.0f);
+        consume_held_stack_one(held, id == ITEM_BUCKET_MILK ? ITEM_BUCKET_EMPTY : ITEM_GLASS_BOTTLE);
+        pex_stats_add_used(id, 1);
+        g_save_dirty = 1;
+        return;
+    }
     player_food_add_stats(item_food_heal_amount(id), item_food_saturation_modifier(id));
     consume_held_stack_one(held, id == ITEM_BOWL_SOUP ? ITEM_BOWL_EMPTY : 0);
     if (id == ITEM_APPLE_GOLD) player_apply_potion_effect(PEX_POTION_REGENERATION, 100, 0, 1.0f);
@@ -8993,7 +8985,7 @@ static void update_bow_item_use_tick(void) {
         (void)release_bow_item_use();
         return;
     }
-    if (g_bow_use_slot < 0 || g_bow_use_slot >= 36) {
+    if (g_bow_use_slot != g_selected_hotbar_slot || g_bow_use_slot < 0 || g_bow_use_slot >= 36) {
         cancel_bow_use();
         return;
     }
@@ -9017,18 +9009,10 @@ static int try_use_xp_bottle_item(ItemStack *held) {
 static int try_use_potion_item(ItemStack *held) {
     if (!held || stack_empty(held) || held->id != ITEM_POTION) return 0;
     int dmg = held->damage;
-    PexPotionEffectDef eff[8];
-    int n = pex_potion_get_effects(dmg, eff, 8);
-    if ((dmg & 16384) != 0) {
-        (void)eff; (void)n;
-        if (!pex_spawn_projectile(FLAT_PROJECTILE_POTION, dmg)) return 0;
-        pex_sound_play("random.bow", 0.5f, 0.4f / (pex_rand_float01() * 0.4f + 0.8f));
-        consume_held_stack_one(held, 0);
-    } else {
-        pex_sound_play("random.drink", 0.5f, 1.0f);
-        player_apply_potion_damage(dmg, 1.0f);
-        consume_held_stack_one(held, ITEM_GLASS_BOTTLE);
-    }
+    if (!(dmg & 16384)) return try_eat_held_food(held);
+    if (!pex_spawn_projectile(FLAT_PROJECTILE_POTION, dmg)) return 0;
+    pex_sound_play("random.bow", 0.5f, 0.4f / (pex_rand_float01() * 0.4f + 0.8f));
+    consume_held_stack_one(held, 0);
     g_save_dirty = 1;
     restart_hand_swing();
     return 1;
@@ -9380,13 +9364,13 @@ static int try_use_nonblock_item(ItemStack *held, const FlatRayHit *hit, int tar
     if (id == ITEM_DYE_POWDER && try_use_dye_item(held, hit, target_id)) return 1;
 
     if (held_is_hoe_item(id)) {
-        if (hit->face != 1) return 0;
+        if (hit->face == 0) return 0;
         if ((target_id == BLOCK_GRASS || target_id == BLOCK_DIRT) && flat_get_block(hit->bx, hit->by + 1, hit->bz) == 0) {
             if (!g_mp_connected) flat_begin_persistent_edit();
             flat_set_block(hit->bx, hit->by, hit->bz, BLOCK_FARMLAND);
             if (!g_mp_connected) flat_end_persistent_edit();
             if (g_mp_connected) pex_net_send_block_action(PEX_BLOCK_PLACE, hit->bx, hit->by, hit->bz, hit->face, BLOCK_FARMLAND);
-            else g_save_dirty = 1;
+            else { damage_held_item(held, 1); g_save_dirty = 1; }
             pex_sound_play_at("step.gravel", (float)hit->bx + 0.5f, (float)hit->by + 0.5f, (float)hit->bz + 0.5f, 1.0f, 0.8f);
             restart_hand_swing();
             return 1;
@@ -9394,14 +9378,18 @@ static int try_use_nonblock_item(ItemStack *held, const FlatRayHit *hit, int tar
         return 0;
     }
 
-    if (id == ITEM_FLINT_AND_IRON) {
+    if (id == ITEM_FLINT_AND_IRON || id == ITEM_FIREBALL_CHARGE) {
         if (flat_in_bounds(px, py, pz) && flat_get_block(px, py, pz) == 0 && !flat_block_intersects_player(px, py, pz)) {
             if (!g_mp_connected) flat_begin_persistent_edit();
             flat_set_block(px, py, pz, BLOCK_FIRE);
             if (!g_mp_connected) block_on_placed(px, py, pz, BLOCK_FIRE);
             if (!g_mp_connected) flat_end_persistent_edit();
             if (g_mp_connected) pex_net_send_block_action(PEX_BLOCK_PLACE, px, py, pz, hit->face, BLOCK_FIRE);
-            else g_save_dirty = 1;
+            else {
+                if (id == ITEM_FIREBALL_CHARGE) consume_held_stack_one(held, 0);
+                else damage_held_item(held, 1);
+                g_save_dirty = 1;
+            }
             pex_sound_play_at("fire.ignite", (float)px + 0.5f, (float)py + 0.5f, (float)pz + 0.5f, 1.0f, 1.0f);
             restart_hand_swing();
             return 1;
@@ -9456,7 +9444,75 @@ static int try_use_nonblock_item(ItemStack *held, const FlatRayHit *hit, int tar
     return 0;
 }
 
-static void ingame_right_click_impl(void) {
+static int use_simple_block(int id, int x, int y, int z, int face, ItemStack *held) {
+    int meta = flat_get_meta(x,y,z);
+    int hinge = id == BLOCK_FENCE_GATE || id == BLOCK_TRAPDOOR;
+    int repeater = id == BLOCK_REDSTONE_REPEATER_OFF || id == BLOCK_REDSTONE_REPEATER_ON;
+    if (!hinge && !repeater && id != BLOCK_CAKE && id != BLOCK_CAULDRON) return 0;
+    if (id == BLOCK_CAKE && !player_can_eat(0)) return 0;
+    if (id == BLOCK_CAULDRON && (stack_empty(held) ||
+        !((held->id == ITEM_BUCKET_WATER && meta < 3) || (held->id == ITEM_GLASS_BOTTLE && meta > 0)))) return 0;
+    if (g_mp_connected) {
+        pex_net_send_block_interact(x,y,z,face);
+        return 1;
+    }
+    flat_begin_persistent_edit();
+    if (id == BLOCK_CAKE) {
+        player_food_add_stats(2, 0.1f);
+        if (meta >= 5) flat_set_block(x,y,z,0);
+        else flat_set_meta_raw(x,y,z,meta+1);
+    } else if (id == BLOCK_CAULDRON) {
+        int fill = held->id == ITEM_BUCKET_WATER;
+        flat_set_meta_raw(x,y,z,fill ? 3 : meta-1);
+        consume_held_stack_one(held, fill ? ITEM_BUCKET_EMPTY : ITEM_POTION);
+    } else if (repeater) {
+        flat_set_meta_raw(x,y,z,(meta + 4) & 15);
+    } else {
+        if (id == BLOCK_FENCE_GATE && !(meta & 4)) {
+            int dir = (int)floorf(g_player_yaw / 90.0f + 0.5f) & 3;
+            if ((dir ^ 2) == meta) meta = dir;
+        }
+        flat_set_meta_raw(x,y,z,meta ^ 4);
+        pex_sound_play_at((meta & 4) ? "random.door_close" : "random.door_open",
+                          x+0.5f, y+0.5f, z+0.5f, 1.0f, 1.0f);
+    }
+    flat_end_persistent_edit();
+    restart_hand_swing();
+    return 1;
+}
+
+static int try_throw_item(ItemStack *held, int clicked_block) {
+    if (stack_empty(held)) return 0;
+    int id = held->id, type;
+    if (id == ITEM_SNOWBALL) type = FLAT_PROJECTILE_SNOWBALL;
+    else if (id == ITEM_EGG) type = FLAT_PROJECTILE_EGG;
+    else if (id == ITEM_ENDER_PEARL) type = FLAT_PROJECTILE_PEARL;
+    else return 0;
+    if (g_mp_connected) {
+        if (clicked_block) pex_net_send_use_item_air();
+        return 1;
+    }
+    if (id == ITEM_ENDER_PEARL && (player_is_creative() || g_player_riding_passive_mob >= 0)) return 0;
+    if (!pex_spawn_projectile_with_speed(type,0,1.5f,0,0)) return 0;
+    pex_sound_play("random.bow",0.5f,0.4f / (pex_rand_float01()*0.4f+0.8f));
+    consume_held_stack_one(held,0);
+    pex_stats_add_used(id,1);
+    return 1;
+}
+
+static int fill_water_bottle(ItemStack *held) {
+    int x,y,z;
+    if (stack_empty(held) || held->id != ITEM_GLASS_BOTTLE ||
+        !flat_raycast_liquid_source(&x,&y,&z) || !block_is_water(flat_get_block(x,y,z))) return 0;
+    if (g_mp_connected) pex_net_send_use_item_air();
+    else {
+        consume_held_stack_one(held, ITEM_POTION);
+        g_save_dirty = 1;
+    }
+    return 1;
+}
+
+static void ingame_right_click_impl(int *clicked_block) {
     if (g_screen != SCREEN_INGAME || player_is_using_item_125()) return;
     if (g_right_click_delay_timer > 0) return;
     g_right_click_delay_timer = 4;
@@ -9472,7 +9528,9 @@ static void ingame_right_click_impl(void) {
     FlatRayHit hit = flat_raycast();
     ItemStack *held = &g_inventory[g_selected_hotbar_slot];
     if (!hit.hit) {
+        if (fill_water_bottle(held)) return;
         if (g_mp_connected) pex_net_send_use_item_air();
+        if (try_throw_item(held,0)) return;
         if (dear_memories_use_book(held)) return;
         if (try_start_sword_item_use(held)) return;
         if (try_start_bow_item_use(held)) return;
@@ -9484,10 +9542,12 @@ static void ingame_right_click_impl(void) {
         return;
     }
 
+    *clicked_block = 1;
     int target_id = flat_get_block(hit.bx, hit.by, hit.bz);
     int sneaking = key_down_vk(g_opts.keys[5]);
 
     if (!sneaking) {
+        if (use_simple_block(target_id, hit.bx, hit.by, hit.bz, hit.face, held)) return;
         if (target_id == BLOCK_CRAFTING_TABLE) {
             if (g_mp_connected) pex_net_send_block_interact(hit.bx, hit.by, hit.bz, hit.face);
             set_screen(SCREEN_WORKBENCH);
@@ -9530,7 +9590,9 @@ static void ingame_right_click_impl(void) {
         if (g_mp_connected) pex_net_send_block_interact(hit.bx, hit.by, hit.bz, hit.face);
         return;
     }
-    if (item_food_heal_amount(held->id) > 0) {
+    if (try_throw_item(held,1) || fill_water_bottle(held)) return;
+    if (item_food_heal_amount(held->id) > 0 || held->id == ITEM_BUCKET_MILK ||
+        (held->id == ITEM_POTION && !(held->damage & 16384))) {
         if (g_mp_connected) {
             pex_net_send_block_interact(hit.bx, hit.by, hit.bz, hit.face);
             pex_net_send_use_item_air();
@@ -9607,6 +9669,13 @@ static void ingame_right_click_impl(void) {
     if (place_id == ITEM_REED) place_id = BLOCK_REEDS;
     if (place_id == ITEM_REDSTONE) place_id = BLOCK_REDSTONE_WIRE;
     if (place_id == ITEM_SEEDS) place_id = BLOCK_CROPS;
+    if (place_id == ITEM_PUMPKIN_SEEDS) place_id = BLOCK_PUMPKIN_STEM;
+    if (place_id == ITEM_MELON_SEEDS) place_id = BLOCK_MELON_STEM;
+    if (place_id == ITEM_NETHER_WART) place_id = BLOCK_NETHER_WART;
+    if (place_id == ITEM_CAKE) place_id = BLOCK_CAKE;
+    if (place_id == ITEM_REDSTONE_REPEATER) place_id = BLOCK_REDSTONE_REPEATER_OFF;
+    if (place_id == ITEM_BREWING_STAND) place_id = BLOCK_BREWING_STAND;
+    if (place_id == ITEM_CAULDRON) place_id = BLOCK_CAULDRON;
     if (place_id == ITEM_SIGN) place_id = (hit.face == 1) ? BLOCK_SIGN_POST : BLOCK_WALL_SIGN;
 
     int place_existing = flat_get_block(px, py, pz);
@@ -9629,7 +9698,13 @@ static void ingame_right_click_impl(void) {
     if (block_is_pressure_plate(place_id) && !flat_block_occludes_for_support(flat_get_block(px, py - 1, pz))) return;
     if (place_id == BLOCK_CACTUS && !cactus_can_stay_at(px, py, pz)) return;
     if (place_id == BLOCK_REEDS && !reeds_can_stay_at(px, py, pz)) return;
-    if (place_id == BLOCK_CROPS && flat_get_block(px, py - 1, pz) != BLOCK_FARMLAND) return;
+    int below = flat_get_block(px, py - 1, pz);
+    if ((place_id == BLOCK_CROPS || place_id == BLOCK_PUMPKIN_STEM || place_id == BLOCK_MELON_STEM) &&
+        (hit.face != 1 || below != BLOCK_FARMLAND || place_existing)) return;
+    if (place_id == BLOCK_NETHER_WART && (hit.face != 1 || below != BLOCK_SOUL_SAND || place_existing)) return;
+    if ((place_id == BLOCK_CAKE || place_id == BLOCK_FENCE_GATE) && !flat_block_is_solid(below)) return;
+    if (place_id == BLOCK_REDSTONE_REPEATER_OFF && !block_is_normal_cube_125(below)) return;
+    if (place_id == BLOCK_TRAPDOOR && (hit.face < 2 || !block_is_normal_cube_125(target_id))) return;
 
     if (!g_mp_connected) flat_begin_persistent_edit();
     flat_set_block(px, py, pz, place_id);
@@ -9638,6 +9713,11 @@ static void ingame_right_click_impl(void) {
     if (place_id == BLOCK_FURNACE || place_id == BLOCK_FURNACE_LIT) {
         furnace_on_block_placed(px, py, pz);
         flat_set_meta_raw(px, py, pz, furnace_facing_from_yaw());
+    }
+    if (place_id == BLOCK_TRAPDOOR) flat_set_meta_raw(px, py, pz, hit.face - 2);
+    if (place_id == BLOCK_FENCE_GATE || place_id == BLOCK_REDSTONE_REPEATER_OFF) {
+        int dir = (int)floorf(g_player_yaw / 90.0f + 0.5f) & 3;
+        flat_set_meta_raw(px, py, pz, place_id == BLOCK_FENCE_GATE ? dir : (dir ^ 2));
     }
     if (place_id == BLOCK_LADDER || place_id == BLOCK_WALL_SIGN) flat_set_meta_raw(px, py, pz, hit.face);
     if (block_is_torch_id(place_id)) flat_set_meta_raw(px, py, pz, torch_meta_from_placement_face(px, py, pz, hit.face));
@@ -9674,6 +9754,7 @@ static void ingame_right_click_impl(void) {
 
 static void ingame_right_click(void) {
     int slot = g_selected_hotbar_slot;
+    if (slot < 0 || slot >= 9) return;
     ItemStack before;
     int restore = 0;
     memset(&before, 0, sizeof(before));
@@ -9681,7 +9762,14 @@ static void ingame_right_click(void) {
         before = g_inventory[slot];
         restore = 1;
     }
-    ingame_right_click_impl();
+    int clicked_block = 0;
+    int count = g_inventory[slot].count;
+    ingame_right_click_impl(&clicked_block);
+    /* Creative resets the equip animation even when placement fails. In
+       survival only a changed, nonempty stack triggers this reset. */
+    if (clicked_block && !stack_empty(&g_inventory[slot]) &&
+        (restore || g_inventory[slot].count != count))
+        g_equipped_progress = 0.0f;
     if (restore && slot >= 0 && slot < 36) {
         /* PlayerControllerCreative restores stack count and damage after the
            complete right-click transaction.  Restoring the whole stack also

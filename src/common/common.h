@@ -2172,6 +2172,8 @@ typedef struct PexMapData {
 #define FLAT_PROJECTILE_SMALL_FIREBALL 4
 #define FLAT_PROJECTILE_LARGE_FIREBALL 5
 #define FLAT_PROJECTILE_SNOWBALL 6
+#define FLAT_PROJECTILE_EGG 7
+#define FLAT_PROJECTILE_PEARL 8
 
 typedef struct FlatProjectile {
     int active;

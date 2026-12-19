@@ -125,10 +125,150 @@ static void test_selection_and_items(void) {
     assert(item_max_damage(ITEM_PLATE_DIAMOND) == 528 && item_max_damage(ITEM_FISHING_ROD) == 64);
 }
 
+static void test_release_recipes(void) {
+    assert(ARRAY_COUNT(craft_recipes) == 182);
+    for (size_t i = 0; i < ARRAY_COUNT(craft_recipes); ++i) {
+        const CraftRecipe *r = &craft_recipes[i];
+        for (int w = 2; w <= 3; ++w) {
+            if (r->width > w || r->height > w || r->occupied > w*w) continue;
+            for (int mirror = 0; mirror <= 1; ++mirror) {
+                ItemStack grid[9] = {0};
+                int n = r->width ? r->width*r->height : r->occupied;
+                for (int j = 0; j < n; ++j) {
+                    CraftIngredient a = r->inputs[j];
+                    if (!a.id) continue;
+                    int slot = mirror ? w*w-1-j : j;
+                    if (r->width) {
+                        int x = j % r->width, y = j / r->width;
+                        slot = mirror ? (w-r->height+y)*w + w-1-x : y*w+x;
+                    }
+                    grid[slot] = make_stack(a.id, 1, a.meta < 0 ? 0 : a.meta);
+                }
+                ItemStack result = crafting_output_for_grid(grid,w,w);
+                assert(result.id == r->id && result.damage == r->meta && result.count == r->count);
+            }
+        }
+    }
+    ItemStack grid[4] = {0};
+    grid[3] = make_stack(BLOCK_LOG,1,3);
+    ItemStack result = crafting_output_for_grid(grid,2,2);
+    assert(result.id == BLOCK_PLANKS && result.damage == 3 && result.count == 4);
+    grid[3] = make_stack(ITEM_PICKAXE_IRON,1,200);
+    grid[0] = make_stack(ITEM_PICKAXE_IRON,1,180);
+    result = crafting_output_for_grid(grid,2,2);
+    assert(result.id == ITEM_PICKAXE_IRON && result.damage == 105);
+    grid[1] = make_stack(BLOCK_STONE,1,0);
+    result = crafting_output_for_grid(grid,2,2);
+    assert(stack_empty(&result));
+    g_screen = SCREEN_WORKBENCH;
+    int cake[] = {335,335,335,353,344,353,296,296,296};
+    for (int i = 0; i < 9; ++i) g_workbench_grid[i] = make_stack(cake[i],1,0);
+    assert(inventory_take_crafting_output() && g_carried_stack.id == ITEM_CAKE);
+    for (int i = 0; i < 3; ++i) assert(g_inventory[i].id == ITEM_BUCKET_EMPTY);
+    memset(g_inventory,0,sizeof(g_inventory));
+    stack_clear(&g_carried_stack);
+
+    FurnaceTile ft = {0};
+    ft.slots[0] = make_stack(BLOCK_LOG,2,3);
+    ft.slots[2] = make_stack(ITEM_COAL,1,0);
+    assert(!furnace_can_smelt(&ft));
+    stack_clear(&ft.slots[2]);
+    furnace_smelt_item(&ft);
+    furnace_smelt_item(&ft);
+    assert(ft.slots[2].id == ITEM_COAL && ft.slots[2].damage == 1 && ft.slots[2].count == 2);
+    assert(furnace_output(BLOCK_CACTUS).damage == 2 && furnace_output(BLOCK_LAPIS_ORE).damage == 4);
+    int totals[] = {7,12,15,20,11};
+    for (int i = 0; i < 5; ++i) {
+        for (int j = 0; j < 4; ++j) g_armor_inventory[3-j] = make_stack(298+4*i+j,1,30);
+        assert(armor_total_value() == totals[i]);
+    }
+    armor_apply_damage_reduction(11);
+    assert(g_armor_inventory[0].damage == 32 && armor_total_value() == 11);
+    memset(g_armor_inventory,0,sizeof(g_armor_inventory));
+    armor_sync_player_armor();
+    g_player_damage_remainder = 0;
+    assert(harvest_stack(BLOCK_WOOL,14).damage == 14);
+    assert(harvest_stack(BLOCK_GLASS,0).count == 0);
+    assert(harvest_stack(BLOCK_CLAY,0).count == 4);
+    assert(harvest_stack(BLOCK_LAPIS_ORE,0).damage == 4);
+}
+
+static void test_use_actions(void) {
+    g_game_mode = 0;
+    g_screen = SCREEN_INGAME;
+    g_selected_hotbar_slot = 0;
+    g_right_use_button_down = 1;
+    g_inventory[0] = make_stack(ITEM_POTION,1,8194);
+    assert(try_use_potion_item(g_inventory));
+    for (int i=0; i<31; ++i) update_food_use_tick();
+    assert(g_inventory[0].id == ITEM_POTION && !player_has_potion(PEX_POTION_SPEED));
+    update_food_use_tick();
+    assert(g_inventory[0].id == ITEM_GLASS_BOTTLE && player_has_potion(PEX_POTION_SPEED));
+    g_inventory[0] = make_stack(ITEM_BUCKET_MILK,1,0);
+    assert(try_eat_held_food(g_inventory));
+    ingame_right_release();
+    assert(!g_food_ticks_left && player_has_potion(PEX_POTION_SPEED));
+    assert(try_eat_held_food(g_inventory));
+    for (int i=0; i<32; ++i) update_food_use_tick();
+    assert(g_inventory[0].id == ITEM_BUCKET_EMPTY && !player_has_potion(PEX_POTION_SPEED));
+    flat_set_block(8,80,8,BLOCK_CAKE);
+    g_player_food_level = 8;
+    for (int i=0; i<6; ++i) assert(use_simple_block(BLOCK_CAKE,8,80,8,1,g_inventory));
+    assert(g_player_food_level == 20 && flat_get_block(8,80,8) == 0);
+    flat_set_block(8,80,8,BLOCK_CAULDRON);
+    g_inventory[0] = make_stack(ITEM_BUCKET_WATER,1,0);
+    assert(use_simple_block(BLOCK_CAULDRON,8,80,8,1,g_inventory));
+    assert(flat_get_meta(8,80,8)==3 && g_inventory[0].id == ITEM_BUCKET_EMPTY);
+    g_inventory[0] = make_stack(ITEM_GLASS_BOTTLE,1,0);
+    assert(use_simple_block(BLOCK_CAULDRON,8,80,8,1,g_inventory));
+    assert(flat_get_meta(8,80,8)==2 && g_inventory[0].id == ITEM_POTION);
+    flat_set_block(8,80,8,0);
+    g_right_use_button_down = 0;
+    g_player_x = 8.5f; g_player_y = 68.5f; g_player_z = 8.5f;
+    g_player_yaw = g_player_pitch = 0;
+    flat_set_block(8,68,9,BLOCK_STONE);
+    g_inventory[0] = make_stack(BLOCK_PLANKS,3,0);
+    g_equipped_item = g_inventory[0];
+    g_equipped_slot = g_selected_hotbar_slot;
+    for (int creative=0; creative<=1; ++creative) {
+        g_game_mode = creative;
+        g_equipped_progress = 1;
+        g_right_click_delay_timer = 0;
+        ingame_right_click();
+        assert(flat_get_block(8,68,8)==0 && g_inventory[0].count==3);
+        assert(g_equipped_progress == (creative ? 0.f : 1.f));
+    }
+    update_equipped_item();
+    assert(g_equipped_progress == 0.4f);
+    update_equipped_item();
+    update_equipped_item();
+    assert(g_equipped_progress == 1.f);
+    flat_set_block(8,68,9,0);
+    g_inventory[0] = make_stack(ITEM_ENDER_PEARL,2,0);
+    assert(!try_throw_item(g_inventory,0) && g_inventory[0].count == 2);
+    g_game_mode = 0;
+    int ids[] = {ITEM_SNOWBALL, ITEM_EGG, ITEM_ENDER_PEARL};
+    int types[] = {FLAT_PROJECTILE_SNOWBALL, FLAT_PROJECTILE_EGG, FLAT_PROJECTILE_PEARL};
+    for (int i=0; i<3; ++i) {
+        g_inventory[0] = make_stack(ids[i],2,0);
+        assert(try_throw_item(g_inventory,0) && g_inventory[0].count == 1);
+        assert(g_projectiles[0].active && g_projectiles[0].type == types[i]);
+        FILE *file = tmpfile();
+        assert(file);
+        pex_write_projectile_125(file, &g_projectiles[0]);
+        rewind(file);
+        FlatProjectile restored;
+        assert(pex_read_projectile_125(file,&restored) && restored.active && restored.type == types[i]);
+        fclose(file);
+        g_projectiles[0].active = 0;
+    }
+}
+
 int main(void) {
     char dir[] = "/tmp/pex-gameplay-XXXXXX";
     assert(mkdtemp(dir) && !chdir(dir));
     g_opts.sound = 0;
+    test_release_recipes();
     g_lang_list_loaded = 1;
     assert(pex_lang_table_set("selectWorld.gameMode", "Game Mode:"));
     g_screen = SCREEN_CREATE_WORLD;
@@ -453,6 +593,7 @@ int main(void) {
     assert(g_player_food_level == 16 && g_inventory[0].count == 1);
     g_mp_connected = 0;
 
+    test_use_actions();
     /* Empty air, an opaque roof and a transparent neighbor in the test chunk. */
     for (int id = 0; id <= 124; ++id)
         assert(flat_id_is_light_source(id) == (flat_block_light_value_for_id(id) > 0));

@@ -1,5 +1,7 @@
 # PexCraft release 1.2.5 audit
 
+> Historical snapshot. See [the subsequent survival checks](survival-checks.md) for updated crafting, armor, drops, item use and remaining gaps.
+
 Reviewed 18 December 2026. The target in the README is Java release 1.2.5. The code mixes Beta-era systems, release-era ports and later multiplayer behavior. The hunger loop already handles exhaustion, saturation, healing and starvation in `src/game/ingame_logic.c` (`player_foodstats_update`). The save code persists food state. The missing steak behavior was in item use.
 
 This was a repository-wide static search across tracked source, platform and build files, followed by inspection of the paths below. Runtime checks covered Linux SDL2 only. The local Java 1.2.5 client was the primary reference. Later TeaVM and WASM builds provided secondary checks for bite timing. No exhaustive playthrough or cross-platform equivalence is implied.

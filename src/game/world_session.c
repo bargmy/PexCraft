@@ -73,7 +73,7 @@ static int pex_read_projectile_125(FILE *f, FlatProjectile *p) {
     PEX_RD_PROJ(in_tile,int); PEX_RD_PROJ(in_data,int); PEX_RD_PROJ(ticks_in_ground,int); PEX_RD_PROJ(ticks_in_air,int);
     PEX_RD_PROJ(arrow_shake,int); PEX_RD_PROJ(player_arrow,int); PEX_RD_PROJ(arrow_knockback,int);
 #undef PEX_RD_PROJ
-    if(p->type<FLAT_PROJECTILE_POTION||p->type>FLAT_PROJECTILE_SNOWBALL)return 1;
+    if(p->type<FLAT_PROJECTILE_POTION||p->type>FLAT_PROJECTILE_PEARL)return 1;
     p->active=1;
     if(!isfinite(p->prev_x)||!isfinite(p->prev_y)||!isfinite(p->prev_z)){p->prev_x=p->x;p->prev_y=p->y;p->prev_z=p->z;}
     if(!isfinite(p->prev_yaw)||!isfinite(p->prev_pitch)){p->prev_yaw=p->yaw;p->prev_pitch=p->pitch;}

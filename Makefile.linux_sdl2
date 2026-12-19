@@ -20,7 +20,7 @@ $(BUILD_INFO_HEADER): tools/generate_build_info.py FORCE
 
 FORCE:
 
-$(TARGET): main_sdl2.c $(wildcard src/*/*.c) src/common/common.h src/platform/sdl2_compat.h $(BUILD_INFO_HEADER)
+$(TARGET): main_sdl2.c $(wildcard src/*/*.c src/game/*.inc) src/common/common.h src/platform/sdl2_compat.h $(BUILD_INFO_HEADER)
 	$(CC) $(CFLAGS) $(SDL_CFLAGS) -include $(BUILD_INFO_HEADER) main_sdl2.c -o $@ $(LIBS)
 
 run: $(TARGET)

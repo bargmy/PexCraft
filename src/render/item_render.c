@@ -1418,6 +1418,7 @@ static const char *spawn_egg_entity_name(int damage) {
 static const char *item_stack_display_name(const ItemStack *st) {
     static char name[160];
     if (stack_empty(st)) return "";
+    if (st->id == ITEM_COAL && st->damage == 1) return tr_key_default("item.charcoal.name", "Charcoal");
     if (st->id == ITEM_DYE_POWDER) return dye_damage_name(st->damage);
     if (st->id == ITEM_POTION) return pex_potion_display_name(st);
     if (st->id == ITEM_MAP) {
