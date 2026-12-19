@@ -509,6 +509,7 @@ static LONG g_flat_chunk_light_repair_state[FLAT_RENDER_CHUNKS][FLAT_RENDER_CHUN
 /* Keep visible light-only mesh replacements moving for a short period after each
    commit, even after the terrain streaming queue itself has gone idle. */
 static LONG g_flat_light_mesh_boost_frames = 0;
+static volatile LONG g_flat_emitter_revision;
 static CRITICAL_SECTION g_flat_light_commit_cs;
 static int g_flat_light_commit_cs_initialized = 0;
 static int g_stream_suffocation_grace_until_tick = 0;
@@ -521,10 +522,7 @@ static int flat_light_commit_busy(void) { return g_flat_light_commit_in_progress
 static void flat_begin_persistent_edit(void) { g_flat_persistent_edit_depth++; }
 static void flat_end_persistent_edit(void) {
     if (g_flat_persistent_edit_depth > 0) g_flat_persistent_edit_depth--;
-    /* Do not relight from the gameplay/render path.  Player block edits now
-       seed only tiny visual light around the changed block; exact propagation is
-       for the lighting worker.  This keeps placement geometry responsive even
-       when sky/block light needs a wider repair. */
+    /* Full-height terrain and sky repairs stay on the lighting worker. */
     if (g_flat_persistent_edit_depth == 0) flat_lighting_worker_wake();
 }
 static int flat_persistent_edit_active(void) { return g_flat_persistent_edit_depth > 0; }
@@ -1166,6 +1164,7 @@ static void flat_relight_region(int rx0, int rz0, int rx1, int rz1, int margin, 
     int y0 = FLAT_WORLD_Y_MIN, y1 = FLAT_WORLD_Y_MAX;
     if (x1 < x0 || z1 < z0) return;
 
+    LONG emitter_stamp = InterlockedCompareExchange(&g_flat_emitter_revision,0,0);
     int origin_x_stamp = g_flat_world_origin_x;
     int origin_z_stamp = g_flat_world_origin_z;
     unsigned int terrain_stamp[FLAT_RENDER_SECTIONS_Y][FLAT_RENDER_CHUNKS][FLAT_RENDER_CHUNKS];
@@ -1300,7 +1299,7 @@ static void flat_relight_region(int rx0, int rz0, int rx1, int rz1, int margin, 
 
     flat_light_commit_lock_ensure();
     EnterCriticalSection(&g_flat_light_commit_cs);
-    int stale_commit = 0;
+    int stale_commit = emitter_stamp != g_flat_emitter_revision;
     if (origin_x_stamp != g_flat_world_origin_x || origin_z_stamp != g_flat_world_origin_z) stale_commit = 1;
     for (int lcz = lcz0; !stale_commit && lcz <= lcz1; ++lcz) {
         for (int lcx = lcx0; !stale_commit && lcx <= lcx1; ++lcx) {
@@ -1870,8 +1869,73 @@ static void flat_set_preview_light_kind(int kind, int x, int y, int z, int value
     flat_mark_visual_light_changed(x, y, z);
 }
 
+/* A tiled repair imports light from the tile next door. On removal that
+   neighbor can still contain the same lamp's light. Rebuild just the
+   affected volume first, importing only from outside the lamp's reach.
+   A step costs at least one, so even glowstone stops before distance 15. */
+static void flat_remove_emitter_light(int x, int y, int z, int radius) {
+    int w = 2*radius+1;
+    int x0=x-radius, y0=y-radius, z0=z-radius;
+    int ymin=y0 < FLAT_WORLD_Y_MIN ? FLAT_WORLD_Y_MIN : y0;
+    int ymax=y+radius > FLAT_WORLD_Y_MAX ? FLAT_WORLD_Y_MAX : y+radius;
+    int cap = w*w*(ymax-ymin+1);
+    unsigned char *light = calloc((size_t)cap,1);
+    FlatLightQueueCell *queue = malloc((size_t)cap*sizeof(*queue));
+    if (!light || !queue) {
+        free(light); free(queue);
+        flat_update_light_now(FLAT_JAVA_LIGHT_KIND_BLOCK,x,y,z);
+        return;
+    }
+    int tail=0;
+    flat_light_commit_lock_ensure();
+    EnterCriticalSection(&g_flat_light_commit_cs);
+    for (int wz=z0; wz<=z+radius; ++wz) for (int wx=x0; wx<=x+radius; ++wx) {
+        if (!flat_chunk_generated_at_block(wx,wz)) continue;
+        int reach=radius-abs(wx-x)-abs(wz-z);
+        for (int wy=y-reach; wy<=y+reach; ++wy) {
+            if (wy<ymin || wy>ymax) continue;
+            int value=flat_block_light_value_for_id(flat_get_block(wx,wy,wz));
+            if (abs(wy-y)==reach) {
+                int outside=g_flat_block_light[flat_y_index(wy)][flat_storage_z_index(wz)][flat_storage_index(wx)] & 15;
+                if (outside>value) value=outside;
+            }
+            if (!value) continue;
+            light[((wy-ymin)*w+wz-z0)*w+wx-x0]=(unsigned char)value;
+            flat_light_enqueue(queue,&tail,cap,wx,wy,wz,x0,ymin,z0);
+        }
+    }
+    flat_propagate_light_region(light,x0,ymin,z0,x+radius,ymax,z+radius,queue,0,tail);
+    int changed=0;
+    for (int wz=z0; wz<=z+radius; ++wz) for (int wx=x0; wx<=x+radius; ++wx) {
+        if (!flat_chunk_generated_at_block(wx,wz)) continue;
+        int reach=radius-abs(wx-x)-abs(wz-z);
+        for (int wy=y-reach+1; wy<y+reach; ++wy) {
+            if (wy<ymin || wy>ymax) continue;
+            unsigned char *dst=&g_flat_block_light[flat_y_index(wy)][flat_storage_z_index(wz)][flat_storage_index(wx)];
+            unsigned char value=light[((wy-ymin)*w+wz-z0)*w+wx-x0];
+            if (*dst==value) continue;
+            *dst=value;
+            changed=1;
+        }
+    }
+    /* Reject in-flight tile solves that sampled the old glow at their edge. */
+    InterlockedExchange(&g_flat_emitter_revision, (LONG)((unsigned)g_flat_emitter_revision+1u));
+    LeaveCriticalSection(&g_flat_light_commit_cs);
+    free(light); free(queue);
+    if (!changed) return;
+    /* Include the two-cell mesh sampling border, even across a corner. */
+    for (int cz=flat_local_chunk_z(z0-1); cz<=flat_local_chunk_z(z+radius+1); ++cz)
+    for (int cx=flat_local_chunk_x(x0-1); cx<=flat_local_chunk_x(x+radius+1); ++cx) {
+        if (!flat_local_chunk_valid(cx,cz) || !g_flat_world_chunk_generated[cz][cx]) continue;
+        flat_bump_light_version(cx,cz);
+        for (int sy=flat_section_y_for_world(ymin-1); sy<=flat_section_y_for_world(ymax+1); ++sy)
+            if (flat_section_has_blocks(cx,cz,sy)) flat_mark_section_light_dirty(cx,cz,sy);
+    }
+    InterlockedExchange(&g_flat_light_mesh_boost_frames,45);
+}
+
 static void flat_seed_edit_visual_block_light(int x, int y, int z, int old_light, int new_light) {
-    if (new_light > 0) {
+    if (new_light > old_light) {
         /* Seed the source first, then its two nearest shells. Each step
            sees real opacity, so a new torch cannot flash through a wall. */
         flat_set_preview_light_kind(FLAT_JAVA_LIGHT_KIND_BLOCK, x, y, z, new_light, 1);
@@ -1886,11 +1950,6 @@ static void flat_seed_edit_visual_block_light(int x, int y, int z, int old_light
                 flat_set_preview_light_kind(FLAT_JAVA_LIGHT_KIND_BLOCK, nx, ny, nz, v, 1);
             }
         }
-    } else if (old_light > 0) {
-        /* Removing a light source should not keep the source cell itself bright,
-           but do not synchronously darken the whole radius.  Slow darkening looks
-           acceptable; blocking placement for it does not. */
-        flat_set_preview_light_kind(FLAT_JAVA_LIGHT_KIND_BLOCK, x, y, z, 0, 0);
     }
 }
 
@@ -1944,11 +2003,8 @@ static int flat_update_edit_light_now(int x, int y, int z, int old_id, int new_i
     int new_opacity = flat_light_opacity_for_id(new_id);
     if (old_light == new_light && old_opacity == new_opacity) return 1;
 
-    /* Fast visual-first edit path:
-       - geometry has already been dirtied before this function is called;
-       - seed a tiny, safe light preview so the rebuilt mesh looks sane;
-       - queue exact lighting to the dedicated worker.
-       This deliberately avoids flat_update_light_now() on the gameplay thread. */
+    /* Geometry is already dirty. Preview newly placed sources while the
+       worker computes the full lighting field. */
     flat_seed_edit_visual_sky_light(x, y, z, old_opacity, new_opacity);
     flat_seed_edit_visual_block_light(x, y, z, old_light, new_light);
 
@@ -2084,9 +2140,8 @@ static void flat_mark_light_dirty_for_change(int x, int y, int z, int old_id, in
     int new_opacity = flat_light_opacity_for_id(new_id);
 
     if (old_light > 0 || new_light > 0 || old_opacity != new_opacity) {
-        /* Player edits must render immediately, but full Java light propagation
-           must not block the gameplay thread.  flat_update_edit_light_now() now
-           seeds a tiny no-black visual preview and queues exact lighting. */
+        if (old_light > new_light && !g_stream_remap_in_progress && flat_chunk_generated_at_block(x,z))
+            flat_remove_emitter_light(x,y,z,old_light);
         if (flat_update_edit_light_now(x, y, z, old_id, new_id)) return;
 
         /* Non-player/batched updates use the same bounded rule: emitters need

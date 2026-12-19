@@ -1259,6 +1259,59 @@ static void test_sleep_and_portals(void) {
     puts("Beds, portal activation and respawn screen passed");
 }
 
+static void test_light_removal(void) {
+    /* Keep the queue deterministic and drain it in the same tiles as the workers. */
+    flat_begin_persistent_edit();
+    for (int z=0;z<3;++z) for (int x=0;x<3;++x) {
+        int cx=flat_local_chunk_x(16*x), cz=flat_local_chunk_z(16*z);
+        g_flat_world_chunk_generated[cz][cx]=1;
+        g_flat_chunk_world_cx[cz][cx]=x;
+        g_flat_chunk_world_cz[cz][cx]=z;
+        flat_publish_light_ready(cx,cz,1,0);
+        flat_set_block_raw(16*x,78,16*z,BLOCK_STONE);
+        flat_set_block_raw(16*x,80,16*z,BLOCK_STONE);
+    }
+    const int sources[]={BLOCK_TORCH,BLOCK_GLOWSTONE,BLOCK_REDSTONE_TORCH_ON};
+    for (int i=0;i<ARRAY_COUNT(sources);++i) {
+        int strength=flat_block_light_value_for_id(sources[i]);
+        flat_set_block(23,79,23,sources[i]);
+        while (flat_lighting_pending_dirty()) flat_flush_pending_lighting();
+        assert(flat_get_block_light(24,79,23)==strength-1);
+        flat_set_block(23,79,23,0);
+        while (flat_lighting_pending_dirty()) flat_flush_pending_lighting();
+        printf("Removed %d, remaining light at neighbor %d\n",sources[i],flat_get_block_light(24,79,23));
+        fflush(stdout);
+        for (int y=65;y<=93;y++) for (int z=9;z<=37;z++) for (int x=9;x<=37;x++)
+            assert(flat_get_block_light(x,y,z)==0);
+    }
+    flat_set_block(15,79,15,BLOCK_GLOWSTONE);
+    flat_set_block(19,79,15,BLOCK_TORCH);
+    while (flat_lighting_pending_dirty()) flat_flush_pending_lighting();
+    int cx=flat_local_chunk_x(16), cz=flat_local_chunk_z(16);
+    unsigned revision=g_flat_chunk_light_version[cz][cx];
+    flat_set_block(15,79,15,0);
+    assert(g_flat_chunk_light_version[cz][cx]!=revision);
+    assert(flat_get_block_light(15,79,15)==10 && flat_get_block_light(19,79,15)==14);
+    while (flat_lighting_pending_dirty()) flat_flush_pending_lighting();
+    assert(flat_get_block_light(15,79,15)==10 && flat_get_block_light(19,79,15)==14);
+    flat_set_block(19,79,15,0);
+    while (flat_lighting_pending_dirty()) flat_flush_pending_lighting();
+    assert(!flat_get_block_light(16,79,15));
+    /* Break between the placement preview and the first worker pass. */
+    for (int i=0;i<3;i++) {
+        int y=i==0 ? FLAT_WORLD_Y_MIN : i==1 ? FLAT_WORLD_Y_MAX : 79;
+        flat_set_block(15,y,15,BLOCK_GLOWSTONE);
+        assert(flat_get_block_light(16,y,15)==14 || !flat_section_has_storage_at_block(16,y,15));
+        flat_set_block(15,y,15,0);
+        assert(!g_flat_block_light[flat_y_index(y)][flat_storage_z_index(15)][flat_storage_index(16)]);
+    }
+    while (flat_lighting_pending_dirty()) flat_flush_pending_lighting();
+    assert(!flat_get_block_light(16,79,15));
+    flat_end_persistent_edit();
+    flat_lighting_worker_shutdown();
+    puts("Block light removal passed");
+}
+
 int main(int argc, char **argv) {
     char dir[] = "/tmp/pex-gameplay-XXXXXX";
     assert(mkdtemp(dir) && !chdir(dir));
@@ -1266,6 +1319,7 @@ int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--place")) { test_block_placement(); return 0; }
     if (argc == 2 && !strcmp(argv[1], "--swim")) { test_swimming_and_chests(); return 0; }
     if (argc == 2 && !strcmp(argv[1], "--travel")) { test_travel_and_hits(); return 0; }
+    if (argc == 2 && !strcmp(argv[1], "--light")) { test_light_removal(); return 0; }
     if (argc == 2 && !strcmp(argv[1], "--beds")) { test_sleep_and_portals(); return 0; }
     test_snow_generation();
     test_release_recipes();

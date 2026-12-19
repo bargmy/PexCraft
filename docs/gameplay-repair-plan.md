@@ -141,3 +141,9 @@ The cuboid renderer reverses horizontal texture coordinates on opposite faces. B
 The local sleeping camera uses the pillow position and looks toward the foot. This changes the rendered view while keeping the player's saved standing position separate. Sleep releases mouse capture and hides the hand, third-person player and selection outline. Escape or the Leave Bed button cancels sleep. Clicking outside the button leaves the player asleep.
 
 A left press on the sleep overlay stays consumed until release, even if the player wakes before the next simulation tick. The regression test holds Leave Bed for 12 ticks in Creative, then verifies a new press can break the bed immediately. It also checks Survival when Escape closes the overlay while the mouse is held.
+
+## Light left behind after breaking an emitter
+
+The repair queue splits lighting work into 16×16 tiles. When a torch disappeared, each tile could import light left in the next tile by the same torch. A test using the real queue still measured level 11 beside the removed torch after the queue drained. The old whole-region test bypassed the split.
+
+When emission decreases, the game now rebuilds block light within the old source's reach before queuing the full-height repair. Each step costs at least one light level, so the outside boundary cannot contain light from that source. Other emitters inside the volume contribute normally. The renderer refreshes nearby sections and workers reject stale calculations that started before the removal. The gameplay suite includes a separate `--light` case.
