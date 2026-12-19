@@ -40,6 +40,7 @@ test-gameplay: $(BUILD_INFO_HEADER)
 	./build/test-gameplay
 	./build/test-gameplay --swim
 	./build/test-gameplay --travel
+	./build/test-gameplay --beds
 	./build/test-gameplay --place
 
 # Requires an OpenGL display (a hidden SDL window is used).

@@ -1666,10 +1666,41 @@ static void canvas_apply_snow_column(GenCanvas *cv, int x, int z, double tempera
         canvas_set(cv, x, y, z, BLK_SNOW_LAYER);
 }
 
+/* A flower needs light 8. Search backwards only as far as a level-15
+   source can reach, including daylight entering from the side of a cave. */
+static int canvas_flower_light(GenCanvas *cv, int x, int y, int z, int cost,
+                               int offset, unsigned char *seen) {
+    if (cost > 7 || canvas_block_index(cv,x,y,z) < 0 || seen[offset] <= cost) return 0;
+    seen[offset] = (unsigned char)cost;
+    int id = canvas_get(cv,x,y,z);
+    if (id == BLK_LAVA || id == BLK_STILL_LAVA || id == BLK_FIRE || id == BLK_GLOWSTONE) return 1;
+    if (id == BLK_TORCH && cost <= 6) return 1;
+    int loss = 0;
+    for (int yy=y; yy<128; ++yy) {
+        int b = canvas_get(cv,x,yy,z);
+        if (!cv_heightmap_light_blocks_id(b) || b == BLK_GLASS || b == BLK_GLASS_PANE || b == BLK_TORCH) continue;
+        if (b == BLK_LEAVES) ++loss;
+        else if (cv_is_water_id(b) || b == BLK_ICE) loss += 3;
+        else { if (yy == y) return 0; loss = 15; break; }
+        if (cost + loss > 7) break;
+    }
+    if (cost + loss <= 7) return 1;
+    int next = cost + ((cv_is_water_id(id) || id == BLK_ICE) ? 3 : 1);
+    if (next > 7) return 0;
+    static const int dx[] = {0,1,-1,0,0,0}, dy[] = {1,0,0,0,0,-1}, dz[] = {0,0,0,1,-1,0};
+    for (int i=0; i<6; ++i)
+        if (canvas_flower_light(cv,x+dx[i],y+dy[i],z+dz[i],next,
+            offset+dx[i]+15*dz[i]+225*dy[i],seen)) return 1;
+    return 0;
+}
+
 static int canvas_can_flower_stay(GenCanvas *cv, int id, int x, int y, int z) {
     int below = canvas_get(cv, x, y - 1, z);
     if(id == BLK_BROWN_MUSHROOM || id == BLK_RED_MUSHROOM) return cv_is_solid_id(below);
-    return below == BLK_GRASS || below == BLK_DIRT;
+    if (below != BLK_GRASS && below != BLK_DIRT && below != BLK_FARMLAND) return 0;
+    unsigned char seen[15*15*15];
+    memset(seen, 255, sizeof(seen));
+    return canvas_flower_light(cv,x,y,z,0,sizeof(seen)/2,seen);
 }
 static int canvas_can_reed_stay(GenCanvas *cv, int x, int y, int z) {
     int below = canvas_get(cv, x, y - 1, z);

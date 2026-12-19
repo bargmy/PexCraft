@@ -1132,6 +1132,7 @@ static void draw_button(Button *b) {
 }
 
 static void clear_buttons(void) {
+    finish_slider_drag();
     memset(g_buttons, 0, sizeof(g_buttons));
     g_button_count = 0;
     g_drag_slider = NULL;

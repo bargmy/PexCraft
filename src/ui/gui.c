@@ -792,7 +792,13 @@ static void draw_hud(void) {
 }
 
 static void draw_ingame_screen(void) {
-    draw_ingame_world_view(1);
+    draw_ingame_world_view(!g_sleep_ticks);
+    if (g_sleep_ticks) {
+        unsigned alpha = (unsigned)(g_sleep_ticks * 220 / 100);
+        draw_rect(0,0,g_gui_w,g_gui_h,(alpha << 24) | 0x101020);
+        draw_centered_text("Esc - Leave Bed",g_gui_w/2,g_gui_h-38,0xffffff);
+        return;
+    }
     double prof_gui = profile_begin();
     draw_hud();
     profile_add_time(PROF_HUD_GUI, prof_gui);

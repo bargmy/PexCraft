@@ -691,12 +691,10 @@ static void set_stivufine_option_float(StivuFineOptionId opt, float v) {
     if (opt == SF_RENDER_DISTANCE_FINE) set_option_float(OPT_RENDER_DISTANCE, v);
     else if (opt == SF_AO_LEVEL) {
         g_opts.sf_ao_level = v;
-        flat_mark_all_chunks_dirty();
-        save_options();
+        if (!g_drag_slider) { flat_mark_all_chunks_dirty(); save_options(); }
     } else if (opt == SF_GAMMA) {
         g_opts.sf_gamma = v;
-        flat_mark_all_chunks_dirty();
-        save_options();
+        if (!g_drag_slider) { flat_mark_all_chunks_dirty(); save_options(); }
     } else if (opt == SF_FRAMERATE_LIMIT) set_option_float(OPT_LIMIT_FRAMERATE, v);
 }
 
@@ -1201,9 +1199,9 @@ static void set_option_float(OptionId opt, float v) {
             if (g_opts.max_fps < 1) g_opts.max_fps = 1;
             if (g_opts.max_fps > MAX_FPS_CAP) g_opts.max_fps = MAX_FPS_CAP;
         }
-        apply_vsync_setting();
+        if (!g_drag_slider) apply_vsync_setting();
     }
-    save_options();
+    if (!g_drag_slider) save_options();
 }
 
 static void get_option_label(OptionId opt, char *out, size_t cap) {

@@ -74,18 +74,34 @@ static void test_mesh_snapshot(void) {
         g_flat_world_chunk_generated[cz][cx] = 1;
         g_flat_chunk_section_non_empty_mask[cz][cx] = 1u << 4;
     }
-    for (int z = -1; z <= 16; ++z) for (int x = -1; x <= 16; ++x) {
+    for (int z = -2; z <= 17; ++z) for (int x = -2; x <= 17; ++x) {
         int pz = flat_storage_z_world(z), px = flat_storage_x_world(x);
         g_flat_meta[64][pz][px] = (unsigned char)(x + 18*z);
         g_flat_block_light[64][pz][px] = 0xf3;
     }
     flat_capture_mesh_snapshot(&j);
-    for (int z = -1; z <= 16; ++z) for (int x = -1; x <= 16; ++x) {
-        int i = (18 + z + 1)*18 + x + 1;
+    for (int z = -2; z <= 17; ++z) for (int x = -2; x <= 17; ++x) {
+        int i = (2 * ASYNC_SECTION_MESH_D + z + 2)*ASYNC_SECTION_MESH_W + x + 2;
         assert(j.meta[i] == (unsigned char)(x + 18*z) && j.block_light[i] == 3);
         int pz = flat_storage_z_world(z), px = flat_storage_x_world(x);
         g_flat_meta[64][pz][px] = g_flat_block_light[64][pz][px] = 0;
     }
+    /* A rose just above the section needs the light one cell above it. */
+    g_flat_chunk_section_non_empty_mask[j.cz][j.cx] |= 1u << 5;
+    flat_set_block_raw(2,80,3,BLOCK_RED_ROSE);
+    flat_capture_mesh_snapshot(&j);
+    g_async_mesh_blocks = j.blocks;
+    g_async_mesh_sky_light = j.sky_light;
+    g_async_mesh_block_light = j.block_light;
+    g_async_mesh_x0 = g_async_mesh_z0 = -ASYNC_MESH_BORDER;
+    g_async_mesh_y0 = 64 - ASYNC_MESH_BORDER;
+    g_async_mesh_w = ASYNC_SECTION_MESH_W;
+    g_async_mesh_h = ASYNC_SECTION_MESH_H;
+    g_async_mesh_d = ASYNC_SECTION_MESH_D;
+    assert(flat_get_block(2,80,3) == BLOCK_RED_ROSE);
+    assert(flat_pack_sky_block_light(2,80,3,0) == 0);
+    async_section_mesh_clear_tls();
+    flat_set_block_raw(2,80,3,0);
     puts("Wrapped mesh snapshot checks passed");
 }
 

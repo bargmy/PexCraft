@@ -4856,7 +4856,7 @@ static void draw_block_selection_border(void) {
 static int block_occludes_render_face(int id) {
     if (id == 0) return 0;
     if (block_is_liquid(id)) return flat_separate_liquid_pass_enabled() ? 0 : 1;
-    if (id == BLOCK_CHEST) return 0; /* chest model is smaller than a full cube; never cull neighboring faces behind it */
+    if (id == BLOCK_BED || id == BLOCK_CHEST) return 0; /* partial model is smaller than a full cube; never cull neighboring faces behind it */
     if (id == BLOCK_SLAB || id == BLOCK_WOOD_STAIRS || id == BLOCK_COBBLE_STAIRS ||
         id == BLOCK_BRICK_STAIRS || id == BLOCK_STONE_BRICK_STAIRS || id == BLOCK_NETHER_BRICK_STAIRS ||
         id == BLOCK_FENCE || id == BLOCK_NETHER_BRICK_FENCE || id == BLOCK_GLASS_PANE ||
@@ -7002,12 +7002,13 @@ static void draw_placed_bed(int x, int y, int z) {
             terrain_tile_uv(tile,&u0,&v0,&u1,&v1);
             world_set_shade(1);
             for (int k=0; k<4; ++k) {
-                int uv = (k + 2 - dir) & 3;
+                int uv = (k + 3 - dir) & 3;
                 world_tex_vertex(x+(k==1 || k==2),y+9.f/16,z+(k>=2),
                                  (uv==1 || uv==2) ? u1 : u0,uv>=2 ? v1 : v0);
             }
         } else {
-            emit_cuboid_face_tile(x,y,z,x+1,y+9.f/16,z+1,0,0,0,1,9.f/16,1,face,tile);
+            float bottom = face == 0 ? 3.f/16 : 0;
+            emit_cuboid_face_tile(x,y+bottom,z,x+1,y+9.f/16,z+1,0,bottom,0,1,9.f/16,1,face,tile);
         }
     }
     glEnd();
@@ -7237,29 +7238,11 @@ static float liquid_corner_height(int x, int y, int z, int is_water) {
 }
 
 
-/* Only the exposed rim separates air from ice at a shoreline. Drawing both
-   full-height sides here stacks translucent quads inside the lake. */
+/* Ice owns the full shared side, including the submerged portion. */
 static void emit_ice_faces(int x, int y, int z) {
-    static const int ends[4][4] = {{1,0,0,0},{0,1,1,1},{0,0,0,1},{1,1,1,0}};
-    for (int face = 0; face < 6; ++face) {
-        if (!flat_face_exposed_for_block(BLOCK_ICE, x, y, z, face)) continue;
-        if (face < 2 || !block_is_water(neighbor_for_face(x, y, z, face))) {
+    for (int face = 0; face < 6; ++face)
+        if (flat_face_exposed_for_block(BLOCK_ICE, x, y, z, face))
             emit_world_block_face(BLOCK_ICE, x, y, z, face);
-            continue;
-        }
-        const int *e = ends[face - 2];
-        int ax = x + e[0], az = z + e[1], bx = x + e[2], bz = z + e[3];
-        float a = liquid_corner_height(ax, y, az, 1), b = liquid_corner_height(bx, y, bz, 1);
-        if (a >= 1 && b >= 1) continue;
-        float u0,v0,u1,v1;
-        terrain_tile_uv(67, &u0, &v0, &u1, &v1);
-        world_light_set_pos_for_face(x, y, z, face);
-        world_set_shade(world_face_base_shade(face));
-        world_tex_vertex(ax,y+1,az,u0,v0);
-        world_tex_vertex(bx,y+1,bz,u1,v0);
-        world_tex_vertex(bx,y+b,bz,u1,v0+(1-b)*(v1-v0));
-        world_tex_vertex(ax,y+a,az,u0,v0+(1-a)*(v1-v0));
-    }
 }
 
 static float liquid_flow_angle_at(int x, int y, int z, int is_water) {
@@ -8115,10 +8098,11 @@ static void rebuild_flat_section_list(int sy, int cx, int cz) {
    The GPU upload and live mesh-handle swap still happen on the render thread, but
    the expensive 16^3 block scan / face emission / CPU vertex+index allocation now
    runs on a Win32 worker using a tiny copied snapshot of the section plus a
-   one-block neighbor border. */
-#define ASYNC_SECTION_MESH_W (FLAT_RENDER_CHUNK + 2)
-#define ASYNC_SECTION_MESH_H (FLAT_RENDER_SECTION + 2)
-#define ASYNC_SECTION_MESH_D (FLAT_RENDER_CHUNK + 2)
+   two-block border for face samples that use neighbor brightness. */
+#define ASYNC_MESH_BORDER 2
+#define ASYNC_SECTION_MESH_W (FLAT_RENDER_CHUNK + 2 * ASYNC_MESH_BORDER)
+#define ASYNC_SECTION_MESH_H (FLAT_RENDER_SECTION + 2 * ASYNC_MESH_BORDER)
+#define ASYNC_SECTION_MESH_D (FLAT_RENDER_CHUNK + 2 * ASYNC_MESH_BORDER)
 #define ASYNC_SECTION_MESH_BYTES (ASYNC_SECTION_MESH_W * ASYNC_SECTION_MESH_H * ASYNC_SECTION_MESH_D)
 
 static uint64_t flat_compute_snapshot_visibility(const unsigned char *blocks);
@@ -8457,9 +8441,9 @@ static DWORD WINAPI async_section_mesh_worker_proc(LPVOID unused) {
         g_async_mesh_levels = job.levels;
         g_async_mesh_sky_light = job.sky_light;
         g_async_mesh_block_light = job.block_light;
-        g_async_mesh_x0 = job.origin_x + job.cx * FLAT_RENDER_CHUNK - 1;
-        g_async_mesh_y0 = FLAT_WORLD_Y_MIN + job.sy * FLAT_RENDER_SECTION - 1;
-        g_async_mesh_z0 = job.origin_z + job.cz * FLAT_RENDER_CHUNK - 1;
+        g_async_mesh_x0 = job.origin_x + job.cx * FLAT_RENDER_CHUNK - ASYNC_MESH_BORDER;
+        g_async_mesh_y0 = FLAT_WORLD_Y_MIN + job.sy * FLAT_RENDER_SECTION - ASYNC_MESH_BORDER;
+        g_async_mesh_z0 = job.origin_z + job.cz * FLAT_RENDER_CHUNK - ASYNC_MESH_BORDER;
         g_async_mesh_w = ASYNC_SECTION_MESH_W;
         g_async_mesh_h = ASYNC_SECTION_MESH_H;
         g_async_mesh_d = ASYNC_SECTION_MESH_D;
@@ -8598,21 +8582,21 @@ static int async_section_mesh_pending(void) {
     return pending;
 }
 
-/* A section snapshot has three X spans: a one-cell border on either
+/* A section snapshot has three X spans: a two-cell border on either
    side and a contiguous, chunk-aligned row in the middle. Validate the
    nine source chunks once per job. Missing cells start zeroed by submit. */
 static void flat_capture_mesh_snapshot(AsyncSectionMeshJob *j) {
     unsigned char sky = (unsigned char)flat_java_default_sky_light();
     for (int dz = -1; dz <= 1; ++dz) {
         int cz = j->cz + dz;
-        int iz0 = dz < 0 ? 0 : dz > 0 ? ASYNC_SECTION_MESH_D - 1 : 1;
-        int rows = dz ? 1 : FLAT_RENDER_CHUNK;
+        int iz0 = dz < 0 ? 0 : dz > 0 ? ASYNC_SECTION_MESH_D - ASYNC_MESH_BORDER : ASYNC_MESH_BORDER;
+        int rows = dz ? ASYNC_MESH_BORDER : FLAT_RENDER_CHUNK;
         for (int dx = -1; dx <= 1; ++dx) {
             int cx = j->cx + dx;
-            int ix = dx < 0 ? 0 : dx > 0 ? ASYNC_SECTION_MESH_W - 1 : 1;
-            int width = dx ? 1 : FLAT_RENDER_CHUNK;
-            int px = flat_storage_x_world(j->origin_x + j->cx * FLAT_RENDER_CHUNK + ix - 1);
-            int pz = flat_storage_z_world(j->origin_z + j->cz * FLAT_RENDER_CHUNK + iz0 - 1);
+            int ix = dx < 0 ? 0 : dx > 0 ? ASYNC_SECTION_MESH_W - ASYNC_MESH_BORDER : ASYNC_MESH_BORDER;
+            int width = dx ? ASYNC_MESH_BORDER : FLAT_RENDER_CHUNK;
+            int px = flat_storage_x_world(j->origin_x + j->cx * FLAT_RENDER_CHUNK + ix - ASYNC_MESH_BORDER);
+            int pz = flat_storage_z_world(j->origin_z + j->cz * FLAT_RENDER_CHUNK + iz0 - ASYNC_MESH_BORDER);
             /* A malformed or unaligned remote origin must never turn a
                contiguous copy into an access past a physical row. */
             int inside = flat_local_chunk_valid(cx,cz) &&
@@ -8622,7 +8606,7 @@ static void flat_capture_mesh_snapshot(AsyncSectionMeshJob *j) {
                 g_flat_chunk_world_cz[cz][cx] == j->world_cz + dz;
             unsigned mask = loaded ? g_flat_chunk_section_non_empty_mask[cz][cx] : 0;
             for (int iy = 0; iy < ASYNC_SECTION_MESH_H; ++iy) {
-                int y = j->sy * FLAT_RENDER_SECTION + iy - 1;
+                int y = j->sy * FLAT_RENDER_SECTION + iy - ASYNC_MESH_BORDER;
                 if (y < 0 || (!inside && y < FLAT_WORLD_HEIGHT)) continue;
                 int copy = loaded && y < FLAT_WORLD_HEIGHT;
                 int lit = copy && (mask & (1u << (y / FLAT_RENDER_SECTION)));
@@ -9061,7 +9045,7 @@ static uint64_t flat_compute_visibility_from_opaque(const unsigned char *opaque,
     return result;
 }
 
-/* Compute connectivity from the exact 18^3 snapshot already copied for the
+/* Compute connectivity from the same padded snapshot already copied for the
    async mesh worker.  This keeps the 4096-cell flood fill off the render thread
    and makes the culling data match the geometry revision being installed. */
 static uint64_t flat_compute_snapshot_visibility(const unsigned char *blocks) {
@@ -9073,7 +9057,7 @@ static uint64_t flat_compute_snapshot_visibility(const unsigned char *blocks) {
         for (int z = 0; z < 16; ++z) {
             for (int x = 0; x < 16; ++x) {
                 int dst = (y << 8) | (z << 4) | x;
-                int src = (((y + 1) * ASYNC_SECTION_MESH_D) + (z + 1)) * ASYNC_SECTION_MESH_W + (x + 1);
+                int src = (((y + ASYNC_MESH_BORDER) * ASYNC_SECTION_MESH_D) + (z + ASYNC_MESH_BORDER)) * ASYNC_SECTION_MESH_W + (x + ASYNC_MESH_BORDER);
                 int is_opaque = flat_visibility_cell_opaque(blocks[src]);
                 opaque[dst] = (unsigned char)is_opaque;
                 opaque_count += is_opaque;

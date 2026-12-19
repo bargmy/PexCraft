@@ -122,6 +122,7 @@ static void draw_current_screen(float partial) {
 }
 
 static void render(float partial) {
+    if (g_dimension_request) dimension_begin_loading();
     double render_profile_time = profile_begin();
     double render_entry_time = now_seconds();
     static int last_debug_menu_shown = 0;

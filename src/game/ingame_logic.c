@@ -324,6 +324,7 @@ static void player_die(const char *reason) {
     cancel_food_use();
     g_right_use_button_down = 0;
     g_player_dead = 1;
+    g_sleep_ticks = 0;
     g_jump_ticks = 0;
     g_player_fire_ticks = 0;
     pex_stats_add_general(PEX_STAT_DEATHS, 1);
@@ -512,6 +513,22 @@ static void player_respawn(void) {
         set_screen(SCREEN_INGAME);
         return;
     }
+    if (g_current_dimension != PEX_DIM_OVERWORLD || (!g_dimension_loading &&
+        !flat_chunk_generated_at_block(g_home_bed.valid ? g_home_bed.x : 0,
+                                       g_home_bed.valid ? g_home_bed.z : 0))) {
+        InterlockedExchange(&g_dimension_request, TRAVEL_RESPAWN);
+        return;
+    }
+    float bx, by, bz;
+    int use_bed = bed_exit(g_home_bed,&bx,&by,&bz);
+    if (!use_bed && g_home_bed.valid) {
+        g_home_bed.valid = 0;
+        hud_add_chat(tr_key_default("tile.bed.notValid","Your home bed was missing or obstructed"));
+        if (!flat_chunk_generated_at_block(0,0)) {
+            InterlockedExchange(&g_dimension_request, TRAVEL_RESPAWN);
+            return;
+        }
+    }
     g_player_dead = 0;
     g_player_fire_ticks = 0;
     g_player_death_time = 0;
@@ -524,7 +541,8 @@ static void player_respawn(void) {
     g_hearts_life = 0;
     g_player_hurt_time = 0;
     g_player_attacked_at_yaw = 0.0f;
-    reset_flat_player_spawn();
+    if (use_bed) reset_player_at_spawn(bx, by, bz);
+    else reset_flat_player_spawn();
     g_chat_input[0] = 0;
     hud_add_chat("Respawned.");
     g_save_dirty = 1;
@@ -1103,6 +1121,7 @@ static void ingame_tick(void) {
         update_liquids();
         profile_add_time(PROF_LIQUIDS, prof_part);
         dimension_tick_portal_collision();
+        if (g_dimension_request) return;
     }
     prof_part = profile_begin();
     update_buttons_and_plates();
@@ -1141,6 +1160,11 @@ static void ingame_tick(void) {
     }
     g_break_swing_holding = 0;
     g_prev_hand_swing = g_hand_swing;
+    if (g_sleep_ticks) {
+        if (!bed_is_intact(g_sleep_bed) || g_player_hurt_time || g_player_dead) bed_wake(0);
+        else if (++g_sleep_ticks >= 101) bed_wake(1);
+        return;
+    }
     if (input_active) {
         g_right_use_button_down = key_down_vk(VK_RBUTTON);
         /* Minecraft.runTick repeats use every four ticks while the key is

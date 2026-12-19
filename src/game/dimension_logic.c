@@ -379,20 +379,55 @@ static void dimension_apply_portal_destination(const PexPortalPlacement *pl) {
     g_player_fall_distance = 0.0f;
 }
 
-/* ----------------------------------------------------------------
-   Main dimension-switching function.
-   Saves the current world, moves the player to scaled destination
-   coordinates, then finds or creates a portal there.
-   ---------------------------------------------------------------- */
+/* Publish only a request from simulation. The render thread owns the screen,
+   resource release and start of the regular terrain loading queue. */
+static int dimension_spawn_arrival;
 static void dimension_teleport_player(int target_dim) {
-    pex_logf("dimension: teleport from dim=%d to dim=%d pos=%.1f,%.1f,%.1f",
-             g_current_dimension, target_dim,
-             (double)g_player_x, (double)g_player_y, (double)g_player_z);
+    LONG request = target_dim == PEX_DIM_NETHER ? TRAVEL_NETHER :
+                   target_dim == PEX_DIM_END ? TRAVEL_END : TRAVEL_HOME;
+    InterlockedCompareExchange(&g_dimension_request, request, 0);
+}
 
-    /* Save current world state before switching */
+static void dimension_begin_loading(void) {
+    if (g_dimension_loading || !g_dimension_request) return;
+    if (g_screen == SCREEN_TITLE || g_screen == SCREEN_SAVING_QUIT || g_mp_connected) {
+        InterlockedExchange(&g_dimension_request, 0);
+        return;
+    }
+    g_dimension_loading = InterlockedExchange(&g_dimension_request, 0);
+    ingame_tick_async_shutdown();
+    g_worldgen.active = 1;
+    g_worldgen.phase = -1;
+    g_worldgen.progress = 0;
+    g_worldgen.terrain_done = g_worldgen.terrain_total = 0;
+    const char *title = g_dimension_loading == TRAVEL_RESPAWN ? "Respawning" :
+        g_dimension_loading == TRAVEL_NETHER ? "Entering the Nether" :
+        g_dimension_loading == TRAVEL_END ? "Entering the End" :
+        g_current_dimension == PEX_DIM_END ? "Leaving the End" : "Leaving the Nether";
+    snprintf(g_worldgen.title, sizeof(g_worldgen.title), "%s", title);
+    snprintf(g_worldgen.status, sizeof(g_worldgen.status), "Building terrain");
+    set_screen(SCREEN_GENERATING);
+}
+
+static void dimension_prepare_destination(void) {
+    world_stream_service_request_stop();
+    async_section_mesh_request_stop();
+    world_stream_service_shutdown();
+    async_section_mesh_shutdown();
+    pex_join_save_thread_for_exit();
     save_world_state_sync();
-
-    int returning_from_end = target_dim == PEX_DIM_OVERWORLD && g_current_dimension == PEX_DIM_END;
+    if (g_loaded_world_dir[0] && g_save_dirty) {
+        g_worldgen.active = 0;
+        set_screen(g_player_dead ? SCREEN_DEATH : SCREEN_INGAME);
+        g_dimension_loading = 0;
+        hud_add_chat("Could not save the world. Dimension change cancelled.");
+        return;
+    }
+    flat_world_render_resources_release();
+    int target_dim = g_dimension_loading == TRAVEL_NETHER ? PEX_DIM_NETHER :
+                     g_dimension_loading == TRAVEL_END ? PEX_DIM_END : PEX_DIM_OVERWORLD;
+    dimension_spawn_arrival = g_dimension_loading == TRAVEL_RESPAWN ||
+        (target_dim == PEX_DIM_OVERWORLD && g_current_dimension == PEX_DIM_END);
     float nx = g_player_x, ny = g_player_y, nz = g_player_z;
 
     if (target_dim == PEX_DIM_NETHER) {
@@ -401,7 +436,7 @@ static void dimension_teleport_player(int target_dim) {
         nz = g_player_z / 8.0f;
         if (ny < 10.0f) ny = 10.0f;
         if (ny > 110.0f) ny = 110.0f;
-    } else if (target_dim == PEX_DIM_OVERWORLD && g_current_dimension == PEX_DIM_NETHER) {
+    } else if (!dimension_spawn_arrival && target_dim == PEX_DIM_OVERWORLD && g_current_dimension == PEX_DIM_NETHER) {
         /* Nether -> Overworld: multiply X and Z by 8 */
         nx = g_player_x * 8.0f;
         nz = g_player_z * 8.0f;
@@ -412,9 +447,10 @@ static void dimension_teleport_player(int target_dim) {
         nx = 0.5f;
         ny = 66.0f; /* one block above the platform at y=64 */
         nz = 0.5f;
-    } else if (returning_from_end) {
+    } else if (dimension_spawn_arrival) {
         /* End -> Overworld: return to original overworld spawn */
-        nx = nz = 0.5f;
+        nx = g_home_bed.valid && g_dimension_loading == TRAVEL_RESPAWN ? g_home_bed.x + .5f : .5f;
+        nz = g_home_bed.valid && g_dimension_loading == TRAVEL_RESPAWN ? g_home_bed.z + .5f : .5f;
         ny = 65.62f;
     }
 
@@ -435,20 +471,19 @@ static void dimension_teleport_player(int target_dim) {
     g_player_motion_z = 0.0f;
     g_player_fall_distance = 0.0f;
 
-    /* Rebuild only the target portal neighborhood before search/creation.
-       Rebuilding and relighting the full 32x32 active window here could stall
-       the gameplay thread for tens of seconds right after the portal effect. */
-    flat_center_origin_near(g_player_x, g_player_z);
-    if (target_dim == PEX_DIM_NETHER || target_dim == PEX_DIM_OVERWORLD) {
-        flat_generate_portal_travel_blocks(g_player_x, g_player_z);
-    } else {
-        flat_generate_origin_blocks();
-        flat_lighting_worker_wake();
-    }
+    flat_center_origin_near(nx, nz);
+    flat_prepare_initial_generation();
+    flat_begin_initial_generation();
+    g_worldgen.phase = 1;
+    g_worldgen.progress = 5;
+}
 
-    /* For Nether/Overworld transitions: find or create the destination portal. */
-    if (returning_from_end) {
-        reset_flat_player_spawn();
+static void dimension_finish_destination(void) {
+    int target_dim = g_current_dimension;
+    float nx = g_player_x, ny = g_player_y, nz = g_player_z;
+    if (dimension_spawn_arrival) {
+        if (g_dimension_loading == TRAVEL_RESPAWN) player_respawn();
+        else reset_flat_player_spawn();
     } else if (target_dim == PEX_DIM_NETHER || target_dim == PEX_DIM_OVERWORLD) {
         PexPortalPlacement dest;
         if (dimension_find_nether_portal(nx, ny, nz, &dest)) {
@@ -474,17 +509,17 @@ static void dimension_teleport_player(int target_dim) {
         }
     }
 
-    /* Light only the arrival neighborhood immediately; regular streaming/lighting
-       can settle the rest after the player is already back in control. */
-    if (target_dim == PEX_DIM_NETHER || target_dim == PEX_DIM_OVERWORLD) {
-        flat_relight_chunks_near(g_player_x, g_player_z, 2);
-        flat_lighting_worker_wake();
+    if (g_dimension_request == TRAVEL_RESPAWN) {
+        /* A second simulation tick can run before the next loading frame. */
+        g_worldgen.active = 0;
+        g_dimension_loading = 0;
+        return;
     }
-
-    /* Java keeps a short portal cooldown after travel so a player standing in
-       the destination portal cannot immediately fire the return trip. */
-    g_portal_cooldown = PEX_NETHER_PORTAL_COOLDOWN_TICKS;
-
+    g_portal_cooldown = dimension_spawn_arrival ? 0 : PEX_NETHER_PORTAL_COOLDOWN_TICKS;
+    g_save_dirty = 1;
+    g_worldgen.active = 0;
+    if (g_screen != SCREEN_INGAME) set_screen(SCREEN_INGAME);
+    g_dimension_loading = 0;
     pex_logf("dimension: arrived in dim=%d at %.1f,%.1f,%.1f",
              g_current_dimension,
              (double)g_player_x, (double)g_player_y, (double)g_player_z);
@@ -546,7 +581,8 @@ static void dimension_tick_portal_collision(void) {
             }
             return;
         }
-        g_portal_cooldown--;
+        if (player_is_creative()) g_portal_cooldown = 0;
+        else g_portal_cooldown--;
     }
 
     if (in_nether_portal) {
@@ -556,7 +592,7 @@ static void dimension_tick_portal_collision(void) {
         g_time_in_portal += 0.0125f; /* EntityPlayerSP-style 80 ticks from 0.0 to 1.0 */
         if (g_time_in_portal > 1.0f) g_time_in_portal = 1.0f;
         g_portal_timer++;
-        if (g_portal_timer >= 80) { /* 4 seconds at 20 ticks/sec */
+        if (player_is_creative() || g_portal_timer >= 80) {
             pex_sound_play("portal.travel", 1.0f, 0.8f + frand01() * 0.4f);
             if (g_current_dimension == PEX_DIM_OVERWORLD)
                 dimension_teleport_player(PEX_DIM_NETHER);
@@ -567,7 +603,7 @@ static void dimension_tick_portal_collision(void) {
             g_prev_time_in_portal = 0.0f;
         }
     } else {
-        if (g_portal_timer > 0) g_portal_timer--;
+        g_portal_timer = g_portal_timer > 4 ? g_portal_timer - 4 : 0;
         if (g_time_in_portal > 0.0f) {
             g_time_in_portal -= 0.05f;
             if (g_time_in_portal < 0.0f) g_time_in_portal = 0.0f;

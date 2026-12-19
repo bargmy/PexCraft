@@ -449,6 +449,7 @@ static PexSaveSnapshot *pex_save_snapshot_metadata(int write_world_state) {
     ss->world_type = g_world_type;
     ss->game_mode = g_game_mode;
     ss->dimension = g_current_dimension;
+    ss->home_bed = g_home_bed;
     ss->player_capabilities = g_player_capabilities;
     ss->player_fire_ticks = g_player_fire_ticks;
     ss->player_x = g_player_x;
@@ -944,6 +945,10 @@ static int save_snapshot_world_state(PexSaveSnapshot *ss) {
         fwrite("NOTE", 1, 4, f);
         fwrite(&ss->note_count, sizeof(int), 1, f);
         fwrite(ss->notes, sizeof(PexNote), ss->note_count, f);
+    }
+    if (ss->home_bed.valid) {
+        fwrite("BED1", 1, 4, f);
+        fwrite(&ss->home_bed, sizeof(BedPosition), 1, f);
     }
     int ok = fflush(f) == 0 && !ferror(f) && save_previous_level(path);
     if (!save_finish_file(f, tmp, path, ok)) return 0;
@@ -1527,12 +1532,20 @@ static int load_current_world_state(void) {
     g_note_count = 0;
     char tag[4];
     int notes;
-    if (fread(tag, 1, 4, f) == 4 && !memcmp(tag, "NOTE", 4) &&
+    int have_tag = fread(tag, 1, 4, f) == 4;
+    if (have_tag && !memcmp(tag, "NOTE", 4) &&
         fread(&notes, sizeof(int), 1, f) == 1 && notes > 0 && notes <= PEX_MAX_NOTES &&
         fread(g_notes, sizeof(PexNote), notes, f) == (size_t)notes) {
         for (int i = 0; i < notes; ++i)
             if (g_notes[i].pitch > 0 && g_notes[i].pitch < 25) g_notes[g_note_count++] = g_notes[i];
+        have_tag = fread(tag, 1, 4, f) == 4;
     }
+    BedPosition home;
+    g_home_bed.valid = 0;
+    if (have_tag && !memcmp(tag, "BED1", 4) && fread(&home,sizeof(home),1,f)==1 &&
+        home.valid == 1 && home.y >= 0 && home.y < FLAT_WORLD_HEIGHT &&
+        llabs((long long)home.x) <= 30000000 && llabs((long long)home.z) <= 30000000)
+        g_home_bed = home;
     g_passive_mobs_need_initial_spawn = (version < 16) ? 1 : 0;
     fclose(f);
 
@@ -1757,6 +1770,10 @@ static void world_quit_clear_session_state(void) {
     flat_world_unload_state();
     passive_mobs_reset();
 
+    g_home_bed.valid = g_sleep_ticks = 0;
+    g_dimension_request = g_dimension_loading = 0;
+    g_portal_timer = g_portal_cooldown = 0;
+    g_time_in_portal = g_prev_time_in_portal = 0;
     memset(&g_worldgen, 0, sizeof(g_worldgen));
     g_local_autosave_paused = g_local_downfall = 0;
     g_loaded_world_dir[0] = 0;
@@ -1875,6 +1892,10 @@ static void leave_world_to_title(void) {
 
 #if !(defined(PEX_PSP_MULTIPLAYER_ONLY) && PEX_PSP_MULTIPLAYER_ONLY)
 static void start_world_generation_in_dir(const char *world_dir, const char *world_name, int slot) {
+    g_home_bed.valid = g_sleep_ticks = 0;
+    g_dimension_request = g_dimension_loading = 0;
+    g_portal_timer = g_portal_cooldown = 0;
+    g_time_in_portal = g_prev_time_in_portal = 0;
     memset(&g_worldgen, 0, sizeof(g_worldgen));
     g_worldgen.active = 1;
     g_worldgen.slot = slot;
@@ -1962,6 +1983,10 @@ static void start_world_generation(int slot) {
 
 static void worldgen_tick(void) {
     if (!g_worldgen.active) return;
+    if (g_dimension_loading && g_worldgen.phase == -1) {
+        dimension_prepare_destination();
+        return;
+    }
 #if defined(PEX_PLATFORM_WII)
     static int s_wii_last_worldgen_phase = -999;
     if (s_wii_last_worldgen_phase != g_worldgen.phase) {
@@ -2013,6 +2038,7 @@ static void worldgen_tick(void) {
 #endif
 
         if (!g_worldgen.loaded_state) {
+            g_current_dimension = PEX_DIM_OVERWORLD;
             inventory_reset();
             player_health_set_silent(20);
             player_food_reset();
@@ -2074,7 +2100,7 @@ static void worldgen_tick(void) {
             }
 
             flat_finish_initial_generation();
-            if (!g_worldgen.loaded_state) reset_flat_player_spawn();
+            if (!g_dimension_loading && !g_worldgen.loaded_state) reset_flat_player_spawn();
             /* Match Java 1.2.5: terrain is preloaded and lighting is drained before
                entry, but renderer rebuilds are queued/updated after the world is
                active instead of being a blocking "Preparing chunks" phase. */
@@ -2103,7 +2129,8 @@ static void worldgen_tick(void) {
     }
 
     if (g_worldgen.phase == 3) {
-        finish_prepared_world_entry(g_worldgen.loaded_state);
+        if (g_dimension_loading) dimension_finish_destination();
+        else finish_prepared_world_entry(g_worldgen.loaded_state);
     }
 }
 #else

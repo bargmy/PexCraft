@@ -3133,8 +3133,6 @@ static void stream_mark_neighbor_dirty_if_border_changed(int src_cx, int src_cz,
     flat_mark_section_dirty(nx, nz, sy);
 }
 
-static int g_stream_suppress_generated_chunk_light_dirty = 0;
-
 /* Runtime streamed chunks already arrive with per-column/per-block light buffers
    computed on the worker (StreamAsyncResult.sky/blocklight).  The old runtime
    install path still marked every installed chunk as "light not ready" and
@@ -3208,14 +3206,6 @@ static void stream_mark_chunk_generated(int lcx, int lcz) {
            chunk and its available neighbors through the bounded 16x16 lighting
            queue.  Seeded light remains drawable, but it is no longer silently
            treated as neighbor-perfect final light. */
-        flat_publish_light_ready(lcx, lcz, 1, 1);
-        g_flat_chunk_light_valid[lcz][lcx] = 0;
-        stream_queue_chunk_light_validation(lcx, lcz);
-    } else if (g_stream_suppress_generated_chunk_light_dirty) {
-        /* Portal travel installs a target-dimension neighborhood synchronously so
-           Teleporter-style search/create can run immediately.  Do not enqueue one
-           full lighting region per installed chunk here; that merged into a huge
-           32x32-window lighting pass and looked like a freeze right after entry. */
         flat_publish_light_ready(lcx, lcz, 1, 1);
         g_flat_chunk_light_valid[lcz][lcx] = 0;
         stream_queue_chunk_light_validation(lcx, lcz);
@@ -3920,6 +3910,9 @@ static void flat_begin_initial_generation(void) {
     if (pcz >= FLAT_RENDER_CHUNKS) pcz = FLAT_RENDER_CHUNKS - 1;
 
     int target_radius = stream_initial_load_radius();
+    /* Keep the complete 128-block portal search area available even on Tiny. */
+    if ((g_dimension_loading == TRAVEL_NETHER || g_dimension_loading == TRAVEL_HOME) && target_radius < 9)
+        target_radius = 9;
     if (target_radius < 0) target_radius = 0;
     if (target_radius > (FLAT_RENDER_CHUNKS / 2) - 1) target_radius = (FLAT_RENDER_CHUNKS / 2) - 1;
     for (int ring = 0; ring <= target_radius; ring++) {
@@ -4064,85 +4057,6 @@ static void flat_generate_origin_blocks(void) {
 
     flat_mark_all_chunks_dirty();
 }
-
-static void flat_generate_portal_travel_blocks(float px, float pz) {
-    /* Dimension travel must not rebuild/light the whole 32x32 active window on
-       the gameplay thread.  Install only the Teleporter search neighborhood
-       synchronously, then let normal streaming fill the rest of the window. */
-    flat_prepare_initial_generation();
-    stream_reset_initial_batch();
-
-    int pcx = floor_div16((int)floorf(px));
-    int pcz = floor_div16((int)floorf(pz));
-    int radius_chunks = (128 + 15) / 16 + 1; /* Nether portal search radius in chunks. */
-    if (radius_chunks < 9) radius_chunks = 9;
-
-    int base_cx = floor_div16(g_flat_world_origin_x);
-    int base_cz = floor_div16(g_flat_world_origin_z);
-    int min_cx = pcx - radius_chunks;
-    int max_cx = pcx + radius_chunks;
-    int min_cz = pcz - radius_chunks;
-    int max_cz = pcz + radius_chunks;
-    int window_max_cx = base_cx + FLAT_RENDER_CHUNKS - 1;
-    int window_max_cz = base_cz + FLAT_RENDER_CHUNKS - 1;
-    if (min_cx < base_cx) min_cx = base_cx;
-    if (min_cz < base_cz) min_cz = base_cz;
-    if (max_cx > window_max_cx) max_cx = window_max_cx;
-    if (max_cz > window_max_cz) max_cz = window_max_cz;
-
-    unsigned char *buf = (unsigned char*)malloc(FLAT_CHUNK_BLOCK_COUNT);
-    unsigned char *meta = (unsigned char*)calloc(FLAT_CHUNK_BLOCK_COUNT, 1);
-    TerrainProvider *reuse = NULL;
-#if !(defined(PEX_PLATFORM_PSP) || defined(PEX_PLATFORM_WII))
-    reuse = (g_current_dimension == PEX_DIM_OVERWORLD && g_world_type == 1) ? beta_stream_provider() : NULL;
-#endif
-    int old_skip_light = g_copy_chunk_skip_main_light;
-    int old_suppress_light_dirty = g_stream_suppress_generated_chunk_light_dirty;
-    g_copy_chunk_skip_main_light = 1;
-    g_stream_suppress_generated_chunk_light_dirty = 1;
-
-    if (buf && meta) {
-        for (int cz = min_cz; cz <= max_cz; ++cz) {
-            for (int cx = min_cx; cx <= max_cx; ++cx) {
-                flat_generate_chunk_base_with_meta(cx, cz, buf, meta, g_world_type, g_world_seed, reuse, g_current_dimension);
-                flat_load_chunk_delta_for_dir(g_loaded_world_dir, cx, cz, buf, meta);
-                flat_copy_chunk_buffers(cx, cz, buf, meta);
-                stream_mark_chunk_generated(stream_local_chunk_x(cx), stream_local_chunk_z(cz));
-            }
-        }
-    }
-
-    g_copy_chunk_skip_main_light = old_skip_light;
-    g_stream_suppress_generated_chunk_light_dirty = old_suppress_light_dirty;
-    free(buf);
-    free(meta);
-
-    flat_mark_all_chunks_dirty();
-    pex_logf("dimension: portal travel preload chunks=%d..%d,%d..%d", min_cx, max_cx, min_cz, max_cz);
-}
-
-static void flat_relight_chunks_near(float px, float pz, int radius_chunks) {
-    int pcx = floor_div16((int)floorf(px));
-    int pcz = floor_div16((int)floorf(pz));
-    if (radius_chunks < 0) radius_chunks = 0;
-    if (radius_chunks > 4) radius_chunks = 4;
-    int any = 0;
-    for (int cz = pcz - radius_chunks; cz <= pcz + radius_chunks; ++cz) {
-        for (int cx = pcx - radius_chunks; cx <= pcx + radius_chunks; ++cx) {
-            int lcx = stream_local_chunk_x(cx);
-            int lcz = stream_local_chunk_z(cz);
-            if (!flat_local_chunk_valid(lcx, lcz)) continue;
-            if (!g_flat_world_chunk_generated[lcz][lcx]) continue;
-            flat_relight_fast_surface_chunk(cx, cz);
-            any = 1;
-        }
-    }
-    if (any) {
-        flat_mark_light_dirty_region((pcx - radius_chunks) * 16, (pcz - radius_chunks) * 16,
-                                     (pcx + radius_chunks) * 16 + 15, (pcz + radius_chunks) * 16 + 15);
-    }
-}
-
 
 /* Debug/QA teleport helper: build only the destination neighborhood instead of
    calling flat_generate_origin_blocks().  The normal world-type-1 preload path is
@@ -5079,9 +4993,12 @@ static int player_collision_query(float px, float py, float pz, int moving) {
     float minx = px - 0.30f, maxx = px + 0.30f;
     float miny = feet + 0.001f, maxy = feet + 1.80f - 0.001f;
     float minz = pz - 0.30f, maxz = pz + 0.30f;
-    int x0 = (int)floorf(minx), x1 = (int)floorf(maxx - 0.001f);
-    int y0 = (int)floorf(miny), y1 = (int)floorf(maxy - 0.001f);
-    int z0 = (int)floorf(minz), z1 = (int)floorf(maxz - 0.001f);
+    /* Enumerate every cell touched by the half-open box. Subtracting a
+       fixed epsilon let a tiny incursion become an ignored starting overlap
+       on the next axis or tick, allowing sustained diagonal input through walls. */
+    int x0 = (int)floorf(minx), x1 = (int)ceilf(maxx) - 1;
+    int y0 = (int)floorf(miny), y1 = (int)ceilf(maxy) - 1;
+    int z0 = (int)floorf(minz), z1 = (int)ceilf(maxz) - 1;
     int collided = 0;
 
     /* Origin/local chunk metadata can slide on the stream-service thread.
@@ -5123,7 +5040,7 @@ static int player_collision_query(float px, float py, float pz, int moving) {
                     /* A newly settled block can overlap the starting box.
                        Clip against new obstacles, never against that overlap. */
                     if (moving && aabb_intersects_box(g_player_x-.30f,g_player_x+.30f,
-                        g_player_y-1.62f+.001f,g_player_y+.18f-.001f,g_player_z-.30f,g_player_z+.30f,
+                        g_player_y-1.62f+.001f,g_player_y-1.62f+1.80f-.001f,g_player_z-.30f,g_player_z+.30f,
                         x,y,z,x+1,y+1,z+1)) continue;
                     if (aabb_intersects_box(minx, maxx, miny, maxy, minz, maxz,
                                             (float)x, (float)y, (float)z,
@@ -8620,16 +8537,14 @@ static void pex_projectile_small_fireball_set_fire_125(const FlatProjectile *p) 
     }
 }
 
-static void pex_projectile_large_fireball_explode_125(const FlatProjectile *p) {
+static void pex_local_explosion(const FlatProjectile *p, float explosion_size, PexDamageSource source) {
     if (!p) return;
-    /* EntityLargeFireball calls World.newExplosion with explosionStrength 1 in
-       1.2.5.  Keep the Java entity-damage formula and a compact block pass. */
-    const float explosion_size = 1.0f;
+    int reach = (int)ceilf(explosion_size + 1);
     const float radius = explosion_size * 2.0f;
     int cx = (int)floorf(p->x), cy = (int)floorf(p->y), cz = (int)floorf(p->z);
-    for (int y = cy - 2; y <= cy + 2; ++y) {
-        for (int z = cz - 2; z <= cz + 2; ++z) {
-            for (int x = cx - 2; x <= cx + 2; ++x) {
+    for (int y = cy - reach; y <= cy + reach; ++y) {
+        for (int z = cz - reach; z <= cz + reach; ++z) {
+            for (int x = cx - reach; x <= cx + reach; ++x) {
                 float dx = ((float)x + 0.5f) - p->x;
                 float dy = ((float)y + 0.5f) - p->y;
                 float dz = ((float)z + 0.5f) - p->z;
@@ -8645,7 +8560,7 @@ static void pex_projectile_large_fireball_explode_125(const FlatProjectile *p) {
         }
     }
 
-    PexDamageSource source = pex_damage_source_fireball(p);
+
     float pdx = g_player_x - p->x;
     float pdy = (g_player_y - 0.9f) - p->y;
     float pdz = g_player_z - p->z;
@@ -8669,6 +8584,10 @@ static void pex_projectile_large_fireball_explode_125(const FlatProjectile *p) {
         if (dmg > 0) (void)pex_mob_attack_entity_from(m, source, dmg);
     }
     g_save_dirty = 1;
+}
+
+static void pex_projectile_large_fireball_explode_125(const FlatProjectile *p) {
+    if (p) pex_local_explosion(p, 1.f, pex_damage_source_fireball(p));
 }
 
 static int pex_xp_orb_split_value(int value) {
@@ -9997,8 +9916,75 @@ static void place_held_block(ItemStack *held, FlatRayHit hit, int target_id) {
     restart_hand_swing();
 }
 
+static int bed_is_intact(BedPosition bed) {
+    if (!bed.valid || flat_get_block(bed.x,bed.y,bed.z) != BLOCK_BED) return 0;
+    int meta = flat_get_meta(bed.x,bed.y,bed.z), dir = meta & 3;
+    int x = bed.x - bed_dx[dir], z = bed.z - bed_dz[dir];
+    return (meta & 8) && flat_get_block(x,bed.y,z) == BLOCK_BED &&
+           (flat_get_meta(x,bed.y,z) & 11) == dir;
+}
+
+static int bed_exit(BedPosition bed, float *px, float *py, float *pz) {
+    if (!bed_is_intact(bed)) return 0;
+    int dir = flat_get_meta(bed.x,bed.y,bed.z) & 3;
+    for (int end=0; end<2; ++end) for (int dx=-1; dx<=1; ++dx) for (int dz=-1; dz<=1; ++dz) {
+        int x = bed.x + dx - end*bed_dx[dir], z = bed.z + dz - end*bed_dz[dir];
+        if (!block_is_normal_cube_125(flat_get_block(x,bed.y-1,z)) ||
+            flat_player_aabb_collides(x+.5f,bed.y+1.62f,z+.5f) ||
+            block_is_liquid(flat_get_block(x,bed.y,z))) continue;
+        *px=x+.5f; *py=bed.y+1.62f; *pz=z+.5f;
+        return 1;
+    }
+    return 0;
+}
+
+static void bed_wake(int rested) {
+    g_sleep_ticks = 0;
+    if (!rested || !bed_is_intact(g_sleep_bed)) return;
+    g_home_bed = g_sleep_bed;
+    g_world_time += 24000 - g_world_time % 24000;
+    g_local_downfall = 0;
+    if (bed_exit(g_home_bed,&g_player_x,&g_player_y,&g_player_z)) {
+        g_player_prev_x=g_player_x; g_player_prev_y=g_player_y; g_player_prev_z=g_player_z;
+    }
+    g_save_dirty = 1;
+}
+
+static void use_local_bed(int x, int y, int z) {
+    int meta = flat_get_meta(x,y,z), dir = meta & 3;
+    if (!(meta & 8)) { x += bed_dx[dir]; z += bed_dz[dir]; }
+    BedPosition bed = {1,x,y,z};
+    if (!bed_is_intact(bed)) return;
+    if (g_current_dimension != PEX_DIM_OVERWORLD) {
+        remove_other_bed_half(x,y,z,flat_get_meta(x,y,z));
+        flat_set_block(x,y,z,0);
+        FlatProjectile blast = {.x=x+.5f,.y=y+.5f,.z=z+.5f};
+        pex_sound_play_at("random.explode",blast.x,blast.y,blast.z,4.f,1.f);
+        pex_local_explosion(&blast,5.f,pex_damage_source_simple(PEX_DAMAGE_EXPLOSION));
+        return;
+    }
+    if (flat_skylight_subtracted() < 4) {
+        hud_add_chat(tr_key_default("tile.bed.noSleep","You can only sleep at night"));
+        return;
+    }
+    if (fabsf(g_player_x-x)>3 || fabsf(g_player_y-1.62f-y)>2 || fabsf(g_player_z-z)>3) return;
+    for (int i=0; i<MAX_PASSIVE_MOBS; ++i) {
+        PassiveMob *m = &g_passive_mobs[i];
+        if (m->active && !m->death_time && passive_mob_hostile(m) &&
+            fabsf(m->x-x)<=8 && fabsf(m->z-z)<=8 && fabsf(m->y-y)<=5) {
+            hud_add_chat(tr_key_default("tile.bed.notSafe","You may not rest now, there are monsters nearby"));
+            return;
+        }
+    }
+    g_sleep_bed = bed;
+    g_sleep_ticks = 1;
+    g_right_use_button_down = 0;
+    g_player_motion_x = g_player_motion_y = g_player_motion_z = 0;
+    g_player_fall_distance = 0;
+}
+
 static void ingame_right_click_impl(int *clicked_block) {
-    if (g_screen != SCREEN_INGAME || player_is_using_item_125()) return;
+    if (g_sleep_ticks || g_screen != SCREEN_INGAME || player_is_using_item_125()) return;
     /* Fresh presses always try use. Only the held-button loop waits. */
     g_right_click_delay_timer = 4;
     g_right_click_delay_just_set = 1;
@@ -10042,6 +10028,11 @@ static void ingame_right_click_impl(int *clicked_block) {
     int sneaking = key_down_vk(g_opts.keys[5]);
 
     if (!sneaking) {
+        if (target_id == BLOCK_BED) {
+            if (g_mp_connected) pex_net_send_block_interact(hit.bx,hit.by,hit.bz,hit.face);
+            else use_local_bed(hit.bx,hit.by,hit.bz);
+            return;
+        }
         if (use_simple_block(target_id, hit.bx, hit.by, hit.bz, hit.face, held)) return;
         if (target_id == BLOCK_CRAFTING_TABLE) {
             if (g_mp_connected) pex_net_send_block_interact(hit.bx, hit.by, hit.bz, hit.face);
@@ -10787,10 +10778,7 @@ static void update_falling_blocks(void) {
 
 
 
-static void reset_flat_player_spawn(void) {
-    float sx, sy, sz;
-    flat_find_safe_spawn(&sx, &sy, &sz);
-
+static void reset_player_at_spawn(float sx, float sy, float sz) {
     g_player_x = g_player_prev_x = sx;
     g_player_y = g_player_prev_y = sy;
     g_player_z = g_player_prev_z = sz;
@@ -10825,6 +10813,12 @@ static void reset_flat_player_spawn(void) {
     g_hand_swing_active = 0;
     g_air_swing_consumed = 0;
     g_break_swing_holding = 0;
+}
+
+static void reset_flat_player_spawn(void) {
+    float sx, sy, sz;
+    flat_find_safe_spawn(&sx, &sy, &sz);
+    reset_player_at_spawn(sx, sy, sz);
 }
 
 
@@ -12497,7 +12491,7 @@ static int stream_generate_initial_batch(void) {
 #else
     StreamInitialBetaBatchState *s = &g_stream_initial_beta_batch;
 
-    if (!g_stream_generation_keep_completed || g_world_type != 1 || g_stream_gen_queue_count <= 0) {
+    if (!g_stream_generation_keep_completed || g_current_dimension != PEX_DIM_OVERWORLD || g_world_type != 1 || g_stream_gen_queue_count <= 0) {
         if (s->active) stream_reset_initial_batch();
         return 0;
     }

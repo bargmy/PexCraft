@@ -971,6 +971,12 @@ static void test_block_placement(void) {
 static void test_snow_generation(void) {
     unsigned char blocks[32768] = {0}, meta[32768] = {0};
     GenCanvas cv = {0, 0, 1, blocks, meta};
+    canvas_set(&cv,8,47,8,BLOCK_DIRT);
+    for (int x=0;x<16;x++) for (int z=0;z<16;z++) canvas_set(&cv,x,51,z,BLOCK_STONE);
+    assert(!canvas_can_flower_stay(&cv,BLOCK_RED_ROSE,8,48,8));
+    canvas_set(&cv,15,51,8,0);
+    assert(canvas_can_flower_stay(&cv,BLOCK_RED_ROSE,8,48,8));
+    memset(blocks,0,sizeof(blocks));
     const int surfaces[] = {BLOCK_GRASS, BLOCK_LEAVES, BLOCK_ICE, BLOCK_GLASS,
                             BLOCK_SLAB, BLOCK_STILL_WATER, BLOCK_WATER, BLOCK_STONE};
     for (int x = 0; x < 8; ++x) {
@@ -1093,7 +1099,120 @@ static void test_travel_and_hits(void) {
         ingame_tick();
         assert(!g_player_sprinting);
     }
+    /* Repeated diagonal jumps cannot turn sub-millimeter contact into
+       an ignored initial overlap on the following tick. */
+    for (int x=4; x<=9; ++x) for (int z=4; z<=9; ++z) {
+        flat_set_block(x,35,z,BLOCK_STONE);
+        if (x==9 || z==9) for (int y=36; y<=39; ++y) flat_set_block(x,y,z,BLOCK_STONE);
+    }
+    assert(flat_player_aabb_collides(8.7005f,37.62f,8));
+    assert(flat_player_aabb_collides(8,37.62f,8.7005f));
+    g_opts.keys[1] = 'A';
+    g_gamepad_vk_state['A'] = g_gamepad_vk_state['W'] = g_gamepad_vk_state[32] = 1;
+    g_player_x = g_player_z = 7.5f; g_player_y = 37.62f;
+    g_player_motion_x = g_player_motion_z = 0; g_player_motion_y = -.0784f;
+    g_player_on_ground = 1;
+    for (int i=0; i<80; ++i) {
+        ingame_tick();
+        assert(g_player_x <= 8.7f && g_player_z <= 8.7f);
+        assert(!flat_player_aabb_collides(g_player_x,g_player_y,g_player_z));
+    }
+    assert(g_player_x > 8.5f && g_player_z > 8.5f);
     puts("Travel and hit particles passed");
+}
+
+static void test_sleep_and_portals(void) {
+    strcpy(g_mc_dir, ".");
+    Button slider = {.kind=BUTTON_SLIDER,.id=SF_BUTTON_BASE+SF_GAMMA,.w=108};
+    g_drag_slider=&slider;
+    g_opts.sf_gamma=0;
+    for (int i=0;i<1000;++i) update_slider(&slider,4+i%101);
+    assert(!file_exists("options.txt") && g_opts.sf_gamma==0);
+    finish_slider_drag();
+    assert(file_exists("options.txt") && g_opts.sf_gamma==slider.slider_value);
+    slider.id=SF_BUTTON_BASE+SF_FRAMERATE_LIMIT;
+    g_opts.max_fps=120;
+    g_drag_slider=&slider;
+    update_slider(&slider,4);
+    assert(g_opts.max_fps==120);
+    finish_slider_drag();
+    assert(g_opts.max_fps==1);
+    int cx=flat_local_chunk_x(0), cz=flat_local_chunk_z(0);
+    g_flat_world_chunk_generated[cz][cx]=1;
+    g_flat_chunk_world_cx[cz][cx]=g_flat_chunk_world_cz[cz][cx]=0;
+    g_screen=SCREEN_INGAME;
+    g_player_health=20;
+    g_player_x=8.5f; g_player_y=81.62f; g_player_z=7.5f;
+    g_player_yaw=0; g_player_pitch=40;
+    for(int z=6;z<=10;z++) for(int x=7;x<=9;x++) flat_set_block_raw(x,79,z,BLOCK_STONE);
+    flat_set_block_raw(8,80,8,BLOCK_BED);
+    flat_set_block_raw(8,80,9,BLOCK_BED);
+    flat_set_meta_raw(8,80,9,8);
+    assert(!block_occludes_render_face(BLOCK_BED));
+    g_world_time=6000;
+    ingame_right_click();
+    assert(!g_sleep_ticks);
+    g_world_time=18000;
+    ingame_right_click();
+    assert(g_sleep_ticks==1 && g_sleep_bed.z==9);
+    handle_keydown(VK_ESCAPE);
+    assert(!g_sleep_ticks && !g_home_bed.valid);
+    g_passive_mobs[0]=(PassiveMob){.active=1,.type=PASSIVE_MOB_ZOMBIE,.x=8,.y=80,.z=6};
+    use_local_bed(8,80,9);
+    assert(!g_sleep_ticks);
+    g_passive_mobs[0].active=0;
+    use_local_bed(8,80,9);
+    assert(g_sleep_ticks);
+    for (int tick=0; tick<99; ++tick) ingame_tick();
+    assert(g_sleep_ticks==100 && !g_home_bed.valid);
+    ingame_tick();
+    assert(g_world_time==24000 && g_home_bed.valid && !g_sleep_ticks);
+    g_player_dead=1; g_player_health=0;
+    player_respawn();
+    assert(!g_player_dead && g_player_health==20 && fabsf(g_player_y-81.62f)<.001f);
+    assert(!flat_player_aabb_collides(g_player_x,g_player_y,g_player_z));
+    for (int z=7;z<=10;z++) for (int x=7;x<=9;x++) flat_set_block_raw(x,81,z,BLOCK_STONE);
+    float bx,by,bz;
+    assert(!bed_exit(g_home_bed,&bx,&by,&bz));
+    for (int z=7;z<=10;z++) for (int x=7;x<=9;x++) flat_set_block_raw(x,81,z,0);
+    flat_set_block_raw(8,80,9,0);
+    assert(!bed_is_intact(g_home_bed));
+    flat_set_block_raw(8,80,8,BLOCK_PORTAL);
+    g_player_x=g_player_z=8.5f;
+    g_game_mode=0;
+    dimension_tick_portal_collision();
+    assert(!g_dimension_request && g_time_in_portal>0);
+    g_time_in_portal=0; g_game_mode=1;
+    dimension_tick_portal_collision();
+    assert(g_dimension_request==TRAVEL_NETHER);
+    g_dimension_request=0;
+    g_portal_cooldown=10;
+    dimension_tick_portal_collision();
+    assert(!g_dimension_request);
+    g_player_x=6.5f;
+    dimension_tick_portal_collision();
+    assert(!g_portal_cooldown);
+    g_player_x=8.5f;
+    dimension_tick_portal_collision();
+    assert(g_dimension_request==TRAVEL_NETHER);
+    g_dimension_request=0;
+    g_current_dimension=PEX_DIM_NETHER;
+    g_player_dead=1;
+    player_respawn();
+    assert(g_dimension_request==TRAVEL_RESPAWN && g_player_dead);
+    dimension_begin_loading();
+    assert(g_screen==SCREEN_GENERATING && !strcmp(g_worldgen.title,"Respawning"));
+    /* Missing distant bed, with another tick before the next render. */
+    dimension_spawn_arrival=1;
+    g_current_dimension=PEX_DIM_OVERWORLD;
+    g_flat_world_chunk_generated[cz][cx]=0;
+    g_home_bed=(BedPosition){1,2400,80,2400};
+    g_worldgen.phase=3;
+    dimension_finish_destination();
+    assert(g_dimension_request==TRAVEL_RESPAWN && !g_dimension_loading && !g_worldgen.active);
+    worldgen_tick();
+    assert(g_player_dead && !g_home_bed.valid && g_screen==SCREEN_GENERATING);
+    puts("Beds, portal activation and respawn screen passed");
 }
 
 int main(int argc, char **argv) {
@@ -1103,6 +1222,7 @@ int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--place")) { test_block_placement(); return 0; }
     if (argc == 2 && !strcmp(argv[1], "--swim")) { test_swimming_and_chests(); return 0; }
     if (argc == 2 && !strcmp(argv[1], "--travel")) { test_travel_and_hits(); return 0; }
+    if (argc == 2 && !strcmp(argv[1], "--beds")) { test_sleep_and_portals(); return 0; }
     test_snow_generation();
     test_release_recipes();
     g_lang_list_loaded = 1;
@@ -1228,14 +1348,19 @@ int main(int argc, char **argv) {
     flat_direct_begin(&mesh);
     emit_ice_faces(6, 60, 5);
     flat_direct_end();
-    int rim = 0;
+    int ice_side = 0;
     for (unsigned i = 0; i < mesh.vcount; i += 4) {
         if (mesh.v[i].x != 6 || mesh.v[i+1].x != 6 ||
             mesh.v[i+2].x != 6 || mesh.v[i+3].x != 6) continue;
-        for (int j = 0; j < 4; ++j) assert(mesh.v[i+j].y > 60.5f);
-        rim++;
+        int bottom = 0, top = 0;
+        for (int j = 0; j < 4; ++j) {
+            bottom += mesh.v[i+j].y == 60;
+            top += mesh.v[i+j].y == 61;
+        }
+        assert(bottom == 2 && top == 2);
+        ice_side++;
     }
-    assert(rim == 1);
+    assert(ice_side == 1);
     flat_direct_free_builder(&mesh);
     assert(flat_face_exposed_for_block(BLOCK_STONE, 5, 60, 5, 5));
     assert(!flat_face_exposed_for_block(BLOCK_ICE, 5, 60, 5, 5));

@@ -76,7 +76,7 @@ static void set_screen(ScreenId s) {
     if (old_screen == SCREEN_FURNACE && s != SCREEN_FURNACE) furnace_close_open_inventory();
     if (old_screen == SCREEN_CHEST && s != SCREEN_CHEST) chest_close_open_inventory();
     g_screen = s;
-    if ((s == SCREEN_INGAME || s == SCREEN_DEATH) && pex_screen_is_world_loading(old_screen))
+    if ((s == SCREEN_INGAME || s == SCREEN_DEATH) && !g_dimension_loading && pex_screen_is_world_loading(old_screen))
         pex_stats_world_entered(old_screen == SCREEN_CONNECTING || g_mp_connected,
                                 old_screen == SCREEN_GENERATING && g_worldgen.newly_created);
     if (s == SCREEN_TITLE) {
@@ -1321,11 +1321,7 @@ static void rebuild_screen(void) {
     }
 }
 
-static void update_slider(Button *b, int mx) {
-    if (!b || b->kind != BUTTON_SLIDER) return;
-    float v = (float)(mx - (b->x + 4)) / (float)(b->w - 8);
-    if (v < 0.0f) v = 0.0f;
-    if (v > 1.0f) v = 1.0f;
+static void apply_slider_value(Button *b, float v) {
     b->slider_value = v;
     if (b->id >= SF_BUTTON_BASE && b->id < SF_BUTTON_BASE + SF_COUNT) {
         StivuFineOptionId opt = (StivuFineOptionId)(b->id - SF_BUTTON_BASE);
@@ -1334,6 +1330,36 @@ static void update_slider(Button *b, int mx) {
     } else {
         set_option_float(b->opt, v);
         get_option_label(b->opt, b->label, sizeof(b->label));
+    }
+}
+
+static void finish_slider_drag(void) {
+    Button *b = g_drag_slider;
+    if (!b) return;
+    g_drag_slider = NULL;
+    b->dragging = 0;
+    apply_slider_value(b, b->slider_value);
+}
+
+static void update_slider(Button *b, int mx) {
+    if (!b || b->kind != BUTTON_SLIDER) return;
+    float v = (float)(mx - (b->x + 4)) / (float)(b->w - 8);
+    if (v < 0.0f) v = 0.0f;
+    if (v > 1.0f) v = 1.0f;
+    if (v == b->slider_value) return;
+    /* Preview the label without throttling the UI to the requested FPS,
+       resizing targets or rebuilding terrain on each pointer event. */
+    int fps = g_opts.max_fps, vsync = g_opts.anaglyph;
+    int scale = g_opts.render_scale_percent, distance = g_opts.render_distance;
+    float gamma = g_opts.sf_gamma, ao = g_opts.sf_ao_level;
+    apply_slider_value(b, v);
+    if (g_drag_slider) {
+        g_opts.max_fps = fps;
+        g_opts.anaglyph = vsync;
+        g_opts.render_scale_percent = scale;
+        g_opts.render_distance = distance;
+        g_opts.sf_gamma = gamma;
+        g_opts.sf_ao_level = ao;
     }
 }
 
@@ -1867,6 +1893,7 @@ static int pex_title_build_info_click(int mx, int my) {
 }
 
 static void mouse_down(int mx, int my) {
+    if (g_screen == SCREEN_INGAME && g_sleep_ticks) { bed_wake(0); return; }
     g_mouse_down = 1;
     if (g_screen == SCREEN_TITLE && g_boot_sequence_done) {
         int version_x = 2;
@@ -1979,8 +2006,7 @@ static void mouse_up(int mx, int my) {
         g_air_swing_consumed = 0;
     }
     g_mouse_down = 0;
-    if (g_drag_slider) g_drag_slider->dragging = 0;
-    g_drag_slider = NULL;
+    finish_slider_drag();
     if (g_screen == SCREEN_TEXPACK) { g_texpack_drag_anchor = -1; g_texpack_drag_mode = 0; }
     if (g_screen == SCREEN_LANGUAGE) language_mouse_up();
     if (g_screen == SCREEN_ACHIEVEMENTS) pex_achievements_mouse_up();
@@ -2458,6 +2484,10 @@ static int handle_local_chat_command(const char *text) {
 static void pex_utf8_backspace(char *s);
 
 static void handle_keydown(WPARAM vk) {
+    if (g_screen == SCREEN_INGAME && g_sleep_ticks) {
+        if (vk == VK_ESCAPE) bed_wake(0);
+        return;
+    }
     if (g_screen == SCREEN_SAVING_QUIT || world_quit_is_active()) return;
     if (g_screen == SCREEN_VIRTUAL_KEYBOARD) {
         if (vk == VK_LEFT) { pex_virtual_keyboard_move(-1, 0); return; }

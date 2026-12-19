@@ -1380,6 +1380,17 @@ static int g_player_collided_horiz = 0;
 static float g_fov_modifier_hand = 1.0f;
 static float g_prev_fov_modifier_hand = 1.0f;
 static WorldGenJob g_worldgen;
+typedef struct BedPosition { int valid, x, y, z; } BedPosition;
+static BedPosition g_home_bed, g_sleep_bed;
+static int g_sleep_ticks;
+
+enum { TRAVEL_NETHER = 1, TRAVEL_HOME, TRAVEL_END, TRAVEL_RESPAWN };
+static volatile LONG g_dimension_request;
+static int g_dimension_loading;
+static void dimension_begin_loading(void);
+static void dimension_prepare_destination(void);
+static void dimension_finish_destination(void);
+static void finish_slider_drag(void);
 static int g_load_state_skip_terrain_rebuild = 0;
 static int g_last_load_state_had_terrain = 0;
 static int g_passive_mobs_need_initial_spawn = 0;
@@ -2519,6 +2530,7 @@ static FlatXPOrb g_xp_orbs[MAX_XP_ORBS];
 static PickupFx g_pickup_fx[MAX_PICKUP_FX];
 static FlatFallingBlock g_falling_blocks[MAX_FALLING_BLOCK_ENTITIES];
 static PassiveMob g_passive_mobs[MAX_PASSIVE_MOBS];
+static int passive_mob_hostile(const PassiveMob *m);
 static int g_player_riding_passive_mob = -1;
 /* Single-player owner AI memory, matching EntityLiving.getAITarget() and
    getLastAttackingEntity().  Multiplayer remains deliberately out of scope. */
@@ -2545,6 +2557,7 @@ typedef struct PexSaveSnapshot {
     int world_type;
     int game_mode;
     int dimension;
+    BedPosition home_bed;
     PexPlayerCapabilities player_capabilities;
     float player_x, player_y, player_z;
     float player_yaw, player_pitch;
@@ -3231,8 +3244,6 @@ static void flat_world_reset_blocks(void);
 static void flat_world_unload_state(void);
 static void flat_center_origin_near(float px, float pz);
 static void flat_generate_origin_blocks(void);
-static void flat_generate_portal_travel_blocks(float px, float pz);
-static void flat_relight_chunks_near(float px, float pz, int radius_chunks);
 static void stivufine_update_water_opacity(void);
 static void flat_prepare_initial_generation(void);
 static void flat_begin_initial_generation(void);
