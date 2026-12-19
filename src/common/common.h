@@ -2038,6 +2038,11 @@ typedef enum PexDimension {
 
 
 #define PEX_ITEMSTACK_ENCHANT_MAX 4
+static int valid_enchantment_id(int id) {
+    return (id >= 0 && id <= 6) || (id >= 16 && id <= 21) ||
+           (id >= 32 && id <= 35) || (id >= 48 && id <= 51);
+}
+
 #define PEX_ENCHANT_AQUA_AFFINITY 6
 #define PEX_ENCHANT_KNOCKBACK 19
 #define PEX_ENCHANT_PUNCH 49
@@ -2466,6 +2471,20 @@ static int g_equipped_slot = -1;
 static float g_equipped_progress = 0.0f;
 static float g_prev_equipped_progress = 0.0f;
 static FlatDroppedItem g_drops[MAX_DROP_ENTITIES];
+/* Preserve forced drops while all simulation slots are occupied. */
+static FlatDroppedItem *g_pending_drops;
+static int g_pending_drop_count, g_pending_drop_capacity;
+static int reserve_pending_drops(int required) {
+    if (required <= g_pending_drop_capacity) return 1;
+    if (required > 65536) return 0;
+    int capacity = g_pending_drop_capacity ? g_pending_drop_capacity : 64;
+    while (capacity < required) capacity *= 2;
+    FlatDroppedItem *items = (FlatDroppedItem*)realloc(g_pending_drops, sizeof(*items)*capacity);
+    if (!items) return 0;
+    g_pending_drops = items;
+    g_pending_drop_capacity = capacity;
+    return 1;
+}
 static FlatVehicle g_vehicles[MAX_VEHICLE_ENTITIES];
 static JukeboxTile g_jukebox_tiles[MAX_JUKEBOX_TILES];
 static PexPotionEffectState g_player_potion_effects[PEX_POTION_MAX];
@@ -2528,6 +2547,8 @@ typedef struct PexSaveSnapshot {
     ChestTile chest_tiles[MAX_CHEST_TILES];
     FurnaceTile furnace_tiles[MAX_FURNACE_TILES];
     FlatDroppedItem drops[MAX_DROP_ENTITIES];
+    FlatDroppedItem *pending_drops;
+    int pending_drop_count;
     FlatXPOrb xp_orbs[MAX_XP_ORBS];
     FlatProjectile projectiles[MAX_PROJECTILE_ENTITIES];
     FlatVehicle vehicles[MAX_VEHICLE_ENTITIES];

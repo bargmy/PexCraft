@@ -131,6 +131,49 @@ int main(void) {
             }
             assert(visible>0 && visible<256 && edges>=8);
         }
+        glClearColor(0,0,0,1);
+        glDisable(GL_CULL_FACE);
+        g_player_fire_ticks = 30;
+        for (int dead=0; dead<=1; ++dead) {
+            g_player_dead = dead;
+            glClear(GL_COLOR_BUFFER_BIT);
+            draw_player_fire_overlay_125();
+            glReadPixels(0,0,32,32,GL_RGBA,GL_UNSIGNED_BYTE,sky);
+            int lit = 0;
+            for (int i=0; i<32*32; ++i) {
+                if (i>=30*32 || dead) assert(!sky[4*i]);
+                if (i<8*32 && sky[4*i]) ++lit;
+            }
+            assert(dead || lit>0);
+        }
+        assert(try_release_texture(&tex_large_chest_entity,"item/largechest.png",0));
+        glEnable(GL_DEPTH_TEST);
+        glDepthMask(GL_TRUE);
+        glDisable(GL_BLEND);
+        glMatrixMode(GL_PROJECTION);
+        glLoadIdentity();
+        glOrtho(-1,1,-1,1,-2,2);
+        glMatrixMode(GL_MODELVIEW);
+        for (int south=0; south<=1; ++south) {
+            chest_clear_all_tiles();
+            flat_set_block(4,64,4,BLOCK_CHEST);
+            flat_set_block(5-south,64,4+south,BLOCK_CHEST);
+            assert(chest_alloc_tile(4,64,4)>=0);
+            assert(chest_alloc_tile(5-south,64,4+south)>=0);
+            glLoadIdentity();
+            if (south) glRotatef(-90,0,1,0);
+            glTranslatef(-5.f+.5f*south,-64.5f,-4.5f-.5f*south);
+            glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+            draw_world_chests();
+            float depth[32];
+            glReadPixels(0,16,32,1,GL_DEPTH_COMPONENT,GL_FLOAT,depth);
+            for (int x=1;x<31;++x) {
+                float expected = (x==15 || x==16) ? .375f : .390625f;
+                assert(fabsf(depth[x]-expected)<.001f);
+            }
+            flat_set_block(5-south,64,4+south,0);
+        }
+        puts("Fire overlay and double chest depth checks passed");
         puts("End sky and animated fire checks passed");
     }
     SDL_GL_DeleteContext(context);

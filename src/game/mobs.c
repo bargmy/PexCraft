@@ -2026,6 +2026,10 @@ static int held_damage_vs_mob(void) {
     int damage = 1;
     if (!stack_empty(held)) {
         switch (held->id) {
+            case ITEM_WOODEN_PICKAXE: case ITEM_PICKAXE_GOLD: case ITEM_STONE_SHOVEL: damage = 2; break;
+            case ITEM_STONE_PICKAXE: case ITEM_SHOVEL_IRON: damage = 3; break;
+            case ITEM_PICKAXE_IRON: case ITEM_SHOVEL_DIAMOND: damage = 4; break;
+            case ITEM_PICKAXE_DIAMOND: damage = 5; break;
             case ITEM_WOODEN_SWORD: damage = 4; break;
             case ITEM_STONE_SWORD: damage = 5; break;
             case ITEM_IRON_SWORD: damage = 6; break;
@@ -2039,9 +2043,11 @@ static int held_damage_vs_mob(void) {
             default: damage = 1; break;
         }
     }
-    if (player_has_potion(PEX_POTION_STRENGTH)) damage += 3 * (player_potion_amplifier(PEX_POTION_STRENGTH) + 1);
-    if (player_has_potion(PEX_POTION_WEAKNESS)) damage -= 2 * (player_potion_amplifier(PEX_POTION_WEAKNESS) + 1);
-    return damage > 0 ? damage : 0;
+    /* Java int shifts mask the distance to five bits and wrap at 32 bits. */
+    uint32_t total = (uint32_t)damage;
+    if (player_has_potion(PEX_POTION_STRENGTH)) total += 3u << (player_potion_amplifier(PEX_POTION_STRENGTH) & 31);
+    if (player_has_potion(PEX_POTION_WEAKNESS)) total -= 2u << (player_potion_amplifier(PEX_POTION_WEAKNESS) & 31);
+    return total <= INT32_MAX ? (int)total : 0;
 }
 
 

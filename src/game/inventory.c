@@ -5,7 +5,7 @@ static int stack_empty(const ItemStack *s) { return !s || s->id <= 0 || s->count
 static void stack_clear(ItemStack *s) { if (s) memset(s, 0, sizeof(*s)); }
 
 static int item_stack_enchant_level_125(const ItemStack *s, int enchant_id) {
-    if (!s || s->id <= 0 || enchant_id <= 0) return 0;
+    if (!s || s->id <= 0 || !valid_enchantment_id(enchant_id)) return 0;
     int best = 0;
     for (int i = 0; i < PEX_ITEMSTACK_ENCHANT_MAX; ++i) {
         if (s->enchant_id[i] == enchant_id && s->enchant_level[i] > best) best = s->enchant_level[i];
@@ -14,11 +14,11 @@ static int item_stack_enchant_level_125(const ItemStack *s, int enchant_id) {
 }
 
 static int item_stack_set_enchant_125(ItemStack *s, int enchant_id, int level) {
-    if (!s || s->id <= 0 || enchant_id <= 0 || level <= 0) return 0;
+    if (!s || s->id <= 0 || !valid_enchantment_id(enchant_id) || level <= 0) return 0;
     int free_i = -1;
     for (int i = 0; i < PEX_ITEMSTACK_ENCHANT_MAX; ++i) {
-        if (s->enchant_id[i] == enchant_id) { s->enchant_level[i] = level; return 1; }
-        if (s->enchant_id[i] == 0 && free_i < 0) free_i = i;
+        if (s->enchant_level[i] > 0 && s->enchant_id[i] == enchant_id) { s->enchant_level[i] = level; return 1; }
+        if (s->enchant_level[i] <= 0 && free_i < 0) free_i = i;
     }
     if (free_i < 0) return 0;
     s->enchant_id[free_i] = enchant_id;
@@ -29,7 +29,7 @@ static int item_stack_set_enchant_125(ItemStack *s, int enchant_id, int level) {
 static int item_stack_has_enchants_125(const ItemStack *s) {
     if (!s || s->id <= 0) return 0;
     for (int i = 0; i < PEX_ITEMSTACK_ENCHANT_MAX; ++i) {
-        if (s->enchant_id[i] > 0 && s->enchant_level[i] > 0) return 1;
+        if (valid_enchantment_id(s->enchant_id[i]) && s->enchant_level[i] > 0) return 1;
     }
     return 0;
 }
@@ -42,6 +42,7 @@ static int stack_same_item(const ItemStack *a, const ItemStack *b) {
     if (a->has_custom_color != b->has_custom_color) return 0;
     if (a->has_custom_color && a->custom_color != b->custom_color) return 0;
     for (int i = 0; i < PEX_ITEMSTACK_ENCHANT_MAX; ++i) {
+        if (a->enchant_level[i] <= 0 && b->enchant_level[i] <= 0) continue;
         if (a->enchant_id[i] != b->enchant_id[i] ||
             a->enchant_level[i] != b->enchant_level[i]) return 0;
     }
@@ -4164,6 +4165,7 @@ static void flat_world_reset_blocks(void) {
 
     memset(g_flat_levels, 0, sizeof(g_flat_levels));
     memset(g_drops, 0, sizeof(g_drops));
+    g_pending_drop_count = 0;
     memset(g_vehicles, 0, sizeof(g_vehicles));
     memset(g_jukebox_tiles, 0, sizeof(g_jukebox_tiles));
     memset(g_player_potion_effects, 0, sizeof(g_player_potion_effects));
@@ -4220,6 +4222,7 @@ static void flat_world_unload_state(void) {
 
     memset(g_flat_levels, 0, sizeof(g_flat_levels));
     memset(g_drops, 0, sizeof(g_drops));
+    g_pending_drop_count = 0;
     memset(g_vehicles, 0, sizeof(g_vehicles));
     memset(g_jukebox_tiles, 0, sizeof(g_jukebox_tiles));
     memset(g_player_potion_effects, 0, sizeof(g_player_potion_effects));
@@ -4433,7 +4436,7 @@ static int block_custom_collision_intersects(int id, float minx, float maxx, flo
         if (h <= 0.0f) return 0;
         return aabb_intersects_box(minx, maxx, miny, maxy, minz, maxz, x, y, z, x + 1.0f, y + h, z + 1.0f);
     }
-    if (id == BLOCK_CHEST) return aabb_intersects_box(minx, maxx, miny, maxy, minz, maxz, x + 1.0f/16.0f, y, z + 1.0f/16.0f, x + 15.0f/16.0f, y + 14.0f/16.0f, z + 15.0f/16.0f);
+    if (id == BLOCK_CHEST) return aabb_intersects_box(minx, maxx, miny, maxy, minz, maxz, x, y, z, x + 1, y + 1, z + 1);
     if (id == BLOCK_CACTUS) return aabb_intersects_box(minx, maxx, miny, maxy, minz, maxz, x + 1.0f/16.0f, y, z + 1.0f/16.0f, x + 15.0f/16.0f, y + 1.0f, z + 15.0f/16.0f);
     if (id == BLOCK_WOOD_STAIRS || id == BLOCK_COBBLE_STAIRS || id == BLOCK_BRICK_STAIRS ||
         id == BLOCK_STONE_BRICK_STAIRS || id == BLOCK_NETHER_BRICK_STAIRS) {
@@ -4722,7 +4725,7 @@ static const PexBlockBreakProfile188 g_block_break_profiles_188[125] = {
     [BLOCK_BEDROCK] = {-1.000f, PEX_TOOL_EFFECTIVE_PICKAXE, PEX_HARVEST_UNBREAKABLE, 1.0f, 1.0f}, /* Bedrock */
     [BLOCK_WATER] = {100.000f, 0, PEX_HARVEST_NONE, 1.0f, 1.0f}, /* Flowing Water */
     [BLOCK_STILL_WATER] = {100.000f, 0, PEX_HARVEST_NONE, 1.0f, 1.0f}, /* Water */
-    [BLOCK_LAVA] = {100.000f, 0, PEX_HARVEST_NONE, 1.0f, 1.0f}, /* Flowing Lava */
+    [BLOCK_LAVA] = {0.000f, 0, PEX_HARVEST_NONE, 1.0f, 1.0f}, /* Flowing Lava */
     [BLOCK_STILL_LAVA] = {100.000f, 0, PEX_HARVEST_NONE, 1.0f, 1.0f}, /* Lava */
     [BLOCK_SAND] = {0.500f, PEX_TOOL_EFFECTIVE_SHOVEL, PEX_HARVEST_NONE, 1.0f, 1.0f}, /* Sand */
     [BLOCK_GRAVEL] = {0.600f, PEX_TOOL_EFFECTIVE_SHOVEL, PEX_HARVEST_NONE, 1.0f, 1.0f}, /* Gravel */
@@ -4777,7 +4780,7 @@ static const PexBlockBreakProfile188 g_block_break_profiles_188[125] = {
     [BLOCK_FURNACE_LIT] = {3.500f, PEX_TOOL_EFFECTIVE_PICKAXE, PEX_HARVEST_PICKAXE_WOOD, 1.0f, 1.0f}, /* Burning Furnace */
     [BLOCK_SIGN_POST] = {1.000f, PEX_TOOL_EFFECTIVE_AXE, PEX_HARVEST_NONE, 1.0f, 1.0f}, /* Standing Sign */
     [BLOCK_WOOD_DOOR] = {3.000f, PEX_TOOL_EFFECTIVE_AXE, PEX_HARVEST_NONE, 1.0f, 1.0f}, /* Wooden Door */
-    [BLOCK_LADDER] = {0.400f, PEX_TOOL_EFFECTIVE_AXE, PEX_HARVEST_NONE, 1.0f, 1.0f}, /* Ladder */
+    [BLOCK_LADDER] = {0.400f, 0, PEX_HARVEST_NONE, 1.0f, 1.0f}, /* Ladder */
     [BLOCK_RAILS] = {0.700f, PEX_TOOL_EFFECTIVE_PICKAXE, PEX_HARVEST_NONE, 1.0f, 1.0f}, /* Rail */
     [BLOCK_COBBLE_STAIRS] = {2.000f, PEX_TOOL_EFFECTIVE_PICKAXE, PEX_HARVEST_PICKAXE_WOOD, 1.0f, 1.0f}, /* Cobblestone Stairs */
     [BLOCK_WALL_SIGN] = {1.000f, PEX_TOOL_EFFECTIVE_AXE, PEX_HARVEST_NONE, 1.0f, 1.0f}, /* Wall Sign */
@@ -4789,7 +4792,7 @@ static const PexBlockBreakProfile188 g_block_break_profiles_188[125] = {
     [BLOCK_REDSTONE_ORE_GLOWING] = {3.000f, PEX_TOOL_EFFECTIVE_PICKAXE, PEX_HARVEST_PICKAXE_IRON, 1.0f, 1.0f}, /* Glowing Redstone Ore */
     [BLOCK_REDSTONE_TORCH_OFF] = {0.000f, 0, PEX_HARVEST_NONE, 1.0f, 1.0f}, /* Redstone Torch (Off) */
     [BLOCK_REDSTONE_TORCH_ON] = {0.000f, 0, PEX_HARVEST_NONE, 1.0f, 1.0f}, /* Redstone Torch (On) */
-    [BLOCK_STONE_BUTTON] = {0.500f, PEX_TOOL_EFFECTIVE_PICKAXE, PEX_HARVEST_PICKAXE_WOOD, 1.0f, 1.0f}, /* Stone Button */
+    [BLOCK_STONE_BUTTON] = {0.500f, 0, PEX_HARVEST_NONE, 1.0f, 1.0f}, /* Stone Button */
     [BLOCK_SNOW_LAYER] = {0.100f, PEX_TOOL_EFFECTIVE_SHOVEL, PEX_HARVEST_SHOVEL, 1.0f, 1.0f}, /* Snow Layer */
     [BLOCK_ICE] = {0.500f, PEX_TOOL_EFFECTIVE_PICKAXE, PEX_HARVEST_NONE, 1.0f, 1.0f}, /* Ice */
     [BLOCK_SNOW_BLOCK] = {0.200f, PEX_TOOL_EFFECTIVE_SHOVEL, PEX_HARVEST_SHOVEL, 1.0f, 1.0f}, /* Snow Block */
@@ -4807,7 +4810,7 @@ static const PexBlockBreakProfile188 g_block_break_profiles_188[125] = {
     [BLOCK_CAKE] = {0.500f, 0, PEX_HARVEST_NONE, 1.0f, 1.0f}, /* Cake */
     [BLOCK_REDSTONE_REPEATER_OFF] = {0.000f, 0, PEX_HARVEST_NONE, 1.0f, 1.0f}, /* Repeater (Off) */
     [BLOCK_REDSTONE_REPEATER_ON] = {0.000f, 0, PEX_HARVEST_NONE, 1.0f, 1.0f}, /* Repeater (On) */
-    [BLOCK_LOCKED_CHEST] = {2.500f, PEX_TOOL_EFFECTIVE_AXE, PEX_HARVEST_NONE, 1.0f, 1.0f}, /* local locked chest; Java stained glass is translated to BLOCK_GLASS */
+    [BLOCK_LOCKED_CHEST] = {0.000f, PEX_TOOL_EFFECTIVE_AXE, PEX_HARVEST_NONE, 1.0f, 1.0f}, /* local locked chest; Java stained glass is translated to BLOCK_GLASS */
     [BLOCK_TRAPDOOR] = {3.000f, PEX_TOOL_EFFECTIVE_AXE, PEX_HARVEST_NONE, 1.0f, 1.0f}, /* Trapdoor */
     [BLOCK_SILVERFISH] = {0.750f, 0, PEX_HARVEST_NONE, 1.0f, 1.0f}, /* Monster Egg */
     [BLOCK_STONE_BRICK] = {1.500f, PEX_TOOL_EFFECTIVE_PICKAXE, PEX_HARVEST_PICKAXE_WOOD, 1.0f, 1.0f}, /* Stone Bricks */
@@ -4815,10 +4818,10 @@ static const PexBlockBreakProfile188 g_block_break_profiles_188[125] = {
     [BLOCK_RED_MUSHROOM_CAP] = {0.200f, PEX_TOOL_EFFECTIVE_AXE, PEX_HARVEST_NONE, 1.0f, 1.0f}, /* Red Mushroom Block */
     [BLOCK_IRON_BARS] = {5.000f, PEX_TOOL_EFFECTIVE_PICKAXE, PEX_HARVEST_PICKAXE_WOOD, 1.0f, 1.0f}, /* Iron Bars */
     [BLOCK_GLASS_PANE] = {0.300f, 0, PEX_HARVEST_NONE, 1.0f, 1.0f}, /* Glass Pane */
-    [BLOCK_MELON] = {1.000f, PEX_TOOL_EFFECTIVE_AXE, PEX_HARVEST_NONE, 1.5f, 1.0f}, /* Melon */
+    [BLOCK_MELON] = {1.000f, 0, PEX_HARVEST_NONE, 1.5f, 1.0f}, /* Melon */
     [BLOCK_PUMPKIN_STEM] = {0.000f, PEX_TOOL_EFFECTIVE_AXE, PEX_HARVEST_NONE, 1.5f, 1.0f}, /* Pumpkin Stem */
     [BLOCK_MELON_STEM] = {0.000f, PEX_TOOL_EFFECTIVE_AXE, PEX_HARVEST_NONE, 1.5f, 1.0f}, /* Melon Stem */
-    [BLOCK_VINE] = {0.200f, PEX_TOOL_EFFECTIVE_AXE, PEX_HARVEST_NONE, 1.5f, 1.0f}, /* Vines */
+    [BLOCK_VINE] = {0.200f, 0, PEX_HARVEST_NONE, 1.5f, 1.0f}, /* Vines */
     [BLOCK_FENCE_GATE] = {2.000f, PEX_TOOL_EFFECTIVE_AXE, PEX_HARVEST_NONE, 1.0f, 1.0f}, /* Fence Gate */
     [BLOCK_BRICK_STAIRS] = {2.000f, PEX_TOOL_EFFECTIVE_PICKAXE, PEX_HARVEST_PICKAXE_WOOD, 1.0f, 1.0f}, /* Brick Stairs */
     [BLOCK_STONE_BRICK_STAIRS] = {1.500f, PEX_TOOL_EFFECTIVE_PICKAXE, PEX_HARVEST_PICKAXE_WOOD, 1.0f, 1.0f}, /* Stone Brick Stairs */
@@ -4944,11 +4947,11 @@ static float held_item_strength_vs_block(int held_id, int block_id) {
         return held_tool_efficiency_188(held_id);
     }
     if (held_is_shears(held_id)) return profile->shears_speed;
-    if (held_is_sword(held_id)) return profile->sword_speed;
+    if (held_is_sword(held_id)) return block_id == BLOCK_WEB ? 15.0f : 1.5f;
     return 1.0f;
 }
 
-static float block_relative_strength(int block_id) {
+static float mining_strength_125(int block_id, int effects) {
     if (player_is_creative()) return 1.0f;
     const PexBlockBreakProfile188 *profile = block_break_profile_188(block_id);
     float hardness = profile->hardness;
@@ -4957,44 +4960,29 @@ static float block_relative_strength(int block_id) {
 
     ItemStack *held = &g_inventory[g_selected_hotbar_slot];
     int held_id = stack_empty(held) ? 0 : held->id;
+    if (!held_item_can_harvest_block_id(held_id, block_id)) return 1.0f / hardness / 100.0f;
     float speed = held_item_strength_vs_block(held_id, block_id);
-
-    /* EntityPlayer.getToolDigEfficiency(): Efficiency only contributes when
-       the held item already has a proper-tool speed above 1.0. */
-    if (speed > 1.0f && held && !stack_empty(held)) {
-        int efficiency = item_stack_enchant_level_125(held, PEX_ENCHANT_EFFICIENCY);
-        if (efficiency > 0) speed += (float)(efficiency * efficiency + 1);
-    }
-
-    if (!held_item_can_harvest_block_id(held_id, block_id)) {
-        return speed / hardness / 100.0f;
-    }
-    return speed / hardness / 30.0f;
-}
-
-static float block_relative_strength_with_player_effects_188(int block_id) {
-    float strength = block_relative_strength(block_id);
-    /* Zero hardness breaks on contact even in water or off the ground. */
-    if (strength <= 0.0f || player_is_creative() || block_break_profile_188(block_id)->hardness == 0.0f)
-        return strength;
-
+    int efficiency = item_stack_enchant_level_125(held, PEX_ENCHANT_EFFICIENCY);
+    if (efficiency > 0) speed += (float)(efficiency * efficiency + 1);
+    if (!effects) return speed / hardness / 30.0f;
     if (player_has_potion(PEX_POTION_HASTE)) {
-        strength *= 1.0f + 0.20f * (float)(player_potion_amplifier(PEX_POTION_HASTE) + 1);
+        speed *= 1.0f + 0.20f * (float)(player_potion_amplifier(PEX_POTION_HASTE) + 1);
     }
     if (player_has_potion(PEX_POTION_MINING_FATIGUE)) {
         int amplifier = player_potion_amplifier(PEX_POTION_MINING_FATIGUE);
-        float multiplier = 0.30f;
-        if (amplifier == 1) multiplier = 0.09f;
-        else if (amplifier == 2) multiplier = 0.0027f;
-        else if (amplifier >= 3) multiplier = 0.00081f;
-        strength *= multiplier;
+        speed *= fmaxf(0.f, 1.f - .20f * (amplifier+1));
     }
     if (flat_player_head_in_water() &&
         item_stack_enchant_level_125(&g_armor_inventory[3], PEX_ENCHANT_AQUA_AFFINITY) <= 0) {
-        strength *= 0.20f;
+        speed /= 5.0f;
     }
-    if (!g_player_on_ground) strength *= 0.20f;
-    return strength;
+    if (!g_player_on_ground) speed /= 5.0f;
+    return speed / hardness / 30.0f;
+}
+
+static float block_relative_strength(int id) { return mining_strength_125(id,0); }
+static float block_relative_strength_with_player_effects_188(int id) {
+    return mining_strength_125(id,1);
 }
 
 static int hand_swing_duration(void) {
@@ -5036,7 +5024,7 @@ static void trigger_hand_swing(void) {
     if (!g_hand_swing_active) restart_hand_swing();
 }
 
-static int flat_player_aabb_collides(float px, float py, float pz) {
+static int player_collision_query(float px, float py, float pz, int moving) {
     float feet = py - 1.62f;
     float minx = px - 0.30f, maxx = px + 0.30f;
     float miny = feet + 0.001f, maxy = feet + 1.80f - 0.001f;
@@ -5082,6 +5070,11 @@ static int flat_player_aabb_collides(float px, float py, float pz) {
                         goto done;
                     }
                 } else if (flat_block_is_solid(bid)) {
+                    /* A newly settled block can overlap the starting box.
+                       Clip against new obstacles, never against that overlap. */
+                    if (moving && aabb_intersects_box(g_player_x-.30f,g_player_x+.30f,
+                        g_player_y-1.62f+.001f,g_player_y+.18f-.001f,g_player_z-.30f,g_player_z+.30f,
+                        x,y,z,x+1,y+1,z+1)) continue;
                     if (aabb_intersects_box(minx, maxx, miny, maxy, minz, maxz,
                                             (float)x, (float)y, (float)z,
                                             (float)(x + 1), (float)(y + 1), (float)(z + 1))) {
@@ -5097,6 +5090,10 @@ done:
     return collided;
 }
 
+
+static int flat_player_aabb_collides(float px, float py, float pz) {
+    return player_collision_query(px,py,pz,0);
+}
 
 static int flat_player_has_water_exit_ledge(float px, float py, float pz, float dx, float dz) {
     /* Only allow the strong water-exit jump when the player is actually
@@ -5124,30 +5121,6 @@ static int flat_player_has_water_exit_ledge(float px, float py, float pz, float 
         if (!flat_player_aabb_collides(tx, py + 0.62f, tz)) return 1;
     }
 
-    return 0;
-}
-
-static int flat_player_has_sneak_support(float px, float py, float pz) {
-    /* Source-style sneaking edge check from B1.0.0 mm.java:249-273.
-       The source reduces X/Z motion in 0.05 steps while the player's bounding
-       box offset downward by 1.0 has no collision. This checks for ANY floor
-       under the current player footprint, so the invisible wall is at the real
-       block edge, not too early. */
-    float feet = py - 1.62f;
-    int floor_y = (int)floorf(feet - 1.0f + 0.001f);
-
-    float minx = px - 0.30f, maxx = px + 0.30f;
-    float minz = pz - 0.30f, maxz = pz + 0.30f;
-    int x0 = (int)floorf(minx + 0.001f);
-    int x1 = (int)floorf(maxx - 0.001f);
-    int z0 = (int)floorf(minz + 0.001f);
-    int z1 = (int)floorf(maxz - 0.001f);
-
-    for (int z = z0; z <= z1; z++) {
-        for (int x = x0; x <= x1; x++) {
-            if (flat_get_block(x, floor_y, z) != 0) return 1;
-        }
-    }
     return 0;
 }
 
@@ -5235,7 +5208,7 @@ static void flat_block_add_collision_boxes(int id, int x, int y, int z, const Fl
         if(h>0.0f)flat_add_collision_box(boxes,count,max_boxes,query,x,y,z,x+1.0f,y+h,z+1.0f);
         return;
     }
-    if (id == BLOCK_CHEST) { flat_add_collision_box(boxes, count, max_boxes, query, x + 1.0f/16.0f, y, z + 1.0f/16.0f, x + 15.0f/16.0f, y + 14.0f/16.0f, z + 15.0f/16.0f); return; }
+    if (id == BLOCK_CHEST) { flat_add_collision_box(boxes, count, max_boxes, query, x, y, z, x + 1, y + 1, z + 1); return; }
     if (id == BLOCK_CACTUS) { flat_add_collision_box(boxes, count, max_boxes, query, x + 1.0f/16.0f, y, z + 1.0f/16.0f, x + 15.0f/16.0f, y + 1.0f, z + 15.0f/16.0f); return; }
     if (id == BLOCK_WOOD_STAIRS || id == BLOCK_COBBLE_STAIRS || id == BLOCK_BRICK_STAIRS || id == BLOCK_STONE_BRICK_STAIRS || id == BLOCK_NETHER_BRICK_STAIRS) {
         int meta=flat_get_meta(x,y,z),dir=meta&3,upside=(meta&4)!=0;
@@ -5288,6 +5261,15 @@ static int flat_get_collision_boxes(const FlatAABB *query, FlatAABB *boxes, int 
         }
     }
     return count;
+}
+
+static int flat_player_has_sneak_support(float x, float eye, float z) {
+    float feet = eye - 1.62f;
+    FlatAABB query = {x-.30f,feet-1.f+.001f,z-.30f,x+.30f,feet+.80f-.001f,z+.30f}, support;
+    flat_world_map_enter();
+    int found = flat_get_collision_boxes(&query,&support,1);
+    flat_world_map_leave();
+    return found > 0;
 }
 
 static float aabb_clip_x(const FlatAABB *b, const FlatAABB *a, float dx) {
@@ -5547,8 +5529,13 @@ static int spawn_item_stack(float x, float y, float z, ItemStack st, int random_
     if (stack_empty(&st)) return 0;
     int slot = -1;
     for (int i = 0; i < MAX_DROP_ENTITIES; i++) if (!g_drops[i].active) { slot = i; break; }
-    if (slot < 0) return 0;
-    FlatDroppedItem *e = &g_drops[slot];
+    FlatDroppedItem *e;
+    if (slot >= 0) e = &g_drops[slot];
+    else {
+        /* Voluntary tosses can simply stay in the player's hand. */
+        if (!random_spread || g_mp_connected || !reserve_pending_drops(g_pending_drop_count+1)) return 0;
+        e = &g_pending_drops[g_pending_drop_count++];
+    }
     memset(e, 0, sizeof(*e));
     e->active = 1;
     e->stack = st;
@@ -5602,6 +5589,7 @@ static int chest_alloc_tile(int x, int y, int z) {
     memset(ct, 0, sizeof(*ct));
     ct->active = 1;
     ct->x = x; ct->y = y; ct->z = z;
+    flat_mark_sections_dirty_near_block(x, y, z);
 
     /* One-time rescue path for worlds saved by the old broken global chest
        implementation.  It had no coordinates, so the first real chest opened
@@ -6474,10 +6462,6 @@ static BlockBounds block_bounds_for_selection(int id, int x, int y, int z) {
     } else if (id == BLOCK_CACTUS) {
         b.x0 = (float)x + 0.0625f; b.x1 = (float)x + 0.9375f;
         b.z0 = (float)z + 0.0625f; b.z1 = (float)z + 0.9375f;
-    } else if (id == BLOCK_CHEST) {
-        b.x0 = (float)x + 0.0625f; b.x1 = (float)x + 0.9375f;
-        b.z0 = (float)z + 0.0625f; b.z1 = (float)z + 0.9375f;
-        b.y1 = (float)y + 14.0f / 16.0f;
     } else if (block_is_door_id(id)) {
         int ly = door_meta_is_upper(meta) ? (y - 1) : y;
         int lower_meta = flat_get_meta(x, ly, z);
@@ -6799,6 +6783,39 @@ static int torch_meta_from_placement_face(int x, int y, int z, int face) {
     if (flat_block_occludes_for_support(flat_get_block(x, y, z - 1))) return 3;
     if (flat_block_occludes_for_support(flat_get_block(x, y, z + 1))) return 4;
     if (flat_block_occludes_for_support(flat_get_block(x, y - 1, z))) return 5;
+    return 0;
+}
+
+static int fire_fuel_125(int id) {
+    switch (id) {
+        case BLOCK_PLANKS: case BLOCK_FENCE: case BLOCK_WOOD_STAIRS:
+        case BLOCK_LOG: case BLOCK_LEAVES: case BLOCK_BOOKSHELF:
+        case BLOCK_TNT: case BLOCK_TALL_GRASS: case BLOCK_WOOL: case BLOCK_VINE:
+            return 1;
+        default: return 0;
+    }
+}
+
+static int fire_ground_125(int x, int y, int z) {
+    int below = flat_get_block(x,y-1,z);
+    return block_is_normal_cube_125(below) || fire_fuel_125(below);
+}
+
+static int fire_supported_125(int x, int y, int z) {
+    return fire_ground_125(x,y,z) || fire_fuel_125(flat_get_block(x,y+1,z)) ||
+        fire_fuel_125(flat_get_block(x-1,y,z)) || fire_fuel_125(flat_get_block(x+1,y,z)) ||
+        fire_fuel_125(flat_get_block(x,y,z-1)) || fire_fuel_125(flat_get_block(x,y,z+1));
+}
+
+static int ladder_supported(int x, int y, int z, int face) {
+    if (face < 2 || face > 5) return 0;
+    return block_is_normal_cube_125(flat_get_block(x+(face==4)-(face==5),y,z+(face==2)-(face==3)));
+}
+
+static int ladder_orientation(int x, int y, int z, int clicked) {
+    if (ladder_supported(x,y,z,clicked)) return clicked;
+    for (int face=2; face<=5; ++face)
+        if (ladder_supported(x,y,z,face)) return face;
     return 0;
 }
 
@@ -7183,6 +7200,10 @@ static void unsupported_block_neighbor_cleanup(int x, int y, int z) {
         int id = flat_get_block(nx, ny, nz);
         if (id == 0) continue;
 
+        if (id == BLOCK_FIRE) {
+            if (!fire_supported_125(nx,ny,nz)) flat_set_block(nx,ny,nz,0);
+            continue;
+        }
         if (id == BLOCK_TALL_GRASS || id == BLOCK_DEAD_BUSH ||
             id == BLOCK_SNOW_LAYER || id == BLOCK_CROPS || id == BLOCK_SAPLING ||
             id == BLOCK_PUMPKIN_STEM || id == BLOCK_MELON_STEM || id == BLOCK_NETHER_WART ||
@@ -7207,7 +7228,9 @@ static void unsupported_block_neighbor_cleanup(int x, int y, int z) {
         }
         if (id == BLOCK_LADDER || id == BLOCK_WALL_SIGN || block_is_button_or_lever(id)) {
             int m = flat_get_meta(nx, ny, nz) & 7;
-            if (id == BLOCK_LADDER || id == BLOCK_WALL_SIGN) {
+            if (id == BLOCK_LADDER) {
+                if (!ladder_supported(nx,ny,nz,m)) drop_block_no_particles(nx,ny,nz,1);
+            } else if (id == BLOCK_WALL_SIGN) {
                 int ok = 0;
                 if (m == 2) ok = flat_block_occludes_for_support(flat_get_block(nx, ny, nz + 1));
                 else if (m == 3) ok = flat_block_occludes_for_support(flat_get_block(nx, ny, nz - 1));
@@ -7513,8 +7536,9 @@ static void consume_held_stack_one(ItemStack *held, int replacement_id) {
         held->count--;
         if (replacement_id > 0) {
             ItemStack returned = make_stack(replacement_id, 1, 0);
-            if (!inventory_add_stack(returned))
-                spawn_item_stack(g_player_x,g_player_y-0.3f,g_player_z,returned,0);
+            if (!inventory_add_stack(returned) &&
+                !spawn_item_stack(g_player_x,g_player_y-0.3f,g_player_z,returned,1) && !g_mp_connected)
+                ++held->count;
         }
     }
 }
@@ -8775,7 +8799,7 @@ static void update_projectiles(void) {
                 else if (p->type == FLAT_PROJECTILE_SMALL_FIREBALL || p->type == FLAT_PROJECTILE_LARGE_FIREBALL) source = pex_damage_source_fireball(p);
                 else source = pex_damage_source_thrown(p);
                 accepted=player_attack_entity_from(source,dmg);
-                if (accepted && p->type == FLAT_PROJECTILE_ARROW && p->fire_ticks > 0 && g_player_fire_ticks < 100)
+                if (accepted && !g_player_dead && p->type == FLAT_PROJECTILE_ARROW && p->fire_ticks > 0 && g_player_fire_ticks < 100)
                     g_player_fire_ticks = 100;
             }
             p->x=nx;p->y=ny;p->z=nz;
@@ -9586,7 +9610,7 @@ static int fill_water_bottle(ItemStack *held) {
 
 static void ingame_right_click_impl(int *clicked_block) {
     if (g_screen != SCREEN_INGAME || player_is_using_item_125()) return;
-    if (g_right_click_delay_timer > 0) return;
+    /* Fresh presses always try use. Only the held-button loop waits. */
     g_right_click_delay_timer = 4;
     g_right_click_delay_just_set = 1;
 
@@ -9756,7 +9780,8 @@ static void ingame_right_click_impl(int *clicked_block) {
         !block_is_torch_id(place_id) && flat_block_intersects_player(px, py, pz)) return;
     if (block_is_rail_id(place_id) && !block_is_normal_cube_125(flat_get_block(px, py - 1, pz))) return;
     if (place_id == BLOCK_CHEST && !chest_can_place_at(px, py, pz)) return;
-    if (place_id == BLOCK_LADDER && !ladder_can_attach_to_face(hit.face)) return;
+    int ladder_face = 0;
+    if (place_id == BLOCK_LADDER && !(ladder_face = ladder_orientation(px,py,pz,hit.face))) return;
     if (place_id == BLOCK_WALL_SIGN && !ladder_can_attach_to_face(hit.face)) return;
     if (block_is_torch_id(place_id) && !torch_can_place_at(px, py, pz)) return;
     if (place_id == BLOCK_STONE_BUTTON) {
@@ -9791,7 +9816,7 @@ static void ingame_right_click_impl(int *clicked_block) {
         int dir = (int)floorf(g_player_yaw / 90.0f + 0.5f) & 3;
         flat_set_meta_raw(px, py, pz, place_id == BLOCK_FENCE_GATE ? dir : (dir ^ 2));
     }
-    if (place_id == BLOCK_LADDER || place_id == BLOCK_WALL_SIGN) flat_set_meta_raw(px, py, pz, hit.face);
+    if (place_id == BLOCK_LADDER || place_id == BLOCK_WALL_SIGN) flat_set_meta_raw(px, py, pz, ladder_face ? ladder_face : hit.face);
     if (block_is_torch_id(place_id)) flat_set_meta_raw(px, py, pz, torch_meta_from_placement_face(px, py, pz, hit.face));
     if (place_id == BLOCK_STONE_BUTTON) flat_set_meta_raw(px, py, pz, side_meta_from_placement_face(hit.face));
     if (place_id == BLOCK_LEVER) flat_set_meta_raw(px, py, pz, lever_meta_from_placement_face(hit.face));
@@ -9946,33 +9971,40 @@ static float block_slipperiness_for_item(int id) {
     return 0.60f;
 }
 
+static void drop_death_slots(ItemStack *slots, int count) {
+    for (int i=0; i<count; ++i) {
+        if (stack_empty(&slots[i])) continue;
+        if (g_mp_connected) pex_net_send_drop_item(slots[i]);
+        else if (!spawn_item_stack(g_player_x,g_player_y-.30f,g_player_z,slots[i],1)) {
+            pex_logf("Could not allocate death drop, retaining item %d",slots[i].id);
+            continue;
+        }
+        stack_clear(&slots[i]);
+    }
+}
+
 static void inventory_drop_death_items(void) {
-    for (int i = 0; i < 36; i++) {
-        if (!stack_empty(&g_inventory[i])) {
-            if (g_mp_connected) pex_net_send_drop_item(g_inventory[i]);
-            else spawn_item_stack(g_player_x, g_player_y - 0.30f, g_player_z, g_inventory[i], 1);
-            stack_clear(&g_inventory[i]);
-        }
-    }
-    for (int i = 0; i < 4; i++) {
-        if (!stack_empty(&g_armor_inventory[i])) {
-            if (g_mp_connected) pex_net_send_drop_item(g_armor_inventory[i]);
-            else spawn_item_stack(g_player_x, g_player_y - 0.30f, g_player_z, g_armor_inventory[i], 1);
-            stack_clear(&g_armor_inventory[i]);
-        }
-    }
+    drop_death_slots(g_inventory,36);
+    drop_death_slots(g_armor_inventory,4);
+    drop_death_slots(&g_carried_stack,1);
+    drop_death_slots(g_craft_grid,ARRAY_COUNT(g_craft_grid));
+    drop_death_slots(g_workbench_grid,ARRAY_COUNT(g_workbench_grid));
     armor_sync_player_armor();
     g_player_damage_remainder = 0;
-    if (!stack_empty(&g_carried_stack)) {
-        if (g_mp_connected) pex_net_send_drop_item(g_carried_stack);
-        else spawn_item_stack(g_player_x, g_player_y - 0.30f, g_player_z, g_carried_stack, 1);
-        stack_clear(&g_carried_stack);
-    }
-    memset(g_craft_grid, 0, sizeof(g_craft_grid));
     if (!g_mp_connected) g_save_dirty = 1;
 }
 
-
+static void activate_pending_drops(void) {
+    if (g_mp_connected || !g_pending_drop_count) return;
+    int used = 0;
+    for (int i=0; i<MAX_DROP_ENTITIES && used<g_pending_drop_count; ++i)
+        if (!g_drops[i].active) g_drops[i] = g_pending_drops[used++];
+    if (used) {
+        g_pending_drop_count -= used;
+        memmove(g_pending_drops,g_pending_drops+used,sizeof(*g_pending_drops)*g_pending_drop_count);
+        g_save_dirty = 1;
+    }
+}
 
 static int dropped_item_touches_player(const FlatDroppedItem *e) {
     /* Player body expanded one block horizontally, plus the item half extent. */
@@ -10001,6 +10033,7 @@ static int dear_memories_destroy_if_burning(FlatDroppedItem *e) {
 }
 
 static void update_dropped_items(void) {
+    activate_pending_drops();
     unsigned char check_merge[MAX_DROP_ENTITIES] = {0};
     for (int i = 0; i < MAX_PICKUP_FX; ++i) {
         if (!g_pickup_fx[i].active) continue;
@@ -10489,6 +10522,7 @@ static void reset_flat_player_spawn(void) {
     g_player_motion_x = g_player_motion_y = g_player_motion_z = 0.0f;
     g_player_fall_distance = 0.0f;
     g_player_dead = 0;
+    g_player_fire_ticks = 0;
     g_player_death_time = 0;
     g_suffocation_damage_timer = 0;
     g_player_yaw = g_player_prev_yaw = 0.0f;

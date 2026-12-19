@@ -244,6 +244,19 @@ static void test_use_actions(void) {
     update_equipped_item();
     assert(g_equipped_progress == 1.f);
     flat_set_block(8,68,9,0);
+    g_game_mode = 0;
+    for (int z=8; z<12; ++z) flat_set_block(8,68,z,0);
+    flat_set_block(8,68,12,BLOCK_STONE);
+    for (int z=11; z>=10; --z) {
+        FlatRayHit target = flat_raycast();
+        assert(target.hit && target.bz==z+1 && target.face==2);
+        ingame_right_click();
+        ingame_right_release();
+        assert(flat_get_block(8,68,z)==BLOCK_PLANKS && g_right_click_delay_timer==4);
+    }
+    assert(g_inventory[0].count==1);
+    for (int z=10; z<=12; ++z) flat_set_block(8,68,z,0);
+    g_game_mode = 1;
     g_inventory[0] = make_stack(ITEM_ENDER_PEARL,2,0);
     assert(!try_throw_item(g_inventory,0) && g_inventory[0].count == 2);
     g_game_mode = 0;
@@ -335,6 +348,108 @@ static void test_end_rails_commands(void) {
     g_mp_connected = 0;
 }
 
+static void test_repair_boundaries(void) {
+    const int ids[] = {0,1,2,3,4,5,6,16,17,18,19,20,21,32,33,34,35,48,49,50,51};
+    for (int i=0; i<ARRAY_COUNT(ids); ++i) {
+        ItemStack s = make_stack(313,1,0), loaded;
+        assert(!item_stack_set_enchant_125(&s,7,1));
+        assert(!item_stack_set_enchant_125(&s,ids[i],0));
+        assert(item_stack_set_enchant_125(&s,ids[i],2));
+        assert(item_stack_has_enchants_125(&s));
+        FILE *f = tmpfile();
+        assert(f);
+        pex_write_item_stack_125(f,&s);
+        rewind(f);
+        assert(pex_read_item_stack_125(f,&loaded,37));
+        fclose(f);
+        assert(item_stack_enchant_level_125(&loaded,ids[i])==2);
+    }
+    flat_set_block(8,90,9,BLOCK_LEAVES);
+    assert(!ladder_orientation(8,90,8,2));
+    flat_set_block(8,90,9,BLOCK_VINE);
+    assert(!ladder_orientation(8,90,8,2));
+    flat_set_block(8,90,9,BLOCK_STONE);
+    assert(ladder_orientation(8,90,8,5)==2);
+    flat_set_block(8,90,9,0);
+    flat_set_block(8,90,8,BLOCK_CHEST);
+    BlockBounds b = block_bounds_for_selection(BLOCK_CHEST,8,90,8);
+    assert(b.x0==8 && b.x1==9 && b.z0==8 && b.z1==9 && b.y0==90 && b.y1==91);
+    assert(flat_player_aabb_collides(9.28f,92.57f,8.5f));
+    assert(flat_player_has_sneak_support(9.29f,92.62f,9.29f));
+    assert(!flat_player_has_sneak_support(9.31f,92.62f,9.31f));
+    flat_set_block(8,89,8,BLOCK_STONE);
+    flat_set_block(8,90,8,BLOCK_SAND);
+    g_player_x = g_player_z = 8.5f;
+    g_player_y = 91.62f;
+    assert(flat_player_aabb_collides(8.6f,g_player_y,8.5f));
+    assert(!player_collision_query(8.6f,g_player_y,8.5f,1));
+    flat_set_block(9,90,8,BLOCK_STONE);
+    assert(player_collision_query(8.8f,g_player_y,8.5f,1));
+    flat_set_block(9,90,8,0);
+    flat_set_block(8,89,8,0);
+    flat_set_block(8,90,8,0);
+}
+
+static void test_survival_modifiers(void) {
+    g_player_x = g_player_z = 8.5f;
+    g_player_y = 100.5f;
+    g_player_on_ground = 1;
+    g_game_mode = g_mp_connected = g_selected_hotbar_slot = 0;
+    memset(g_player_potion_effects,0,sizeof(g_player_potion_effects));
+    ItemStack *held = g_inventory;
+    *held = make_stack(ITEM_PICKAXE_DIAMOND,1,0);
+    ItemStack other = *held;
+    other.enchant_id[0] = 32;
+    assert(stack_same_item(&other,held));
+    assert(item_stack_set_enchant_125(held,32,2));
+    assert(!stack_same_item(&other,held));
+    assert(fabsf(mining_strength_125(BLOCK_STONE,1)-13.f/45)<1e-6f);
+    g_player_potion_effects[PEX_POTION_HASTE].duration = 20;
+    g_player_potion_effects[PEX_POTION_MINING_FATIGUE].duration = 20;
+    float rate = 13.f*1.2f*.8f/45;
+    assert(fabsf(mining_strength_125(BLOCK_STONE,1)-rate)<1e-6f);
+    g_player_on_ground = 0;
+    flat_set_block_raw(8,100,8,BLOCK_WATER);
+    stack_clear(&g_armor_inventory[3]);
+    assert(fabsf(mining_strength_125(BLOCK_STONE,1)-rate/25)<1e-6f);
+    g_armor_inventory[3] = make_stack(310,1,0);
+    assert(item_stack_set_enchant_125(&g_armor_inventory[3],6,1));
+    assert(fabsf(mining_strength_125(BLOCK_STONE,1)-rate/5)<1e-6f);
+    flat_set_block_raw(8,100,8,0);
+    assert(held_damage_vs_mob()==5);
+    g_player_potion_effects[PEX_POTION_STRENGTH].duration = 20;
+    g_player_potion_effects[PEX_POTION_STRENGTH].amplifier = 2;
+    assert(held_damage_vs_mob()==17);
+    g_player_potion_effects[PEX_POTION_WEAKNESS].duration = 20;
+    g_player_potion_effects[PEX_POTION_WEAKNESS].amplifier = 2;
+    assert(held_damage_vs_mob()==9);
+
+    flat_set_block(8,99,8,BLOCK_STONE);
+    FlatDirectMeshBuilder mesh;
+    flat_direct_begin(&mesh);
+    emit_fire_125(8,100,8);
+    flat_direct_end();
+    assert(mesh.vcount==32);
+    flat_direct_free_builder(&mesh);
+    flat_set_block(8,99,8,0);
+    flat_set_block(8,100,8,BLOCK_FIRE);
+    unsupported_block_neighbor_cleanup(8,99,8);
+    assert(!flat_get_block(8,100,8));
+    flat_set_block(8,100,8,BLOCK_LADDER);
+    flat_set_meta_raw(8,100,8,2);
+    unsupported_block_neighbor_cleanup(8,100,9);
+    assert(!flat_get_block(8,100,8));
+    g_player_fire_ticks = 100;
+    g_player_dead = 0;
+    g_player_xp_level = 10;
+    memset(g_xp_orbs,0,sizeof(g_xp_orbs));
+    player_die("lava");
+    player_die("lava");
+    int total = 0;
+    for (int i=0; i<MAX_XP_ORBS; ++i) if (g_xp_orbs[i].active) total += g_xp_orbs[i].value;
+    assert(g_player_dead && !g_player_fire_ticks && total==70);
+}
+
 int main(void) {
     char dir[] = "/tmp/pex-gameplay-XXXXXX";
     assert(mkdtemp(dir) && !chdir(dir));
@@ -375,6 +490,7 @@ int main(void) {
     g_flat_world_chunk_generated[cz][cx] = 1;
     g_flat_chunk_world_cx[cz][cx] = g_flat_chunk_world_cz[cz][cx] = 0;
     assert(flat_chunk_generated_at_block(5, 5));
+    test_repair_boundaries();
     test_selection_and_items();
 
     restart_hand_swing();
@@ -792,6 +908,7 @@ int main(void) {
     memset(g_projectiles,0,sizeof(g_projectiles));
     assert(pex_spawn_projectile_with_speed(FLAT_PROJECTILE_ARROW,0,3,2,1));
     assert(g_projectiles[0].arrow_knockback==2);
+    test_survival_modifiers();
     const char *assets = getenv("PEX_TEST_ASSETS");
     if (assets) {
         snprintf(g_mc_dir, sizeof(g_mc_dir), "%s", assets);

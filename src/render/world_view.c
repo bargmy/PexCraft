@@ -1446,19 +1446,24 @@ static void update_liquid_texture_animation(void) {
     fire_atlas = tex_terrain.rgba;
     for (int f = 0; steps && f < 2; ++f) {
         for (int step = 0; step < steps; ++step) {
-            /* Carry heat mostly straight up. Small lateral diffusion and
-               intermittent embers preserve distinct tongues of flame. */
+            float next[20][16];
             for (int y = 0; y < 19; ++y) {
-                const float *row = heat[f][y+1];
                 for (int x = 0; x < 16; ++x) {
-                    float sides = row[(x+15)&15] + row[(x+1)&15];
-                    heat[f][y][x] = row[x]*0.82f + sides*0.04f + heat[f][y][x]*0.045f;
+                    float sum = heat[f][y+1][x] * 18.f;
+                    for (int dx = -1; dx <= 1; ++dx) {
+                        if (x+dx < 0 || x+dx >= 16) continue;
+                        sum += heat[f][y][x+dx] + heat[f][y+1][x+dx];
+                    }
+                    next[y][x] = sum / (24.f * 1.0600001f);
                 }
             }
             for (int x = 0; x < 16; ++x) {
                 float ember = fire_noise_125();
-                heat[f][19][x] = 0.2f + 2.2f*ember*ember*ember;
+                ember *= fire_noise_125();
+                ember *= fire_noise_125();
+                next[19][x] = ember*4.f + fire_noise_125()*.1f + .2f;
             }
+            memcpy(heat[f], next, sizeof(next));
         }
         for (int i = 0; i < 256; ++i) {
             float t = fminf(1.f,heat[f][i/16][i%16] * 1.8f);
@@ -4824,6 +4829,47 @@ static int cross_plant_tile_for_block_meta(int id, int meta) {
 }
 static int cross_plant_tile_for_block(int id) { return cross_plant_tile_for_block_meta(id, 0); }
 
+/* Each sheet spans the block along one axis and leans along the other. */
+static void fire_sheet(float x, float y, float z, int along_z, float base, float tip, int tile) {
+    float u0,v0,u1,v1;
+    terrain_tile_uv(tile,&u0,&v0,&u1,&v1);
+    float bx = x + (along_z ? base : 0), bz = z + (along_z ? 0 : base);
+    float tx = x + (along_z ? tip : 0), tz = z + (along_z ? 0 : tip);
+    world_tex_vertex(tx,y+1.4f,tz,u0,v0);
+    world_tex_vertex(tx+!along_z,y+1.4f,tz+along_z,u1,v0);
+    world_tex_vertex(bx+!along_z,y,bz+along_z,u1,v1);
+    world_tex_vertex(bx,y,bz,u0,v1);
+}
+
+static void emit_fire_125(int x, int y, int z) {
+    world_set_shade(1.f);
+    if (fire_ground_125(x,y,z)) {
+        for (int axis = 0; axis < 2; ++axis) {
+            int inner = axis ? 31 : 47, outer = axis ? 47 : 31;
+            fire_sheet(x,y,z,axis,.7f,.2f,inner);
+            fire_sheet(x,y,z,axis,.3f,.8f,inner);
+            fire_sheet(x,y,z,axis,0,.1f,outer);
+            fire_sheet(x,y,z,axis,1,.9f,outer);
+        }
+        return;
+    }
+    int tile = ((x+y+z)&1) ? 47 : 31;
+    if (fire_fuel_125(flat_get_block(x-1,y,z))) fire_sheet(x,y-.0625f,z,1,0,.2f,tile);
+    if (fire_fuel_125(flat_get_block(x+1,y,z))) fire_sheet(x,y-.0625f,z,1,1,.8f,tile);
+    if (fire_fuel_125(flat_get_block(x,y,z-1))) fire_sheet(x,y-.0625f,z,0,0,.2f,tile);
+    if (fire_fuel_125(flat_get_block(x,y,z+1))) fire_sheet(x,y-.0625f,z,0,1,.8f,tile);
+    if (fire_fuel_125(flat_get_block(x,y+1,z))) {
+        for (int side=0; side<2; ++side) {
+            float u0,v0,u1,v1;
+            terrain_tile_uv(31+16*side,&u0,&v0,&u1,&v1);
+            world_tex_vertex(x,y+1,z+side,u0,v1);
+            world_tex_vertex(x+1,y+1,z+side,u1,v1);
+            world_tex_vertex(x+1,y+.8f,z+1-side,u1,v0);
+            world_tex_vertex(x,y+.8f,z+1-side,u0,v0);
+        }
+    }
+}
+
 static void emit_cross_plant_block_float(int id, float x, float y, float z) {
     int bx = (int)floorf(x);
     int by = (int)floorf(y);
@@ -4833,6 +4879,7 @@ static void emit_cross_plant_block_float(int id, float x, float y, float z) {
     g_world_light_y = by;
     g_world_light_z = bz;
 
+    if (id == BLOCK_FIRE) { emit_fire_125(bx,by,bz); return; }
     float u0, v0, u1, v1;
     int plant_meta = flat_get_meta(bx, by, bz);
     terrain_tile_uv(cross_plant_tile_for_block_meta(id, plant_meta), &u0, &v0, &u1, &v1);
@@ -6146,8 +6193,8 @@ static void draw_block_item_model(int id, float x, float y, float z) {
 
 
 static void entity_texture_uv(Texture *tex, int px, int py, float *u, float *v) {
-    float tw = tex && tex->w ? (float)tex->w : 64.0f;
-    float th = tex && tex->h ? (float)tex->h : 32.0f;
+    float tw = tex == &tex_large_chest_entity ? 128.f : 64.f;
+    float th = 64.f;
     *u = (float)px / tw;
     *v = (float)py / th;
 }
@@ -6305,6 +6352,40 @@ static void draw_connected_chest_span(float x0, float y0, float z0, float x1, fl
     draw_chest_block(x0 - 1.0f / 16.0f, y0, z0 - 1.0f / 16.0f);
 }
 
+/* The terrain mesh batches one atlas. Draw registered chests separately
+   so both halves share one lid and one centered latch. */
+static Texture *world_chest_texture(int x, int y, int z, int east, int south) {
+    Texture *tex = east || south ? &tex_large_chest_entity : &tex_chest_entity;
+    return tex->id && chest_find_tile(x,y,z) >= 0 ? tex : NULL;
+}
+
+static void draw_world_chests(void) {
+    glDisable(GL_CULL_FACE);
+    for (int i = 0; i < MAX_CHEST_TILES; ++i) {
+        ChestTile *ct = &g_chest_tiles[i];
+        if (!ct->active) continue;
+        int x = ct->x, y = ct->y, z = ct->z;
+        if (flat_get_block(x,y,z) != BLOCK_CHEST ||
+            flat_get_block(x-1,y,z) == BLOCK_CHEST ||
+            flat_get_block(x,y,z-1) == BLOCK_CHEST) continue;
+        int east = flat_get_block(x+1,y,z) == BLOCK_CHEST;
+        int south = flat_get_block(x,y,z+1) == BLOCK_CHEST;
+        Texture *tex = east || south ? &tex_large_chest_entity : &tex_chest_entity;
+        if (!tex->id) continue;
+        int meta = flat_get_meta(x,y,z);
+        float angle = south ? (meta == 4 ? -90.f : 90.f) :
+                      !east && meta == 4 ? -90.f : !east && meta == 5 ? 90.f :
+                      meta == 2 ? 180.f : 0.f;
+        float half = (east || south ? 15.f : 7.f) / 16.f;
+        entity_item_light_prepare(x+.5f,y+.5f,z+.5f);
+        glPushMatrix();
+        glTranslatef(x+.5f+east*.5f,y,z+.5f+south*.5f);
+        glRotatef(angle,0,1,0);
+        draw_entity_chest_model(tex,-half,0,-7.f/16.f,half,7.f/16.f,east || south,1);
+        glPopMatrix();
+    }
+}
+
 static void draw_connected_chest_block(int x, int y, int z) {
     /* Render double chests once, as one connected model, and never stretch a single
        terrain tile across the whole pair.  Each half gets its own 16x16 tile span. */
@@ -6312,7 +6393,7 @@ static void draw_connected_chest_block(int x, int y, int z) {
     int west = flat_get_block(x - 1, y, z) == BLOCK_CHEST;
     int south = flat_get_block(x, y, z + 1) == BLOCK_CHEST;
     int north = flat_get_block(x, y, z - 1) == BLOCK_CHEST;
-    if (west || north) return;
+    if (west || north || world_chest_texture(x,y,z,east,south)) return;
 
     float inset = 1.0f / 16.0f;
     float x0 = (float)x + inset, x1 = (float)x + 1.0f - inset;
@@ -10430,9 +10511,9 @@ static int overlay_tile_for_block(int id) {
 }
 
 static void draw_player_fire_overlay_125(void) {
-    if (g_player_fire_ticks <= 0 || !tex_terrain.id) return;
+    if (g_player_dead || g_player_fire_ticks <= 0 || !tex_terrain.id) return;
     glDisable(GL_FOG);
-    setup_gui_projection();
+    setup_player_projection(1);
     glDisable(GL_DEPTH_TEST);
     glEnable(GL_TEXTURE_2D);
     glBindTexture(GL_TEXTURE_2D, tex_terrain.id);
@@ -10445,14 +10526,13 @@ static void draw_player_fire_overlay_125(void) {
         terrain_tile_uv(tile, &u0, &v0, &u1, &v1);
         float dir = (float)(side * 2 - 1);
         glPushMatrix();
-        glTranslatef((float)g_gui_w * 0.5f - dir * (float)g_gui_w * 0.24f,
-                     (float)g_gui_h * 0.2f, 0.0f);
+        glTranslatef(-dir * .24f, -.3f, 0.f);
         glRotatef(dir * 10.0f, 0.0f, 1.0f, 0.0f);
         glBegin(GL_QUADS);
-        glTexCoord2f(u1, v1); glVertex3f(-(float)g_gui_w * 0.5f, -(float)g_gui_h * 0.5f, -0.5f);
-        glTexCoord2f(u0, v1); glVertex3f( (float)g_gui_w * 0.5f, -(float)g_gui_h * 0.5f, -0.5f);
-        glTexCoord2f(u0, v0); glVertex3f( (float)g_gui_w * 0.5f,  (float)g_gui_h * 0.5f, -0.5f);
-        glTexCoord2f(u1, v0); glVertex3f(-(float)g_gui_w * 0.5f,  (float)g_gui_h * 0.5f, -0.5f);
+        glTexCoord2f(u1, v1); glVertex3f(-0.5f, -0.5f, -0.5f);
+        glTexCoord2f(u0, v1); glVertex3f( 0.5f, -0.5f, -0.5f);
+        glTexCoord2f(u0, v0); glVertex3f( 0.5f,  0.5f, -0.5f);
+        glTexCoord2f(u1, v0); glVertex3f(-0.5f,  0.5f, -0.5f);
         glEnd();
         glPopMatrix();
     }
@@ -11044,6 +11124,7 @@ static void draw_flat_test_world(void) {
 #endif
     glEnable(GL_TEXTURE_2D);
     glBindTexture(GL_TEXTURE_2D, tex_terrain.id);
+    draw_world_chests();
     draw_dropped_items();
     draw_pickup_fx_items();
     draw_dig_particles(g_frame_partial);

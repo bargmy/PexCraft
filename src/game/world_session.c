@@ -7,6 +7,7 @@
 #define PEX_SAVE_ZLIB_CHUNK_DELTAS 0
 #endif
 
+static void pex_spawn_xp_orb(float x, float y, float z, int value);
 static void flat_generate_chunk_base(int cx, int cz, unsigned char *out, int world_type, long long seed, TerrainProvider *reuse_tp);
 #ifndef FLAT_CHUNK_BLOCK_COUNT
 #define FLAT_CHUNK_BLOCK_COUNT (FLAT_RENDER_CHUNK * FLAT_RENDER_CHUNK * FLAT_WORLD_HEIGHT)
@@ -32,7 +33,7 @@ static int pex_read_item_stack_125(FILE *f, ItemStack *s, int save_version) {
         for (int i = 0; i < PEX_ITEMSTACK_ENCHANT_MAX; ++i) if (fread(&s->enchant_id[i], sizeof(int), 1, f) != 1) return 0;
         for (int i = 0; i < PEX_ITEMSTACK_ENCHANT_MAX; ++i) if (fread(&s->enchant_level[i], sizeof(int), 1, f) != 1) return 0;
         for (int i = 0; i < PEX_ITEMSTACK_ENCHANT_MAX; ++i) {
-            if (s->enchant_id[i] <= 0 || s->enchant_level[i] <= 0) { s->enchant_id[i] = 0; s->enchant_level[i] = 0; }
+            if (!valid_enchantment_id(s->enchant_id[i]) || s->enchant_level[i] <= 0) { s->enchant_id[i] = 0; s->enchant_level[i] = 0; }
             if (s->enchant_level[i] > 10) s->enchant_level[i] = 10;
         }
     }
@@ -395,6 +396,7 @@ static void pex_save_snapshot_free(PexSaveSnapshot *ss) {
         free(ss->chunks[i].blocks);
         free(ss->chunks[i].meta);
     }
+    free(ss->pending_drops);
     free(ss);
 }
 
@@ -472,6 +474,13 @@ static PexSaveSnapshot *pex_save_snapshot_metadata(int write_world_state) {
     memcpy(ss->chest_tiles, g_chest_tiles, sizeof(g_chest_tiles));
     memcpy(ss->furnace_tiles, g_furnace_tiles, sizeof(g_furnace_tiles));
     memcpy(ss->drops, g_drops, sizeof(g_drops));
+    if (write_world_state && g_pending_drop_count) {
+        size_t bytes = sizeof(*g_pending_drops)*g_pending_drop_count;
+        ss->pending_drops = (FlatDroppedItem*)malloc(bytes);
+        if (!ss->pending_drops) { pex_save_snapshot_free(ss); return NULL; }
+        memcpy(ss->pending_drops,g_pending_drops,bytes);
+        ss->pending_drop_count = g_pending_drop_count;
+    }
     memcpy(ss->xp_orbs, g_xp_orbs, sizeof(g_xp_orbs));
     memcpy(ss->projectiles, g_projectiles, sizeof(g_projectiles));
     memcpy(ss->vehicles, g_vehicles, sizeof(g_vehicles));
@@ -750,7 +759,7 @@ static int save_snapshot_world_state(PexSaveSnapshot *ss) {
     if (!f) { pex_logf("save world-state failed open path=%s", tmp); return 0; }
 
     char magic[8] = {'L','E','V','E','L','S','T','1'};
-    int version = 37;
+    int version = ss->pending_drop_count ? 38 : 37;
     int w = FLAT_WORLD_SIZE;
     int h = FLAT_WORLD_HEIGHT;
     int y_min = FLAT_WORLD_Y_MIN;
@@ -836,13 +845,13 @@ static int save_snapshot_world_state(PexSaveSnapshot *ss) {
         }
     }
 
-    int drop_count = 0;
+    int drop_count = ss->pending_drop_count;
     for (int i = 0; i < MAX_DROP_ENTITIES; i++) {
         if (ss->drops[i].active && ss->drops[i].stack.id > 0 && ss->drops[i].stack.count > 0) drop_count++;
     }
     fwrite(&drop_count, sizeof(drop_count), 1, f);
-    for (int i = 0; i < MAX_DROP_ENTITIES; i++) {
-        FlatDroppedItem *e = &ss->drops[i];
+    for (int i = 0; i < MAX_DROP_ENTITIES + ss->pending_drop_count; i++) {
+        FlatDroppedItem *e = i < MAX_DROP_ENTITIES ? &ss->drops[i] : &ss->pending_drops[i-MAX_DROP_ENTITIES];
         if (!e->active || e->stack.id <= 0 || e->stack.count <= 0) continue;
         pex_write_item_stack_125(f, &e->stack);
         fwrite(&e->x, sizeof(float), 1, f);
@@ -1110,7 +1119,7 @@ static int load_current_world_state(void) {
     }
 
     int ok_magic =
-        (memcmp(magic, "LEVELST1", 8) == 0 && version >= 13 && version <= 37) ||
+        (memcmp(magic, "LEVELST1", 8) == 0 && version >= 13 && version <= 38) ||
         (memcmp(magic, "PXCFLAT4", 8) == 0 && version == 4) ||
         (memcmp(magic, "PXCFLAT6", 8) == 0 && version == 6) ||
         (memcmp(magic, "PXCFLAT7", 8) == 0 && version == 7) ||
@@ -1352,13 +1361,14 @@ static int load_current_world_state(void) {
     }
 
     memset(g_drops, 0, sizeof(g_drops));
+    g_pending_drop_count = 0;
     if (version >= 6) {
         int drop_count = 0;
         if (fread(&drop_count, sizeof(drop_count), 1, f) == 1) {
             if (drop_count < 0) drop_count = 0;
-            if (drop_count > MAX_DROP_ENTITIES) drop_count = MAX_DROP_ENTITIES;
+            if (!reserve_pending_drops(drop_count-MAX_DROP_ENTITIES)) { fclose(f); return 0; }
             for (int i = 0; i < drop_count; i++) {
-                FlatDroppedItem *e = &g_drops[i];
+                FlatDroppedItem *e = i < MAX_DROP_ENTITIES ? &g_drops[i] : &g_pending_drops[g_pending_drop_count];
                 memset(e, 0, sizeof(*e));
                 if (!pex_read_item_stack_125(f, &e->stack, version) ||
                     fread(&e->x, sizeof(float), 1, f) != 1 ||
@@ -1375,6 +1385,7 @@ static int load_current_world_state(void) {
                     break;
                 }
                 if (e->stack.id > 0 && e->stack.count > 0) {
+                    if (i >= MAX_DROP_ENTITIES) ++g_pending_drop_count;
                     e->active = 1;
                     e->prev_x = e->x;
                     e->prev_y = e->y;
@@ -1389,9 +1400,12 @@ static int load_current_world_state(void) {
         int orb_count = 0;
         if (fread(&orb_count, sizeof(orb_count), 1, f) != 1) { fclose(f); return 0; }
         if (orb_count < 0) orb_count = 0;
-        if (orb_count > MAX_XP_ORBS) orb_count = MAX_XP_ORBS;
+        /* A desktop save can contain more orbs than the handheld pool.
+           Consume every record so the next section stays aligned. */
+        if (orb_count > 512) { fclose(f); return 0; }
         for (int i = 0; i < orb_count; ++i) {
-            FlatXPOrb *o = &g_xp_orbs[i];
+            FlatXPOrb extra;
+            FlatXPOrb *o = i < MAX_XP_ORBS ? &g_xp_orbs[i] : &extra;
             memset(o, 0, sizeof(*o));
             if (fread(&o->value, sizeof(int), 1, f) != 1 ||
                 fread(&o->x, sizeof(float), 1, f) != 1 || fread(&o->y, sizeof(float), 1, f) != 1 || fread(&o->z, sizeof(float), 1, f) != 1 ||
@@ -1401,6 +1415,10 @@ static int load_current_world_state(void) {
                 fclose(f); return 0;
             }
             if (o->value > 0 && o->age < 6000) {
+                if (i >= MAX_XP_ORBS) {
+                    pex_spawn_xp_orb(o->x, o->y, o->z, o->value);
+                    continue;
+                }
                 o->active = 1; o->prev_x = o->x; o->prev_y = o->y; o->prev_z = o->z;
                 if (o->health <= 0) o->health = 5;
             }
@@ -1504,6 +1522,7 @@ static int load_current_world_state(void) {
     if (version < 11) { g_flat_world_origin_x = -(FLAT_WORLD_SIZE / 2); g_flat_world_origin_z = -(FLAT_WORLD_SIZE / 2); }
     if (g_selected_hotbar_slot < 0 || g_selected_hotbar_slot > 8) g_selected_hotbar_slot = 0;
     if (g_player_health <= 0) g_player_dead = 1;
+    if (g_player_dead) g_player_fire_ticks = 0;
     g_player_prev_x = g_player_x;
     g_player_prev_y = g_player_y;
     g_player_prev_z = g_player_z;
@@ -1730,6 +1749,7 @@ static void world_quit_clear_session_state(void) {
     g_save_dirty = 0;
     g_save_message_ticks = 0;
     g_player_dead = 0;
+    g_player_fire_ticks = 0;
     g_player_motion_x = g_player_motion_y = g_player_motion_z = 0.0f;
     reset_player_damage_visuals();
 }

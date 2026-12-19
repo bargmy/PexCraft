@@ -392,7 +392,7 @@ static void dimension_teleport_player(int target_dim) {
     /* Save current world state before switching */
     save_world_state_sync();
 
-    /* Calculate target coordinates */
+    int returning_from_end = target_dim == PEX_DIM_OVERWORLD && g_current_dimension == PEX_DIM_END;
     float nx = g_player_x, ny = g_player_y, nz = g_player_z;
 
     if (target_dim == PEX_DIM_NETHER) {
@@ -412,11 +412,10 @@ static void dimension_teleport_player(int target_dim) {
         nx = 0.5f;
         ny = 66.0f; /* one block above the platform at y=64 */
         nz = 0.5f;
-    } else if (target_dim == PEX_DIM_OVERWORLD && g_current_dimension == PEX_DIM_END) {
+    } else if (returning_from_end) {
         /* End -> Overworld: return to original overworld spawn */
-        nx = g_player_x;
-        ny = g_player_y;
-        nz = g_player_z;
+        nx = nz = 0.5f;
+        ny = 65.62f;
     }
 
     /* Switch dimension */
@@ -448,7 +447,9 @@ static void dimension_teleport_player(int target_dim) {
     }
 
     /* For Nether/Overworld transitions: find or create the destination portal. */
-    if (target_dim == PEX_DIM_NETHER || target_dim == PEX_DIM_OVERWORLD) {
+    if (returning_from_end) {
+        reset_flat_player_spawn();
+    } else if (target_dim == PEX_DIM_NETHER || target_dim == PEX_DIM_OVERWORLD) {
         PexPortalPlacement dest;
         if (dimension_find_nether_portal(nx, ny, nz, &dest)) {
             dimension_apply_portal_destination(&dest);

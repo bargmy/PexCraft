@@ -306,6 +306,16 @@ static const char *pex_damage_source_death_reason(const PexDamageSource *source)
     }
 }
 
+static void drop_player_experience(void) {
+    int points = g_player_xp_level >= 15 ? 100 : g_player_xp_level * 7;
+    player_xp_reset();
+    while (points > 0) {
+        int value = pex_xp_orb_split_value(points);
+        pex_spawn_xp_orb(g_player_x,g_player_y-1.62f,g_player_z,value);
+        points -= value;
+    }
+}
+
 static void player_die(const char *reason) {
     if (g_player_dead) return;
     cancel_bow_use();
@@ -313,6 +323,7 @@ static void player_die(const char *reason) {
     cancel_food_use();
     g_right_use_button_down = 0;
     g_player_dead = 1;
+    g_player_fire_ticks = 0;
     pex_stats_add_general(PEX_STAT_DEATHS, 1);
     g_player_death_time = 0;
     if (g_player_health > 0) player_health_set_hearts(0);
@@ -325,7 +336,10 @@ static void player_die(const char *reason) {
     g_sprint_toggle_timer = 0;
     g_prev_sprint_forward = 0;
     passive_mobs_on_player_death_125();
-    if (!g_mp_connected) inventory_drop_death_items();
+    if (!g_mp_connected) {
+        inventory_drop_death_items();
+        drop_player_experience();
+    }
     if (g_mp_connected) {
         pex_net_send_player_state();
         pex_net_send_player_action(PEX_ACTION_DIED, 0, 0, 0, 0, death_reason_code_from_text(reason));
@@ -497,13 +511,13 @@ static void player_respawn(void) {
         return;
     }
     g_player_dead = 0;
+    g_player_fire_ticks = 0;
     g_player_death_time = 0;
     player_health_set_silent(20);
     player_food_reset();
     g_player_air = 300;
     player_xp_reset();
-    memset(g_armor_inventory, 0, sizeof(g_armor_inventory));
-    g_player_armor = 0;
+    armor_sync_player_armor();
     g_player_damage_remainder = 0;
     g_hearts_life = 0;
     g_player_hurt_time = 0;
@@ -539,14 +553,14 @@ static void move_player_vertical_local(void) {
     g_player_on_ground = g_player_server_on_ground = 0;
     for (int i = 1; i <= steps; ++i) {
         float target = start + dy * ((float)i / steps);
-        if (!flat_player_aabb_collides(g_player_x, target, g_player_z)) {
+        if (!player_collision_query(g_player_x, target, g_player_z, 1)) {
             g_player_y = target;
             continue;
         }
         float free_y = g_player_y, blocked_y = target;
         for (int j = 0; j < 12 && fabsf(blocked_y - free_y) > 0.0002f; ++j) {
             float mid = (free_y + blocked_y) * 0.5f;
-            if (flat_player_aabb_collides(g_player_x, mid, g_player_z)) blocked_y = mid;
+            if (player_collision_query(g_player_x, mid, g_player_z, 1)) blocked_y = mid;
             else free_y = mid;
         }
         /* The body collision box is inset by 0.001 at both ends. */
@@ -556,7 +570,7 @@ static void move_player_vertical_local(void) {
         g_player_on_ground = g_player_server_on_ground = dy < 0;
         return;
     }
-    if (dy <= 0 && flat_player_aabb_collides(g_player_x, g_player_y - 0.002f, g_player_z))
+    if (dy <= 0 && player_collision_query(g_player_x, g_player_y - 0.002f, g_player_z, 1))
         g_player_on_ground = g_player_server_on_ground = 1;
 }
 
@@ -1151,11 +1165,13 @@ static void ingame_tick(void) {
         if (g_player_fire_ticks > 0) {
             if ((g_player_fire_ticks % 20) == 0)
                 (void)player_attack_entity_from(pex_damage_source_simple(PEX_DAMAGE_ON_FIRE), 1);
+            if (g_player_dead) return;
             --g_player_fire_ticks;
         }
         if (flat_get_block((int)floorf(g_player_x), (int)floorf(g_player_y - 0.9f), (int)floorf(g_player_z)) == BLOCK_FIRE) {
             if (g_player_fire_ticks < 160) g_player_fire_ticks = 160;
             (void)player_attack_entity_from(pex_damage_source_simple(PEX_DAMAGE_IN_FIRE), 1);
+            if (g_player_dead) return;
         }
     }
     int in_ladder = flat_player_in_ladder();
@@ -1164,6 +1180,7 @@ static void ingame_tick(void) {
         if (in_water && !g_creative_flying) player_fluid_contact(1, 1);
         if (in_lava && !g_mp_connected) {
             (void)player_attack_entity_from(pex_damage_source_simple(PEX_DAMAGE_LAVA), 4);
+            if (g_player_dead) return;
             if (g_player_fire_ticks < 300) g_player_fire_ticks = 300;
         }
     }
@@ -1391,7 +1408,7 @@ static void ingame_tick(void) {
     }
 
     if (g_mp_join_backend != PEX_MP_JOIN_BACKEND_JAVA_PROTOCOL_47JE &&
-        !g_creative_flying && input_active && sneaking && flat_player_has_sneak_support(g_player_x, g_player_y, g_player_z)) {
+        !g_creative_flying && input_active && sneaking && g_player_on_ground) {
         const float step = 0.05f;
         while (fabsf(g_player_motion_x) > 0.00001f &&
                !flat_player_has_sneak_support(g_player_x + g_player_motion_x, g_player_y, g_player_z)) {
@@ -1402,6 +1419,11 @@ static void ingame_tick(void) {
                !flat_player_has_sneak_support(g_player_x, g_player_y, g_player_z + g_player_motion_z)) {
             if (fabsf(g_player_motion_z) <= step) g_player_motion_z = 0.0f;
             else g_player_motion_z += (g_player_motion_z > 0.0f) ? -step : step;
+        }
+        while (g_player_motion_x && g_player_motion_z &&
+               !flat_player_has_sneak_support(g_player_x+g_player_motion_x,g_player_y,g_player_z+g_player_motion_z)) {
+            g_player_motion_x -= copysignf(fminf(step,fabsf(g_player_motion_x)),g_player_motion_x);
+            g_player_motion_z -= copysignf(fminf(step,fabsf(g_player_motion_z)),g_player_motion_z);
         }
     }
 
@@ -1439,10 +1461,10 @@ static void ingame_tick(void) {
         float step_base_y = g_player_y;
 
         float old_x = g_player_x;
-        g_player_x += g_player_motion_x;
-        if (flat_player_aabb_collides(g_player_x, g_player_y, g_player_z)) {
-            float try_x = g_player_x;
-            g_player_x = old_x;
+        float try_x = old_x + g_player_motion_x;
+        if (!player_collision_query(try_x, g_player_y, g_player_z, 1)) {
+            g_player_x = try_x;
+        } else {
             if (!flat_player_try_step_move(try_x, step_base_y, g_player_z)) {
                 g_player_motion_x = 0.0f;
                 liquid_horizontal_collision = 1;
@@ -1451,10 +1473,10 @@ static void ingame_tick(void) {
         }
 
         float old_z = g_player_z;
-        g_player_z += g_player_motion_z;
-        if (flat_player_aabb_collides(g_player_x, g_player_y, g_player_z)) {
-            float try_z = g_player_z;
-            g_player_z = old_z;
+        float try_z = old_z + g_player_motion_z;
+        if (!player_collision_query(g_player_x, g_player_y, try_z, 1)) {
+            g_player_z = try_z;
+        } else {
             if (!flat_player_try_step_move(g_player_x, step_base_y, try_z)) {
                 g_player_motion_z = 0.0f;
                 liquid_horizontal_collision = 1;

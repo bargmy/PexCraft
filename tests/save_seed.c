@@ -10,6 +10,68 @@ static void check_seed(const char *text, int64_t expected) {
     assert(g_pending_seed_set && g_pending_world_seed == expected);
 }
 
+static void check_death_save(void) {
+    const int levels[] = {0, 1, 10, 14, 15};
+    const int rewards[] = {0, 7, 70, 98, 100};
+    for (int t = 0; t < 5; ++t) {
+        memset(g_xp_orbs, 0, sizeof(g_xp_orbs));
+        for (int i = 0; i < MAX_XP_ORBS; ++i) pex_spawn_xp_orb(0, 80, 0, 1);
+        g_player_xp_level = levels[t];
+        drop_player_experience();
+        drop_player_experience();
+        int total = 0;
+        for (int i = 0; i < MAX_XP_ORBS; ++i) total += g_xp_orbs[i].value;
+        assert(!g_player_xp_level && total == MAX_XP_ORBS + rewards[t]);
+    }
+    for (int room = 0; room <= 3; ++room) {
+        memset(g_drops, 0, sizeof(g_drops));
+        for (int i = 0; i < MAX_DROP_ENTITIES - room; ++i) {
+            g_drops[i].active = 1;
+            g_drops[i].stack = make_stack(1, 64, 0);
+            g_drops[i].health = 5;
+        }
+        g_inventory[0] = make_stack(264, 64, 0);
+        g_armor_inventory[0] = make_stack(313, 1, 0);
+        assert(item_stack_set_enchant_125(&g_armor_inventory[0], 0, 3));
+        assert(item_stack_set_enchant_125(&g_armor_inventory[0], 2, 1));
+        g_carried_stack = make_stack(265, 7, 0);
+        g_craft_grid[0] = make_stack(266, 4, 0);
+        g_workbench_grid[8] = make_stack(4, 3, 0);
+        inventory_drop_death_items();
+        inventory_drop_death_items();
+        assert(g_pending_drop_count == 5 - room);
+        assert(stack_empty(g_inventory) && stack_empty(g_armor_inventory) &&
+               stack_empty(&g_carried_stack) && stack_empty(g_craft_grid) && stack_empty(g_workbench_grid+8));
+        g_player_dead = 1;
+        g_player_fire_ticks = 100; /* Simulate an older save made while burning. */
+        save_world_state_sync();
+        g_pending_drop_count = 0;
+        memset(g_xp_orbs, 0, sizeof(g_xp_orbs));
+        assert(load_current_world_state() && g_player_dead && !g_player_fire_ticks);
+        assert(g_pending_drop_count == 5 - room);
+        int xp = 0;
+        for (int i = 0; i < MAX_XP_ORBS; ++i) if (g_xp_orbs[i].active) xp += g_xp_orbs[i].value;
+        assert(xp == MAX_XP_ORBS + 100);
+        g_player_fire_ticks = 10;
+        player_respawn();
+        assert(!g_player_dead && !g_player_fire_ticks);
+        for (int i = 0; i < MAX_DROP_ENTITIES - room; ++i) {
+            assert(g_drops[i].active && g_drops[i].stack.id == 1 && g_drops[i].stack.count == 64);
+            g_drops[i].active = 0;
+        }
+        activate_pending_drops();
+        assert(!g_pending_drop_count);
+        int counts[314] = {0};
+        for (int i = 0; i < MAX_DROP_ENTITIES; ++i) if (g_drops[i].active) {
+            ItemStack *s = &g_drops[i].stack;
+            assert(s->id > 0 && s->id < 314);
+            counts[s->id] += s->count;
+            if (s->id == 313) assert(item_stack_enchant_level_125(s,0) == 3 && item_stack_enchant_level_125(s,2) == 1);
+        }
+        assert(counts[264]==64 && counts[313]==1 && counts[265]==7 && counts[266]==4 && counts[4]==3);
+    }
+}
+
 int main(void) {
     char dir[] = "/tmp/pexcraft-test-XXXXXX";
     assert(mkdtemp(dir) && chdir(dir) == 0);
@@ -66,6 +128,9 @@ int main(void) {
     assert(file_exists("world/level.dat_old"));
     scan_world_saves();
     assert(!strcmp(g_world_saves[0].display_name, "Renamed"));
+    check_death_save();
+    g_player_health = 17;
+    save_world_state_sync();
     assert(!write_gzip_store("/dev/full", (const unsigned char *)"test", 4));
     assert(symlink("/dev/full", "world/level.dat_new") == 0);
     g_player_health = 3;

@@ -1,16 +1,16 @@
 # PexCraft gameplay repair plan
 
-Baseline [gameplay audit](gameplay-audit-26dbd07.md) at 26dbd07 and [297 mining differences](mining-differences.csv). All phases are open. Start with phase 1 after compaction. Keep Java 1.2.5 as the comparison baseline. Use the supplied later builds only as secondary evidence. Keep PexCraft extensions separate from release behavior.
+Baseline [gameplay audit](gameplay-audit-26dbd07.md) at 26dbd07 and [297 mining differences](mining-differences.csv). The checklist tracks remaining coverage. See the verification notes below for partial results. Keep Java 1.2.5 as the comparison baseline. Use the supplied later builds only as secondary evidence. Keep PexCraft extensions separate from release behavior.
 
 ## 1. Prevent item and enchantment loss
 
-- [ ] In tests/gameplay.c reproduce death with zero, one and several free drop slots. Include mixed inventory, armor, cursor and crafting inputs, full stacks and distinct enchantments. Count all items before death, after respawn and after a save/reload.
+- [x] In tests/save_seed.c reproduce death with zero, one and several free drop slots. Include mixed inventory, armor, cursor and crafting inputs, full stacks and distinct enchantments. Count all items before death, after respawn and after a save/reload.
 - [ ] Trace inventory_drop_death_items and other callers that ignore spawn_item_stack failure. Preserve overflow across saves until it can spawn. Never discard an unrelated drop to free space. Cover repeated deaths and smaller platform limits.
 - [ ] Make level zero identify empty enchantment slots consistently in setters, lookups, glint, comparison, network conversion and save loading. Keep Protection ID 0 with a positive level. Round-trip all 21 registered enchantments, mixed stacks and old saves. Confirm invalid entries are rejected. Previously erased data may be unrecoverable.
 
 ## 2. Death, respawn and dimension boundaries
 
-- [ ] Test death XP at levels 0, 1, 10, 14 and 15, with a full orb pool and reload. Check the seven-per-level cap of 100, reset timing and duplicate rewards.
+- [x] Test death XP at levels 0, 1, 10, 14 and 15, with a full orb pool and reload. Check the seven-per-level cap of 100, reset timing and duplicate rewards.
 - [ ] Reproduce End exit far from spawn. Separate End return from Nether portal search and creation. Verify safe spawn fallback, no extra portal edits and normal Nether round trips.
 - [ ] Give dimensions separate persistent state for mobs, drops, projectiles, vehicles, XP, containers and scheduled updates where shared. Test identical coordinates in all three dimensions, repeated travel, boss state and loading a pre-change world. Migrate only where needed.
 
@@ -45,3 +45,11 @@ Baseline [gameplay audit](gameplay-audit-26dbd07.md) at 26dbd07 and [297 mining 
 For each phase, reproduce suspected gaps first. Mark each item fixed, already correct or still open with evidence. Keep the historical CSV intact and record new comparison results separately. Use isolated worlds and temporary save files. Never overwrite the player's world for testing.
 
 Run the relevant Linux targets in Makefile.linux_sdl2, including test-gameplay, test-save-seed and test-translucency with PEX_TEST_ASSETS set to the installed asset directory. Run the optimized Linux build before launching. Use GitHub Actions for other platforms and check failed jobs individually. Record commit, tests, remaining gaps and next task in SESSION-MEMORY.md. Push completed changes and avoid launching a duplicate game.
+
+## 19 December verification
+
+- The Linux gameplay, save and seed, and OpenGL tests passed with the optimized SDL2 build and installed assets. Save tests use temporary worlds. The overflow test fills all but zero to three slots, then checks both crafting grids, the cursor, armor with Protection and a second enchantment, and inventory. It verifies existing drops survive. All 21 registered enchantment IDs round-trip in the version 37 stack format.
+- Saves use version 38 only while waiting drops exist. Older clients that accept up to version 37 cannot open those saves. A Linux build with 24 drop slots and 64 XP slots read 258 stacks and 612 XP from a desktop test save. It queued 234 stacks. This exercises the pool sizes without testing handheld hardware. Allocation failure and the 65,536 waiting-stack limit remain constraints.
+- A temporary superflat travel test started in the End at X 2304, Z −1152 and returned at (0.5, 5.62, 0.5). No portal blocks appeared within 12 blocks of the origin. Subsequent Nether travel and return placed the player in portals. Dimension-specific entity persistence and bed binding remain open.
+- Repeating the audit against the saved Java 1.2.5 results found zero differences among 2,046 positive-hardness, non-liquid base mining rates and 130 base attack values. The historical CSV retains the original 297 mining differences. Gameplay tests cover combined mining effects, water, Aqua Affinity, airborne movement, Strength and Weakness. These comparisons exclude timing and randomized loot.
+- Gameplay checks cover consecutive manual placements within the held-use delay, diagonal edge support, moving out of settled sand while respecting another wall, and rejecting ladder support on leaves and vines. Java chest methods d and c both returned a unit box at the supplied coordinates. The OpenGL test samples depth across both double-chest orientations, including the centered latch. It also checks that fire leaves the top of the screen clear and disappears on death. World fire has a separate mesh check. A live visual playthrough remains open.

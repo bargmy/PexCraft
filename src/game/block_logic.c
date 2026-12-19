@@ -135,6 +135,7 @@ static int check_end_portal_complete(int fx, int fy, int fz) {
    ---------------------------------------------------------------- */
 static void block_on_placed(int x, int y, int z, int id) {
     if (id == BLOCK_FIRE) {
-        try_create_nether_portal(x, y, z);
+        if (!try_create_nether_portal(x, y, z) && !fire_supported_125(x,y,z))
+            flat_set_block(x,y,z,0);
     }
 }
