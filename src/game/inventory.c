@@ -7534,7 +7534,9 @@ static void mine_target(FlatRayHit hit, int pressed) {
 }
 
 static void update_breaking(void) {
-    if (key_down_vk(VK_LBUTTON)) {
+    int held = key_down_vk(VK_LBUTTON);
+    if (!held) g_sleep_consumed_attack = 0;
+    if (held && !g_sleep_consumed_attack) {
         mine_target(flat_raycast(), 0);
     } else {
         g_break_swing_holding = 0;
@@ -9986,6 +9988,8 @@ static void use_local_bed(int x, int y, int z) {
             return;
         }
     }
+    world_left_mouse_released();
+    g_sleep_consumed_attack = key_down_vk(VK_LBUTTON);
     g_sleep_bed = bed;
     g_sleep_ticks = 1;
     g_right_use_button_down = 0;

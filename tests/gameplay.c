@@ -1165,14 +1165,42 @@ static void test_sleep_and_portals(void) {
         assert(sinf(angle)*bed_dx[dir]-cosf(angle)*bed_dz[dir]>.99f);
     }
     Button leave=leave_bed_button();
+    g_game_mode=1;
+    g_sdl2_mouse_buttons[SDL_BUTTON_LEFT]=1;
     mouse_down(leave.x-1,leave.y);
     assert(g_sleep_ticks);
+    g_sdl2_mouse_buttons[SDL_BUTTON_LEFT]=0;
+    mouse_up(leave.x-1,leave.y);
+    g_sdl2_mouse_buttons[SDL_BUTTON_LEFT]=1;
     mouse_down(leave.x+1,leave.y+1);
     assert(!g_sleep_ticks && !g_home_bed.valid);
+    for (int tick=0;tick<12;++tick) {
+        ingame_tick();
+        assert(bed_is_intact(g_sleep_bed) && !g_breaking_block && !g_break_swing_holding);
+    }
+    g_sdl2_mouse_buttons[SDL_BUTTON_LEFT]=0;
+    mouse_up(leave.x+1,leave.y+1);
+    g_sdl2_mouse_buttons[SDL_BUTTON_LEFT]=1;
+    mouse_down(0,0);
+    assert(!flat_get_block(8,80,8) && !flat_get_block(8,80,9));
+    g_sdl2_mouse_buttons[SDL_BUTTON_LEFT]=0;
+    mouse_up(0,0);
+    g_game_mode=0;
+    flat_set_block_raw(8,80,8,BLOCK_BED);
+    flat_set_block_raw(8,80,9,BLOCK_BED);
+    flat_set_meta_raw(8,80,9,8);
     use_local_bed(8,80,9);
     assert(g_sleep_ticks);
+    g_sdl2_mouse_buttons[SDL_BUTTON_LEFT]=1;
+    mouse_down(leave.x-1,leave.y);
     handle_keydown(VK_ESCAPE);
     assert(!g_sleep_ticks && !g_home_bed.valid);
+    for (int tick=0;tick<12;++tick) {
+        ingame_tick();
+        assert(bed_is_intact(g_sleep_bed) && !g_breaking_block && !g_break_swing_holding);
+    }
+    g_sdl2_mouse_buttons[SDL_BUTTON_LEFT]=0;
+    mouse_up(leave.x-1,leave.y);
     g_passive_mobs[0]=(PassiveMob){.active=1,.type=PASSIVE_MOB_ZOMBIE,.x=8,.y=80,.z=6};
     use_local_bed(8,80,9);
     assert(!g_sleep_ticks);

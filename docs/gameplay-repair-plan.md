@@ -139,3 +139,5 @@ At the reported cave corner, a copied-world probe tried 1,440 headings with up t
 The cuboid renderer reverses horizontal texture coordinates on opposite faces. Both long bed panels now run from the foot toward the pillow. The mesh checks cover both halves in each compass direction and compare the temporary placement drawing with the installed mesh.
 
 The local sleeping camera uses the pillow position and looks toward the foot. This changes the rendered view while keeping the player's saved standing position separate. Sleep releases mouse capture and hides the hand, third-person player and selection outline. Escape or the Leave Bed button cancels sleep. Clicking outside the button leaves the player asleep.
+
+A left press on the sleep overlay stays consumed until release, even if the player wakes before the next simulation tick. The regression test holds Leave Bed for 12 ticks in Creative, then verifies a new press can break the bed immediately. It also checks Survival when Escape closes the overlay while the mouse is held.

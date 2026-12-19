@@ -1900,7 +1900,10 @@ static int pex_title_build_info_click(int mx, int my) {
 }
 
 static void mouse_down(int mx, int my) {
-    if (g_screen == SCREEN_INGAME && g_sleep_ticks) {
+    /* The sleep overlay shares SCREEN_INGAME. A press here belongs to
+       the overlay even if it wakes the player before the next mining tick. */
+    g_sleep_consumed_attack = g_screen == SCREEN_INGAME && g_sleep_ticks;
+    if (g_sleep_consumed_attack) {
         Button leave = leave_bed_button();
         if (button_hover(&leave,mx,my)) {
             pex_sound_play("random.click",1.f,1.f);
@@ -2012,6 +2015,7 @@ static void mouse_down(int mx, int my) {
 }
 
 static void mouse_up(int mx, int my) {
+    g_sleep_consumed_attack = 0;
     (void)mx; (void)my;
     if (g_screen == SCREEN_INGAME) {
         world_left_mouse_released();

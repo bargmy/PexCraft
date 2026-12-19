@@ -1383,6 +1383,7 @@ static WorldGenJob g_worldgen;
 typedef struct BedPosition { int valid, x, y, z; } BedPosition;
 static BedPosition g_home_bed, g_sleep_bed;
 static int g_sleep_ticks;
+static int g_sleep_consumed_attack;
 
 enum { TRAVEL_NETHER = 1, TRAVEL_HOME, TRAVEL_END, TRAVEL_RESPAWN };
 static volatile LONG g_dimension_request;
