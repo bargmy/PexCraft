@@ -71,8 +71,7 @@ jobs:
             msys_path: mingw32
             gcc_package: mingw-w64-i686-gcc
             zlib_package: mingw-w64-i686-zlib
-            ogg_package: mingw-w64-i686-libogg
-            vorbis_package: mingw-w64-i686-libvorbis
+            audio_packages: mingw-w64-i686-pkgconf
             out_exe: pexcraft-win-x86.exe
             artifact_prefix: pexcraft-windows-x86
           - arch: x64
@@ -80,8 +79,7 @@ jobs:
             msys_path: mingw64
             gcc_package: mingw-w64-x86_64-gcc
             zlib_package: mingw-w64-x86_64-zlib
-            ogg_package: mingw-w64-x86_64-libogg
-            vorbis_package: mingw-w64-x86_64-libvorbis
+            audio_packages: mingw-w64-x86_64-libogg mingw-w64-x86_64-libvorbis
             out_exe: pexcraft-win-x64.exe
             artifact_prefix: pexcraft-windows-x64
 
@@ -112,10 +110,27 @@ jobs:
             base-devel
             ${{ matrix.gcc_package }}
             ${{ matrix.zlib_package }}
-            ${{ matrix.ogg_package }}
-            ${{ matrix.vorbis_package }}
+            ${{ matrix.audio_packages }}
             python
             zip
+
+      # MSYS2 no longer provides i686 Ogg or Vorbis packages.
+      - name: Build static x86 audio libraries
+        if: matrix.arch == 'x86'
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          mkdir -p build/audio
+          cd build/audio
+          build_audio() {
+            local archive="$1.tar.gz"
+            curl -fsSL --retry 5 "https://downloads.xiph.org/releases/$2/$archive" -o "$archive"
+            echo "$3  $archive" | sha256sum -c -
+            tar xzf "$archive"
+            (cd "$1" && ./configure --host=i686-w64-mingw32 --prefix="$MINGW_PREFIX" --disable-shared --enable-static && make -j2 && make install)
+          }
+          build_audio libogg-1.3.5 ogg 0eb4b4b9420a0f51db142ba3f9c64b333f826532dc0f48c6410ae51f4799b664
+          build_audio libvorbis-1.3.7 vorbis 0e982409a9c3fc82ee06e08205b1355e5c6aa4c36bca58146ef399621b0ce5ab
 
       - name: Build Windows client
         shell: msys2 {0}
@@ -350,6 +365,7 @@ jobs:
           test -n "$OGG_SRC"
           cmake -S "$OGG_SRC" -B build/libogg-arm32 \
             -G Ninja \
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
             -DCMAKE_TOOLCHAIN_FILE="$PWD/build/armv7-w64-mingw32.cmake" \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_INSTALL_PREFIX="$SYSROOT" \
@@ -363,6 +379,7 @@ jobs:
           test -n "$VORBIS_SRC"
           cmake -S "$VORBIS_SRC" -B build/libvorbis-arm32 \
             -G Ninja \
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
             -DCMAKE_TOOLCHAIN_FILE="$PWD/build/armv7-w64-mingw32.cmake" \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_INSTALL_PREFIX="$SYSROOT" \
@@ -973,6 +990,8 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -1165,6 +1184,8 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4

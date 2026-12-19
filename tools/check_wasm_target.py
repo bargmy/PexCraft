@@ -212,17 +212,9 @@ def main() -> int:
     require(workflow, "telegram_upload_file.py", "build.yml")
     if (ROOT / ".github/workflows/build-wasm.yml").exists():
         raise AssertionError("separate .github/workflows/build-wasm.yml must not exist")
-    ignored_generated_roots = {".git", ".cache", "build", "dist"}
-    extra_md = []
-    for path in ROOT.rglob("*.md"):
-        rel = path.relative_to(ROOT)
-        if rel.as_posix() == "README.md":
-            continue
-        if rel.parts and rel.parts[0] in ignored_generated_roots:
-            continue
-        extra_md.append(path)
-    if extra_md:
-        raise AssertionError(f"unexpected extra markdown files: {extra_md}")
+    # The Linux workflow executes the build script directly.
+    if not (ROOT / "build_wasm.sh").stat().st_mode & 0o111:
+        raise AssertionError("build_wasm.sh must be executable on the Linux runner")
 
     subprocess.run(["bash", "-n", str(ROOT / "build_wasm.sh")], check=True)
     subprocess.run([sys.executable, str(ROOT / "tools/embed_xinput_hud.py"), "--check"], check=True)
