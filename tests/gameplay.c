@@ -484,10 +484,88 @@ static void test_survival_modifiers(void) {
     assert(g_player_dead && !g_player_fire_ticks && total==70);
 }
 
-int main(void) {
+/* Run from clean globals so full input ticks cannot affect the item tests. */
+static void test_swimming_and_chests(void) {
+    int cx = flat_local_chunk_x(0), cz = flat_local_chunk_z(0);
+    g_flat_world_chunk_generated[cz][cx] = 1;
+    g_flat_chunk_world_cx[cz][cx] = g_flat_chunk_world_cz[cz][cx] = 0;
+    flat_set_block(4,80,4,BLOCK_CHEST);
+    flat_set_block(5,80,4,BLOCK_CHEST);
+    flat_set_block(4,81,4,BLOCK_STONE);
+    assert(chest_open_at(5,80,4) && !g_open_chest_count);
+    flat_set_block(4,81,4,0);
+    assert(chest_open_at(5,80,4) && g_open_chest_count == 2);
+    int left = chest_find_tile(4,80,4);
+    assert(left >= 0 && left == g_open_chest_indices[0]);
+    for (int i = 0; i < 5; ++i) chest_tick_lids();
+    assert(fabsf(chest_lid_angle(left,1) + 78.75f) < .001f);
+    for (int i = 0; i < 5; ++i) chest_tick_lids();
+    assert(chest_lid_angle(left,1) == -90);
+    chest_close_open_inventory();
+    for (int i = 0; i < 10; ++i) chest_tick_lids();
+    assert(chest_lid_angle(left,1) == 0);
+
+    g_screen = SCREEN_INGAME;
+    g_player_x = 5.5f; g_player_y = 70; g_player_z = 4.5f; g_player_yaw = 0;
+    for (int x = 3; x < 9; ++x) for (int z = 2; z < 12; ++z)
+        for (int y = 66; y < 75; ++y) flat_set_fluid(x,y,z,BLOCK_STILL_WATER,0);
+    for (int i = 0; i < 319; ++i) player_tick_air();
+    assert(g_player_air == -19 && g_player_health == 20);
+    player_tick_air();
+    assert(g_player_air == 0 && g_player_health == 18);
+    g_player_y = 75;
+    player_tick_air();
+    assert(g_player_air == 300);
+    g_player_y = 70;
+    g_mp_connected = 1; /* static test pool, no streaming or liquid simulation */
+    g_opts.keys[0] = 'W'; g_opts.keys[4] = 32; g_gamepad_vk_state['W'] = 1;
+    /* Java 1.2.5 acq.a_ displacement with 20 ticks held, then released. */
+    const double dy[] = {.732212248,1.703458766,1.414472044,.490816471};
+    const double dz[] = {.630090705,1.572519537,2.548485426,3.528052329};
+    for (int i = 1; i <= 40; ++i) {
+        g_gamepad_vk_state[32] = i <= 20;
+        ingame_tick();
+        if (i % 10) continue;
+        assert(fabs(g_player_y - 70 - dy[i/10-1]) < .00001);
+        assert(fabs(g_player_z - 4.5 - dz[i/10-1]) < .00001);
+    }
+    /* Swim against a bank. A ceiling or flooded exit must suppress lift. */
+    flat_set_block(5,74,10,BLOCK_STONE);
+    flat_set_block(5,75,10,BLOCK_STONE);
+    for (int i = 0; i < 3; ++i) {
+        g_player_z = 9.69f; g_player_y = 76.21f;
+        g_gamepad_vk_state[32] = i == 0;
+        g_player_motion_x = g_player_motion_y = 0; g_player_motion_z = .05f;
+        flat_set_block(5,77,9,i == 0 ? BLOCK_STONE : 0);
+        flat_set_block(5,75,9,i == 1 ? BLOCK_STILL_WATER : 0);
+        ingame_tick();
+        assert(g_player_collided_horiz && fabsf(g_player_z - 9.7f) < .00001f);
+        assert(fabsf(g_player_motion_y - (i == 2 ? .30f : i == 0 ? .012f : -.02f)) < .00001f);
+    }
+    /* Continue onto a shore flush with the water. */
+    flat_set_block(5,75,10,0);
+    g_gamepad_vk_state[32] = 1;
+    for (int i = 0; i < 10; ++i) ingame_tick();
+    assert(!flat_player_in_water() && g_player_z > 10 && g_player_y >= 76.619f);
+    /* Starting submerged against a level bank, the first dry tick
+       clears the lip vertically before advancing horizontally. */
+    g_player_y = 75; g_player_z = 9.5f;
+    g_player_motion_x = g_player_motion_y = g_player_motion_z = 0;
+    g_player_on_ground = 0;
+    for (int i = 1; i <= 21; ++i) {
+        ingame_tick();
+        if (i == 16) assert(fabs(g_player_z - 9.7196) < .00001);
+    }
+    assert(fabs(g_player_y - 1.62 - 75.4004519) < .00002);
+    assert(fabs(g_player_z - 10.0551254) < .00002);
+    puts("Water movement, air and chest checks passed");
+}
+
+int main(int argc, char **argv) {
     char dir[] = "/tmp/pex-gameplay-XXXXXX";
     assert(mkdtemp(dir) && !chdir(dir));
     g_opts.sound = 0;
+    if (argc == 2 && !strcmp(argv[1], "--swim")) { test_swimming_and_chests(); return 0; }
     test_release_recipes();
     g_lang_list_loaded = 1;
     assert(pex_lang_table_set("selectWorld.gameMode", "Game Mode:"));
@@ -631,15 +709,16 @@ int main(void) {
     g_player_x = 4.8f;
     g_player_z = 5.5f;
     flat_set_fluid(5, 60, 5, BLOCK_STILL_WATER, 7);
-    g_player_y = 61.82f;
+    g_player_y = 62.22f;
     assert(!flat_player_in_water());
-    g_player_y = 61.67f;
+    g_player_y = 62.21f;
     assert(flat_player_in_water());
     g_player_x = 5.5f;
-    g_player_y = 60.2f;
+    g_player_y = 60.11f;
     assert(!flat_player_head_in_water());
-    g_player_y = 60.05f;
+    g_player_y = 60.09f;
     assert(flat_player_head_in_water());
+    g_player_y = 61.62f;
     flat_set_fluid(4, 60, 5, BLOCK_STILL_WATER, 0);
     assert(player_fluid_contact(1, 1) && g_player_motion_x > 0.013f);
     flat_set_fluid(8, 60, 5, BLOCK_STILL_LAVA, 0);
@@ -950,7 +1029,7 @@ int main(void) {
         SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
         const char *keys[] = {"dig.wood","dig.stone","dig.sand","dig.gravel","dig.grass",
                               "dig.snow","dig.cloth","random.glass","liquid.splash","liquid.swim","random.fizz",
-                              "damage.hurtflesh","random.hurt","random.eat","random.burp"};
+                              "damage.hurtflesh","random.hurt","random.eat","random.burp","random.chestopen","random.chestclosed"};
         for (size_t i = 0; i < ARRAY_COUNT(keys); ++i) {
             const char *path = pex_sound_find_file(keys[i]);
             if (!path || !pex_sound_backend_play_file(path, 0.5f, 0.8f)) {

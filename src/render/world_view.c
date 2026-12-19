@@ -6257,7 +6257,7 @@ static void draw_entity_chest_box(Texture *tex, float x0, float y0, float z0, fl
     }
 }
 
-static void draw_entity_chest_model(Texture *tex, float x0, float y0, float z0, float x1, float z1, int wide, int axis_x) {
+static void draw_entity_chest_model(Texture *tex, float x0, float y0, float z0, float x1, float z1, int wide, int axis_x, float lid_angle) {
     if (!tex || !tex->id) return;
     glBindTexture(GL_TEXTURE_2D, tex->id);
     glEnable(GL_TEXTURE_2D);
@@ -6267,6 +6267,13 @@ static void draw_entity_chest_model(Texture *tex, float x0, float y0, float z0, 
     int model_w = wide ? 30 : 14;
     int model_d = 14;
     draw_entity_chest_box(tex, x0, y0, z0, x1, y0 + 10.0f / 16.0f, z1, model_w, 10, model_d, 0, 19, axis_x);
+    glEnd();
+    glPushMatrix();
+    float hinge = y0 + 9.f / 16.f;
+    glTranslatef(0, hinge, z0);
+    glRotatef(lid_angle, 1, 0, 0);
+    glTranslatef(0, -hinge, -z0);
+    glBegin(GL_QUADS);
     draw_entity_chest_box(tex, x0, y0 + 9.0f / 16.0f, z0, x1, y0 + 14.0f / 16.0f, z1, model_w, 5, model_d, 0, 0, axis_x);
     float cx0 = (x0 + x1) * 0.5f - 1.0f / 16.0f;
     float cx1 = (x0 + x1) * 0.5f + 1.0f / 16.0f;
@@ -6276,6 +6283,7 @@ static void draw_entity_chest_model(Texture *tex, float x0, float y0, float z0, 
     float kx1 = axis_x ? cx1 : x1;
     draw_entity_chest_box(tex, kx0, y0 + 7.0f / 16.0f, kz0, kx1, y0 + 11.0f / 16.0f, kz1, 2, 4, 1, 0, 0, axis_x);
     glEnd();
+    glPopMatrix();
     glDisable(GL_ALPHA_TEST);
     glBindTexture(GL_TEXTURE_2D, tex_terrain.id);
     glColor4f(1,1,1,1);
@@ -6289,7 +6297,7 @@ static void draw_chest_item(float x, float y, float z) {
     }
     const float inset = 1.0f / 16.0f;
     draw_entity_chest_model(&tex_chest_entity, x+inset, y, z+inset,
-                            x+1-inset, z+1-inset, 0, 1);
+                            x+1-inset, z+1-inset, 0, 1, 0);
 }
 
 static void emit_chest_face_tile_world(float x0, float y0, float z0, float x1, float y1, float z1, int face, int tile) {
@@ -6399,7 +6407,8 @@ static void draw_world_chests(void) {
         glPushMatrix();
         glTranslatef(x+.5f+east*.5f,y,z+.5f+south*.5f);
         glRotatef(angle,0,1,0);
-        draw_entity_chest_model(tex,-half,0,-7.f/16.f,half,7.f/16.f,east || south,1);
+        draw_entity_chest_model(tex,-half,0,-7.f/16.f,half,7.f/16.f,east || south,1,
+                                chest_lid_angle(i, g_frame_partial));
         glPopMatrix();
     }
 }

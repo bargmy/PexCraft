@@ -5095,35 +5095,6 @@ static int flat_player_aabb_collides(float px, float py, float pz) {
     return player_collision_query(px,py,pz,0);
 }
 
-static int flat_player_has_water_exit_ledge(float px, float py, float pz, float dx, float dz) {
-    /* Only allow the strong water-exit jump when the player is actually
-       pushing into a nearby bank/ledge.  Open water should keep normal slow
-       swimming, not launch the player upward forever. */
-    float len = sqrtf(dx * dx + dz * dz);
-    if (len < 0.001f) return 0;
-    dx /= len;
-    dz /= len;
-
-    /* Too deep underwater: swim upward normally first, then mantle only when
-       the head is near the surface. */
-    int bx = (int)floorf(px);
-    int by = (int)floorf(py);
-    int bz = (int)floorf(pz);
-    if (block_is_water(flat_get_block(bx, by + 1, bz))) return 0;
-
-    /* Check a few distances in the intended movement direction.  A real exit
-       ledge blocks the current body, but has clearance slightly above it. */
-    for (int i = 0; i < 4; i++) {
-        float dist = 0.35f + (float)i * 0.15f;
-        float tx = px + dx * dist;
-        float tz = pz + dz * dist;
-        if (!flat_player_aabb_collides(tx, py, tz)) continue;
-        if (!flat_player_aabb_collides(tx, py + 0.62f, tz)) return 1;
-    }
-
-    return 0;
-}
-
 static int flat_block_intersects_player(int bx, int by, int bz) {
     float feet = g_player_y - 1.62f;
     float minx = g_player_x - 0.30f, maxx = g_player_x + 0.30f;
@@ -5586,6 +5557,7 @@ static int chest_alloc_tile(int x, int y, int z) {
     if (free_i < 0) return -1;
 
     ChestTile *ct = &g_chest_tiles[free_i];
+    memset(&g_chest_lids[free_i], 0, sizeof(ChestLid));
     memset(ct, 0, sizeof(*ct));
     ct->active = 1;
     ct->x = x; ct->y = y; ct->z = z;
@@ -5603,7 +5575,34 @@ static int chest_alloc_tile(int x, int y, int z) {
     return free_i;
 }
 
+static void chest_tick_lids(void) {
+    for (int i = 0; i < MAX_CHEST_TILES; ++i) {
+        ChestLid *lid = &g_chest_lids[i];
+        int open = g_screen == SCREEN_CHEST && g_open_chest_count > 0 &&
+                   g_open_chest_indices[0] == i;
+        lid->prev = lid->current;
+        if (!open && lid->current == 0) continue;
+        ChestTile *ct = &g_chest_tiles[i];
+        if (!ct->active) { lid->prev = lid->current = 0; continue; }
+        lid->current = open ? fminf(1, lid->prev + .1f) : fmaxf(0, lid->prev - .1f);
+        if ((open && lid->prev == 0) || (lid->prev >= .5f && lid->current < .5f)) {
+            float x = ct->x + .5f, z = ct->z + .5f;
+            if (flat_get_block(ct->x+1,ct->y,ct->z) == BLOCK_CHEST) x += .5f;
+            if (flat_get_block(ct->x,ct->y,ct->z+1) == BLOCK_CHEST) z += .5f;
+            pex_sound_play_at(open ? "random.chestopen" : "random.chestclosed",
+                              x, ct->y + .5f, z, .5f, .9f + .1f * pex_rand_float01());
+        }
+    }
+}
+
+static float chest_lid_angle(int i, float partial) {
+    ChestLid lid = g_chest_lids[i];
+    float remaining = 1 - (lid.prev + (lid.current - lid.prev) * partial);
+    return -90.f * (1 - remaining * remaining * remaining);
+}
+
 static void chest_clear_all_tiles(void) {
+    memset(g_chest_lids, 0, sizeof(g_chest_lids));
     memset(g_chest_tiles, 0, sizeof(g_chest_tiles));
     g_open_chest_indices[0] = g_open_chest_indices[1] = -1;
     g_open_chest_count = 0;
@@ -10756,12 +10755,14 @@ static int flat_entity_handle_water_025(float x, float y, float z, float *mx, fl
 static int player_fluid_contact(int is_water, int apply_current) {
     int touched = 0;
     float vx = 0.0f, vy = 0.0f, vz = 0.0f;
-    float min_x = g_player_x - 0.30f;
-    float max_x = g_player_x + 0.30f;
-    float min_y = g_player_y - 1.62f + 0.001f;
-    float max_y = g_player_y + 0.18f - 0.001f;
-    float min_z = g_player_z - 0.30f;
-    float max_z = g_player_z + 0.30f;
+    /* nn.g_ contracts the body vertically by .4, then all faces by
+       .001. xd compares the integer upper scan bound to the water level,
+       so even shallow flowing cells count throughout this scan. */
+    float inset = is_water ? .001f : 0;
+    float vertical = is_water ? .401f : .001f;
+    float min_x = g_player_x - (.30f - inset), max_x = g_player_x + (.30f - inset);
+    float min_y = g_player_y - 1.62f + vertical, max_y = g_player_y + .18f - vertical;
+    float min_z = g_player_z - (.30f - inset), max_z = g_player_z + (.30f - inset);
 
     int x0 = (int)floorf(min_x), x1 = (int)floorf(max_x + 1.0f);
     int y0 = (int)floorf(min_y), y1 = (int)floorf(max_y + 1.0f);
@@ -10770,8 +10771,8 @@ static int player_fluid_contact(int is_water, int apply_current) {
         for (int z = z0; z < z1; z++) {
             for (int x = x0; x < x1; x++) {
                 if (!fluid_same_family(flat_get_block(x, y, z), is_water)) continue;
-                if (min_y >= fluid_surface_y(x, y, z, is_water) || max_y <= y ||
-                    min_x >= x + 1 || max_x <= x || min_z >= z + 1 || max_z <= z) continue;
+                if (!is_water && (min_y >= fluid_surface_y(x, y, z, 0) || max_y <= y ||
+                    min_x >= x + 1 || max_x <= x || min_z >= z + 1 || max_z <= z)) continue;
                 if (!apply_current) return 1;
                 touched = 1;
                 fluid_flow_vector_at(x, y, z, is_water, &vx, &vy, &vz);
@@ -12820,14 +12821,16 @@ static void update_infinite_world_streaming(void) {
 
 
 static int flat_player_head_block(void) {
-    /* g_player_y is the first-person camera / eye height.  Render-only water
-       effects must use this sample, not the player's feet or body, otherwise
-       shallow water paints the whole view blue while the head is still above it. */
+    /* nn.a(material) samples posY + yw.I(), separate from body contact. */
+    float eye = g_player_y + .12f;
     int bx = (int)floorf(g_player_x);
-    int by = (int)floorf(g_player_y);
+    int by = (int)floorf(eye);
     int bz = (int)floorf(g_player_z);
     int id = flat_get_block(bx, by, bz);
-    if (block_is_liquid(id) && g_player_y >= fluid_surface_y(bx, by, bz, block_is_water(id))) return 0;
+    if (block_is_liquid(id)) {
+        float depth = fluid_decay_height(flat_get_level(bx, by, bz)) - 1.f / 9.f;
+        if (eye >= by + 1.f - depth) return 0;
+    }
     return id;
 }
 

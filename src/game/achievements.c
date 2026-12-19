@@ -435,8 +435,8 @@ static void pex_stats_track_player_position(int in_water, int on_ladder, int fly
     if (riding_minecart) pex_stats_add_general(PEX_STAT_MINECART_CM, cm);
     else if (riding_boat) pex_stats_add_general(PEX_STAT_BOAT_CM, cm);
     else if (riding_pig) pex_stats_add_general(PEX_STAT_PIG_CM, cm);
-    else if (in_water && dy < -0.01f) pex_stats_add_general(PEX_STAT_DIVE_CM, cm);
-    else if (in_water) pex_stats_add_general(PEX_STAT_SWIM_CM, cm);
+    else if (flat_player_head_in_water()) pex_stats_add_general(PEX_STAT_DIVE_CM, cm);
+    else if (in_water) pex_stats_add_general(PEX_STAT_SWIM_CM, (int)floorf(horizontal * 100.f + .5f));
     else if (on_ladder && fabsf(dy) > 0.01f) pex_stats_add_general(PEX_STAT_CLIMB_CM, (long long)(fabsf(dy) * 100.0f));
     else if (flying) pex_stats_add_general(PEX_STAT_FLY_CM, cm);
     else if (horizontal > 0.0f) pex_stats_add_general(PEX_STAT_WALK_CM, (long long)(horizontal * 100.0f));

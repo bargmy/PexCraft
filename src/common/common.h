@@ -2043,6 +2043,7 @@ static int valid_enchantment_id(int id) {
            (id >= 32 && id <= 35) || (id >= 48 && id <= 51);
 }
 
+#define PEX_ENCHANT_RESPIRATION 5
 #define PEX_ENCHANT_AQUA_AFFINITY 6
 #define PEX_ENCHANT_KNOCKBACK 19
 #define PEX_ENCHANT_POWER 48
@@ -2460,6 +2461,9 @@ static ItemStack g_workbench_grid[9];
 static ItemStack g_chest_slots[27];
 static int g_legacy_global_chest_pending = 0;
 static ChestTile g_chest_tiles[MAX_CHEST_TILES];
+/* Visual state is transient and must not change the save layout. */
+typedef struct ChestLid { float prev, current; } ChestLid;
+static ChestLid g_chest_lids[MAX_CHEST_TILES];
 static int g_open_chest_indices[2];
 static int g_open_chest_count = 0;
 static int g_open_chest_rows = 3;
@@ -3292,7 +3296,6 @@ static void update_dropped_items(void);
 static void update_equipped_item(void);
 static int flat_player_aabb_collides(float px, float py, float pz);
 static int flat_player_has_sneak_support(float px, float py, float pz);
-static int flat_player_has_water_exit_ledge(float px, float py, float pz, float dx, float dz);
 static int flat_block_intersects_player(int bx, int by, int bz);
 static float pex_rand_float01(void);
 static void trigger_hand_swing(void);

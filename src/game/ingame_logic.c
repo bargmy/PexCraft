@@ -290,6 +290,7 @@ static PexDamageSource pex_damage_source_player(void) {
 static const char *pex_damage_source_death_reason(const PexDamageSource *source) {
     if (!source) return "died";
     switch (source->type) {
+        case PEX_DAMAGE_DROWN: return "drowned";
         case PEX_DAMAGE_LAVA: return "tried to swim in lava";
         case PEX_DAMAGE_IN_WALL: return "suffocated in a wall";
         case PEX_DAMAGE_OUT_OF_WORLD: return "fell out of the world";
@@ -790,7 +791,7 @@ static void java47_player_move_entity(float move_x, float move_y, float move_z,
     if(may_step&&(original_x!=x||original_z!=z)){
         double clipped_x=x,clipped_y=y,clipped_z=z;
         Java47AABB clipped_box=box;
-        double step_y=(double)0.6f;
+        double step_y = g_mp_join_backend == PEX_MP_JOIN_BACKEND_JAVA_PROTOCOL_47JE ? 0.6f : 0.5f;
         Java47AABB step_sweep=java47_aabb_add_coord(start_box,original_x,step_y,original_z);
         FlatAABB step_boxes[192];
         int step_count=java47_get_collision_boxes(&step_sweep,step_boxes,(int)(sizeof(step_boxes)/sizeof(step_boxes[0])));
@@ -845,6 +846,30 @@ static void java47_player_move_entity(float move_x, float move_y, float move_z,
     if(original_z!=z)g_player_motion_z=0.0f;
 }
 
+
+/* acq.a_ checks the post-drag horizontal offset and the pre-move
+   height. nn.e rejects both solid collisions and any liquid cell. */
+static void finish_water_travel(double start_feet) {
+    g_player_motion_x *= .8f;
+    g_player_motion_y = g_player_motion_y * .8f - .02f;
+    g_player_motion_z *= .8f;
+    if (!g_player_collided_horiz) return;
+    Java47AABB box = java47_player_box();
+    java47_aabb_offset(&box, g_player_motion_x,
+                       start_feet + .6f + g_player_motion_y - box.miny, g_player_motion_z);
+    FlatAABB obstacles[192];
+    int n = java47_get_collision_boxes(&box, obstacles, 192);
+    for (int i = 0; i < n; ++i) {
+        FlatAABB b = obstacles[i];
+        if (b.maxx > box.minx && b.minx < box.maxx && b.maxy > box.miny &&
+            b.miny < box.maxy && b.maxz > box.minz && b.minz < box.maxz) return;
+    }
+    for (int x = (int)floor(box.minx); x <= (int)floor(box.maxx); ++x)
+        for (int y = (int)floor(box.miny); y <= (int)floor(box.maxy); ++y)
+            for (int z = (int)floor(box.minz); z <= (int)floor(box.maxz); ++z)
+                if (block_is_liquid(flat_get_block(x,y,z))) return;
+    g_player_motion_y = .30f;
+}
 
 /* Async tick context flags are defined before ingame_tick() because the
    synchronous function checks whether it is currently running on the tick
@@ -1006,6 +1031,25 @@ static void pex_update_time_light_bucket(void) {
     g_prof_skylight_subtracted_last = sub;
 }
 
+static void player_tick_air(void) {
+    if (!flat_player_head_in_water() || player_is_creative() ||
+        player_has_potion(PEX_POTION_WATER_BREATHING)) {
+        g_player_air = 300;
+        return;
+    }
+    int level = item_stack_enchant_level_125(&g_armor_inventory[3], PEX_ENCHANT_RESPIRATION);
+    if (level && rand() % (level + 1)) return;
+    if (--g_player_air > -20) return;
+    g_player_air = 0;
+    for (int i = 0; i < 8; ++i) {
+        float x = g_player_x + pex_rand_float01() - pex_rand_float01();
+        float y = g_player_y + pex_rand_float01() - pex_rand_float01();
+        float z = g_player_z + pex_rand_float01() - pex_rand_float01();
+        add_bubble_particle(x,y,z,g_player_motion_x,g_player_motion_y,g_player_motion_z);
+    }
+    (void)player_attack_entity_from(pex_damage_source_simple(PEX_DAMAGE_DROWN), 2);
+}
+
 static void ingame_tick(void) {
     player_capabilities_apply_game_mode();
     double prof_ingame_start = profile_begin();
@@ -1013,6 +1057,7 @@ static void ingame_tick(void) {
     int input_active = (g_screen == SCREEN_INGAME && !g_player_dead);
 
     g_ingame_ticks++;
+    chest_tick_lids();
     if (!(g_mp_connected && pex_java47_is_playing() && !pex_java47_daylight_cycle_enabled())) g_world_time++;
     pex_stats_tick();
     prof_part = profile_begin();
@@ -1139,16 +1184,10 @@ static void ingame_tick(void) {
     int in_water = flat_player_in_water();
     int in_lava = flat_player_in_lava();
     if (!g_mp_connected) {
-        if (flat_player_head_in_water()) {
-            if (player_has_potion(PEX_POTION_WATER_BREATHING)) {
-                if (g_player_air < 300) g_player_air += 4;
-                if (g_player_air > 300) g_player_air = 300;
-            } else if (g_player_air > 0) g_player_air--;
-        } else {
-            g_player_air += 4;
-            if (g_player_air > 300) g_player_air = 300;
-        }
+        player_tick_air();
+        if (g_player_dead) return;
     }
+    int leaving_water = !in_water && g_player_was_in_water && !in_lava;
     if (in_water && !g_player_was_in_water) {
         spawn_water_entry_particles(g_player_x, g_player_y - 1.0f, g_player_z, g_player_motion_x, g_player_motion_z);
         float impact = sqrtf(g_player_motion_y * g_player_motion_y +
@@ -1174,7 +1213,7 @@ static void ingame_tick(void) {
             if (g_player_dead) return;
         }
     }
-    int in_ladder = flat_player_in_ladder();
+    int in_ladder = !in_water && flat_player_in_ladder();
     if (in_water || in_lava || in_ladder) {
         g_player_fall_distance = 0.0f;
         if (in_water && !g_creative_flying) player_fluid_contact(1, 1);
@@ -1206,7 +1245,12 @@ static void ingame_tick(void) {
         java47_player_push_out_of_blocks();
     } else {
         g_java47_jump_ticks = 0;
-        g_java47_precise_position_valid = 0;
+        /* Keep sub-float position between swim ticks, including at banks.
+           Invalidate immediately on external moves or when leaving water. */
+        if ((!in_water && !leaving_water) || g_player_x != (float)g_java47_precise_x ||
+            g_player_y != (float)(g_java47_precise_feet_y + 1.62) ||
+            g_player_z != (float)g_java47_precise_z)
+            g_java47_precise_position_valid = 0;
     }
 
     float strafe = 0.0f;
@@ -1300,19 +1344,8 @@ static void ingame_tick(void) {
     if (g_mp_join_backend == PEX_MP_JOIN_BACKEND_JAVA_PROTOCOL_47JE && !normal_jump)
         g_java47_jump_ticks = 0;
 
-    float raw_strafe = strafe;
     float raw_forward = forward;
-    float water_exit_dx = 0.0f;
-    float water_exit_dz = 0.0f;
-    if (fabsf(raw_strafe) + fabsf(raw_forward) > 0.001f) {
-        float yaw_rad = g_player_yaw * (float)M_PI / 180.0f;
-        float sy = sinf(yaw_rad);
-        float cy = cosf(yaw_rad);
-        water_exit_dx = raw_strafe * cy - raw_forward * sy;
-        water_exit_dz = raw_forward * cy + raw_strafe * sy;
-    }
-    int trying_water_exit = normal_jump && in_water &&
-        flat_player_has_water_exit_ledge(g_player_x, g_player_y, g_player_z, water_exit_dx, water_exit_dz);
+    int swimming = in_water && !g_creative_flying;
 
     int suff_block = g_mp_connected ? 0 : flat_player_suffocation_block();
     if (suff_block) {
@@ -1333,10 +1366,7 @@ static void ingame_tick(void) {
     } else if (normal_jump && g_player_on_ground &&
                (g_mp_join_backend != PEX_MP_JOIN_BACKEND_JAVA_PROTOCOL_47JE || g_java47_jump_ticks == 0)) {
         pex_stats_add_general(PEX_STAT_JUMPS, 1);
-        /* The old controller subtracts gravity before moving, hence its 0.50
-           compensation. Protocol 47 follows EntityLivingBase exactly: move
-           by 0.42 on the jump tick, then apply gravity and drag afterward. */
-        g_player_motion_y = (g_mp_join_backend == PEX_MP_JOIN_BACKEND_JAVA_PROTOCOL_47JE) ? 0.42f : 0.50f;
+        g_player_motion_y = 0.42f;
         if (g_mp_join_backend == PEX_MP_JOIN_BACKEND_JAVA_PROTOCOL_47JE) g_java47_jump_ticks = 10;
         if (player_has_potion(PEX_POTION_JUMP)) g_player_motion_y += 0.10f * (float)(player_potion_amplifier(PEX_POTION_JUMP) + 1);
         if (g_player_sprinting) {
@@ -1355,7 +1385,7 @@ static void ingame_tick(void) {
     /* Use the same support block for acceleration and drag through takeoff. */
     float ground_drag = player_ground_drag();
 
-    if (g_mp_join_backend == PEX_MP_JOIN_BACKEND_JAVA_PROTOCOL_47JE) {
+    if (!g_creative_flying || g_mp_join_backend == PEX_MP_JOIN_BACKEND_JAVA_PROTOCOL_47JE) {
         /* EntityLivingBase.onLivingUpdate applies this after MovementInput has
            already handled sneak's 0.3 multiplier. */
         strafe *= 0.98f;
@@ -1395,20 +1425,14 @@ static void ingame_tick(void) {
         g_player_motion_z += forward * cy + strafe * sy;
     }
 
-    int java_delayed_gravity =
-        g_mp_join_backend == PEX_MP_JOIN_BACKEND_JAVA_PROTOCOL_47JE &&
-        !g_creative_flying && !in_water && !in_lava;
-    if (g_creative_flying) {
-        /* PlayerControllerCreative flying skips gravity; EntityPlayer restores
-           motionY from before super.moveEntityWithHeading and damps it later. */
-    } else if (in_ladder) {
-        if (g_player_motion_y < -0.15f) g_player_motion_y = -0.15f;
-    } else if (!java_delayed_gravity && !in_water && !in_lava) {
-        g_player_motion_y -= 0.08f;
-    }
+    /* Preserve the full first airborne displacement when leaving water. */
+    int delayed_gravity = !g_creative_flying && !in_water && !in_lava &&
+        (!in_ladder || g_mp_join_backend == PEX_MP_JOIN_BACKEND_JAVA_PROTOCOL_47JE);
+    if (in_ladder && !g_creative_flying && g_player_motion_y < -.15f)
+        g_player_motion_y = -.15f;
 
     if (g_mp_join_backend != PEX_MP_JOIN_BACKEND_JAVA_PROTOCOL_47JE &&
-        !g_creative_flying && input_active && sneaking && g_player_on_ground) {
+        !swimming && !g_creative_flying && input_active && sneaking && g_player_on_ground) {
         const float step = 0.05f;
         while (fabsf(g_player_motion_x) > 0.00001f &&
                !flat_player_has_sneak_support(g_player_x + g_player_motion_x, g_player_y, g_player_z)) {
@@ -1429,6 +1453,7 @@ static void ingame_tick(void) {
 
     int liquid_horizontal_collision = 0;
     int was_on_ground = g_player_on_ground;
+    double start_feet = swimming ? java47_player_box().miny : 0;
 
     if (g_mp_join_backend == PEX_MP_JOIN_BACKEND_JAVA_PROTOCOL_47JE) {
         int java_in_web = java47_player_intersects_block(BLOCK_WEB);
@@ -1456,6 +1481,11 @@ static void ingame_tick(void) {
             g_player_motion_z *= 0.4f;
         }
         if (java_in_web) g_player_motion_x = g_player_motion_y = g_player_motion_z = 0.0f;
+    } else if (swimming || (leaving_water && !in_ladder && !g_creative_flying)) {
+        /* Clip vertically first even on the first dry tick, when the
+           player's feet can clear the bank during the move. */
+        java47_player_move_entity(g_player_motion_x, g_player_motion_y, g_player_motion_z,
+                                  input_active && sneaking, was_on_ground);
     } else {
         int player_collided_horiz_this_tick = 0;
         float step_base_y = g_player_y;
@@ -1526,7 +1556,7 @@ static void ingame_tick(void) {
         g_creative_fly_toggle_timer = 0;
     }
 
-    if (java_delayed_gravity) {
+    if (delayed_gravity) {
         /* Vanilla applies gravity after moveEntity(), even on a grounded tick;
            the next tick's downward collision is what keeps onGround true. */
         g_player_motion_y -= 0.08f;
@@ -1542,12 +1572,7 @@ static void ingame_tick(void) {
         if (g_player_motion_y < -0.15f) g_player_motion_y = -0.15f;
         g_player_motion_y *= 0.50f;
     } else if (in_water) {
-        g_player_motion_x *= 0.80f;
-        g_player_motion_y = g_player_motion_y * 0.80f - 0.02f;
-        g_player_motion_z *= 0.80f;
-        if (trying_water_exit && liquid_horizontal_collision &&
-            !flat_player_aabb_collides(g_player_x, g_player_y + 0.6f, g_player_z))
-            g_player_motion_y = 0.30f;
+        finish_water_travel(start_feet);
     } else if (in_lava) {
         g_player_motion_x *= 0.50f;
         g_player_motion_y = g_player_motion_y * 0.50f - 0.02f;
@@ -1562,8 +1587,10 @@ static void ingame_tick(void) {
     float dy = g_player_y - g_player_prev_y;
     float dz = g_player_z - g_player_prev_z;
     float horizontal = sqrtf(dx * dx + dz * dz);
-    if (in_water || in_lava) {
-        int dist_cm = (int)floorf(sqrtf(dx * dx + dy * dy + dz * dz) * 100.0f + 0.5f);
+    int diving = flat_player_head_in_water();
+    if (in_water || diving) {
+        float distance = diving ? sqrtf(dx * dx + dy * dy + dz * dz) : horizontal;
+        int dist_cm = (int)floorf(distance * 100.0f + 0.5f);
         if (dist_cm > 0) player_add_exhaustion(0.015f * (float)dist_cm * 0.01f);
     } else if (g_player_on_ground) {
         int dist_cm = (int)floorf(horizontal * 100.0f + 0.5f);
