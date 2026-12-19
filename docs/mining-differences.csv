@@ -1,0 +1,298 @@
+block_id,block,item_id,tool,java_increments,pex_increments,java_can_harvest,pex_can_harvest
+2,grass,267,swordIron,13,18,1,1
+2,grass,268,swordWood,13,18,1,1
+2,grass,272,swordStone,13,18,1,1
+2,grass,276,swordDiamond,13,18,1,1
+2,grass,283,swordGold,13,18,1,1
+3,dirt,267,swordIron,10,15,1,1
+3,dirt,268,swordWood,10,15,1,1
+3,dirt,272,swordStone,10,15,1,1
+3,dirt,276,swordDiamond,10,15,1,1
+3,dirt,283,swordGold,10,15,1,1
+5,planks,267,swordIron,41,61,1,1
+5,planks,268,swordWood,41,61,1,1
+5,planks,272,swordStone,41,61,1,1
+5,planks,276,swordDiamond,41,61,1,1
+5,planks,283,swordGold,41,61,1,1
+12,sand,267,swordIron,10,15,1,1
+12,sand,268,swordWood,10,15,1,1
+12,sand,272,swordStone,10,15,1,1
+12,sand,276,swordDiamond,10,15,1,1
+12,sand,283,swordGold,10,15,1,1
+13,gravel,267,swordIron,13,18,1,1
+13,gravel,268,swordWood,13,18,1,1
+13,gravel,272,swordStone,13,18,1,1
+13,gravel,276,swordDiamond,13,18,1,1
+13,gravel,283,swordGold,13,18,1,1
+14,gold ore,270,pickaxeWood,301,151,0,0
+14,gold ore,274,pickaxeStone,301,76,0,0
+14,gold ore,285,pickaxeGold,301,25,0,0
+15,iron ore,270,pickaxeWood,301,151,0,0
+15,iron ore,285,pickaxeGold,301,25,0,0
+17,log,267,swordIron,41,61,1,1
+17,log,268,swordWood,41,61,1,1
+17,log,272,swordStone,41,61,1,1
+17,log,276,swordDiamond,41,61,1,1
+17,log,283,swordGold,41,61,1,1
+19,sponge,267,swordIron,13,18,1,1
+19,sponge,268,swordWood,13,18,1,1
+19,sponge,272,swordStone,13,18,1,1
+19,sponge,276,swordDiamond,13,18,1,1
+19,sponge,283,swordGold,13,18,1,1
+20,glass,267,swordIron,6,9,1,1
+20,glass,268,swordWood,6,9,1,1
+20,glass,272,swordStone,6,9,1,1
+20,glass,276,swordDiamond,6,9,1,1
+20,glass,283,swordGold,6,9,1,1
+21,lapis ore,270,pickaxeWood,301,151,0,0
+21,lapis ore,285,pickaxeGold,301,25,0,0
+22,lapis block,270,pickaxeWood,301,151,0,0
+22,lapis block,285,pickaxeGold,301,25,0,0
+25,note block,267,swordIron,16,24,1,1
+25,note block,268,swordWood,16,24,1,1
+25,note block,272,swordStone,16,24,1,1
+25,note block,276,swordDiamond,16,24,1,1
+25,note block,283,swordGold,16,24,1,1
+26,bed,267,swordIron,4,6,1,1
+26,bed,268,swordWood,4,6,1,1
+26,bed,272,swordStone,4,6,1,1
+26,bed,276,swordDiamond,4,6,1,1
+26,bed,283,swordGold,4,6,1,1
+27,powered rail,267,swordIron,15,21,1,1
+27,powered rail,268,swordWood,15,21,1,1
+27,powered rail,272,swordStone,15,21,1,1
+27,powered rail,276,swordDiamond,15,21,1,1
+27,powered rail,283,swordGold,15,21,1,1
+28,detector rail,267,swordIron,15,21,1,1
+28,detector rail,268,swordWood,15,21,1,1
+28,detector rail,272,swordStone,15,21,1,1
+28,detector rail,276,swordDiamond,15,21,1,1
+28,detector rail,283,swordGold,15,21,1,1
+29,sticky piston,267,swordIron,10,15,1,1
+29,sticky piston,268,swordWood,10,15,1,1
+29,sticky piston,272,swordStone,10,15,1,1
+29,sticky piston,276,swordDiamond,10,15,1,1
+29,sticky piston,283,swordGold,10,15,1,1
+33,piston,267,swordIron,10,15,1,1
+33,piston,268,swordWood,10,15,1,1
+33,piston,272,swordStone,10,15,1,1
+33,piston,276,swordDiamond,10,15,1,1
+33,piston,283,swordGold,10,15,1,1
+34,piston extension,267,swordIron,10,15,1,1
+34,piston extension,268,swordWood,10,15,1,1
+34,piston extension,272,swordStone,10,15,1,1
+34,piston extension,276,swordDiamond,10,15,1,1
+34,piston extension,283,swordGold,10,15,1,1
+35,wool,267,swordIron,16,24,1,1
+35,wool,268,swordWood,16,24,1,1
+35,wool,272,swordStone,16,24,1,1
+35,wool,276,swordDiamond,16,24,1,1
+35,wool,283,swordGold,16,24,1,1
+41,gold block,270,pickaxeWood,301,151,0,0
+41,gold block,274,pickaxeStone,301,76,0,0
+41,gold block,285,pickaxeGold,301,25,0,0
+42,iron block,270,pickaxeWood,501,250,0,0
+42,iron block,285,pickaxeGold,501,42,0,0
+47,bookshelf,267,swordIron,30,45,1,1
+47,bookshelf,268,swordWood,30,45,1,1
+47,bookshelf,272,swordStone,30,45,1,1
+47,bookshelf,276,swordDiamond,30,45,1,1
+47,bookshelf,283,swordGold,30,45,1,1
+49,obsidian,257,pickaxeIron,5001,834,0,0
+49,obsidian,270,pickaxeWood,5001,2500,0,0
+49,obsidian,274,pickaxeStone,5001,1250,0,0
+49,obsidian,285,pickaxeGold,5001,417,0,0
+53,wood stairs,267,swordIron,41,61,1,1
+53,wood stairs,268,swordWood,41,61,1,1
+53,wood stairs,272,swordStone,41,61,1,1
+53,wood stairs,276,swordDiamond,41,61,1,1
+53,wood stairs,283,swordGold,41,61,1,1
+54,chest,267,swordIron,51,76,1,1
+54,chest,268,swordWood,51,76,1,1
+54,chest,272,swordStone,51,76,1,1
+54,chest,276,swordDiamond,51,76,1,1
+54,chest,283,swordGold,51,76,1,1
+56,diamond ore,270,pickaxeWood,301,151,0,0
+56,diamond ore,274,pickaxeStone,301,76,0,0
+56,diamond ore,285,pickaxeGold,301,25,0,0
+57,diamond block,270,pickaxeWood,501,250,0,0
+57,diamond block,274,pickaxeStone,501,125,0,0
+57,diamond block,285,pickaxeGold,501,42,0,0
+58,crafting table,267,swordIron,51,76,1,1
+58,crafting table,268,swordWood,51,76,1,1
+58,crafting table,272,swordStone,51,76,1,1
+58,crafting table,276,swordDiamond,51,76,1,1
+58,crafting table,283,swordGold,51,76,1,1
+60,farmland,267,swordIron,13,18,1,1
+60,farmland,268,swordWood,13,18,1,1
+60,farmland,272,swordStone,13,18,1,1
+60,farmland,276,swordDiamond,13,18,1,1
+60,farmland,283,swordGold,13,18,1,1
+63,sign post,267,swordIron,20,30,1,1
+63,sign post,268,swordWood,20,30,1,1
+63,sign post,272,swordStone,20,30,1,1
+63,sign post,276,swordDiamond,20,30,1,1
+63,sign post,283,swordGold,20,30,1,1
+64,wood door,267,swordIron,61,90,1,1
+64,wood door,268,swordWood,61,90,1,1
+64,wood door,272,swordStone,61,90,1,1
+64,wood door,276,swordDiamond,61,90,1,1
+64,wood door,283,swordGold,61,90,1,1
+65,ladder,258,hatchetIron,13,2,1,1
+65,ladder,267,swordIron,8,13,1,1
+65,ladder,268,swordWood,8,13,1,1
+65,ladder,271,hatchetWood,13,6,1,1
+65,ladder,272,swordStone,8,13,1,1
+65,ladder,275,hatchetStone,13,3,1,1
+65,ladder,276,swordDiamond,8,13,1,1
+65,ladder,279,hatchetDiamond,13,2,1,1
+65,ladder,283,swordGold,8,13,1,1
+65,ladder,286,hatchetGold,13,1,1,1
+66,rails,267,swordIron,15,21,1,1
+66,rails,268,swordWood,15,21,1,1
+66,rails,272,swordStone,15,21,1,1
+66,rails,276,swordDiamond,15,21,1,1
+66,rails,283,swordGold,15,21,1,1
+68,wall sign,267,swordIron,20,30,1,1
+68,wall sign,268,swordWood,20,30,1,1
+68,wall sign,272,swordStone,20,30,1,1
+68,wall sign,276,swordDiamond,20,30,1,1
+68,wall sign,283,swordGold,20,30,1,1
+69,lever,267,swordIron,10,15,1,1
+69,lever,268,swordWood,10,15,1,1
+69,lever,272,swordStone,10,15,1,1
+69,lever,276,swordDiamond,10,15,1,1
+69,lever,283,swordGold,10,15,1,1
+72,wood pressure plate,267,swordIron,10,15,1,1
+72,wood pressure plate,268,swordWood,10,15,1,1
+72,wood pressure plate,272,swordStone,10,15,1,1
+72,wood pressure plate,276,swordDiamond,10,15,1,1
+72,wood pressure plate,283,swordGold,10,15,1,1
+73,redstone ore,270,pickaxeWood,301,151,0,0
+73,redstone ore,274,pickaxeStone,301,76,0,0
+73,redstone ore,285,pickaxeGold,301,25,0,0
+74,redstone ore glowing,270,pickaxeWood,301,151,0,0
+74,redstone ore glowing,274,pickaxeStone,301,76,0,0
+74,redstone ore glowing,285,pickaxeGold,301,25,0,0
+77,stone button,0,empty hand,15,51,1,0
+77,stone button,256,shovelIron,15,51,1,0
+77,stone button,257,pickaxeIron,15,3,1,1
+77,stone button,258,hatchetIron,15,51,1,0
+77,stone button,267,swordIron,10,51,1,0
+77,stone button,268,swordWood,10,51,1,0
+77,stone button,269,shovelWood,15,51,1,0
+77,stone button,270,pickaxeWood,15,8,1,1
+77,stone button,271,hatchetWood,15,51,1,0
+77,stone button,272,swordStone,10,51,1,0
+77,stone button,273,shovelStone,15,51,1,0
+77,stone button,274,pickaxeStone,15,4,1,1
+77,stone button,275,hatchetStone,15,51,1,0
+77,stone button,276,swordDiamond,10,51,1,0
+77,stone button,277,shovelDiamond,15,51,1,0
+77,stone button,278,pickaxeDiamond,15,2,1,1
+77,stone button,279,hatchetDiamond,15,51,1,0
+77,stone button,283,swordGold,10,51,1,0
+77,stone button,284,shovelGold,15,51,1,0
+77,stone button,285,pickaxeGold,15,2,1,1
+77,stone button,286,hatchetGold,15,51,1,0
+77,stone button,359,shears,15,51,1,0
+79,ice,267,swordIron,10,15,1,1
+79,ice,268,swordWood,10,15,1,1
+79,ice,272,swordStone,10,15,1,1
+79,ice,276,swordDiamond,10,15,1,1
+79,ice,283,swordGold,10,15,1,1
+81,cactus,267,swordIron,8,13,1,1
+81,cactus,268,swordWood,8,13,1,1
+81,cactus,272,swordStone,8,13,1,1
+81,cactus,276,swordDiamond,8,13,1,1
+81,cactus,283,swordGold,8,13,1,1
+82,clay,267,swordIron,13,18,1,1
+82,clay,268,swordWood,13,18,1,1
+82,clay,272,swordStone,13,18,1,1
+82,clay,276,swordDiamond,13,18,1,1
+82,clay,283,swordGold,13,18,1,1
+84,jukebox,267,swordIron,41,61,1,1
+84,jukebox,268,swordWood,41,61,1,1
+84,jukebox,272,swordStone,41,61,1,1
+84,jukebox,276,swordDiamond,41,61,1,1
+84,jukebox,283,swordGold,41,61,1,1
+85,fence,267,swordIron,41,61,1,1
+85,fence,268,swordWood,41,61,1,1
+85,fence,272,swordStone,41,61,1,1
+85,fence,276,swordDiamond,41,61,1,1
+85,fence,283,swordGold,41,61,1,1
+88,soul sand,267,swordIron,10,15,1,1
+88,soul sand,268,swordWood,10,15,1,1
+88,soul sand,272,swordStone,10,15,1,1
+88,soul sand,276,swordDiamond,10,15,1,1
+88,soul sand,283,swordGold,10,15,1,1
+89,glowstone,267,swordIron,6,9,1,1
+89,glowstone,268,swordWood,6,9,1,1
+89,glowstone,272,swordStone,6,9,1,1
+89,glowstone,276,swordDiamond,6,9,1,1
+89,glowstone,283,swordGold,6,9,1,1
+92,cake,267,swordIron,10,15,1,1
+92,cake,268,swordWood,10,15,1,1
+92,cake,272,swordStone,10,15,1,1
+92,cake,276,swordDiamond,10,15,1,1
+92,cake,283,swordGold,10,15,1,1
+96,trapdoor,267,swordIron,61,90,1,1
+96,trapdoor,268,swordWood,61,90,1,1
+96,trapdoor,272,swordStone,61,90,1,1
+96,trapdoor,276,swordDiamond,61,90,1,1
+96,trapdoor,283,swordGold,61,90,1,1
+97,silverfish,267,swordIron,15,23,1,1
+97,silverfish,268,swordWood,15,23,1,1
+97,silverfish,272,swordStone,15,23,1,1
+97,silverfish,276,swordDiamond,15,23,1,1
+97,silverfish,283,swordGold,15,23,1,1
+99,brown mushroom cap,267,swordIron,4,6,1,1
+99,brown mushroom cap,268,swordWood,4,6,1,1
+99,brown mushroom cap,272,swordStone,4,6,1,1
+99,brown mushroom cap,276,swordDiamond,4,6,1,1
+99,brown mushroom cap,283,swordGold,4,6,1,1
+100,red mushroom cap,267,swordIron,4,6,1,1
+100,red mushroom cap,268,swordWood,4,6,1,1
+100,red mushroom cap,272,swordStone,4,6,1,1
+100,red mushroom cap,276,swordDiamond,4,6,1,1
+100,red mushroom cap,283,swordGold,4,6,1,1
+102,glass pane,267,swordIron,6,9,1,1
+102,glass pane,268,swordWood,6,9,1,1
+102,glass pane,272,swordStone,6,9,1,1
+102,glass pane,276,swordDiamond,6,9,1,1
+102,glass pane,283,swordGold,6,9,1,1
+103,melon,258,hatchetIron,30,5,1,1
+103,melon,271,hatchetWood,30,15,1,1
+103,melon,275,hatchetStone,30,8,1,1
+103,melon,279,hatchetDiamond,30,4,1,1
+103,melon,286,hatchetGold,30,3,1,1
+106,vine,258,hatchetIron,6,1,1,1
+106,vine,271,hatchetWood,6,3,1,1
+106,vine,275,hatchetStone,6,2,1,1
+106,vine,279,hatchetDiamond,6,1,1,1
+106,vine,286,hatchetGold,6,1,1,1
+107,fence gate,267,swordIron,41,61,1,1
+107,fence gate,268,swordWood,41,61,1,1
+107,fence gate,272,swordStone,41,61,1,1
+107,fence gate,276,swordDiamond,41,61,1,1
+107,fence gate,283,swordGold,41,61,1,1
+110,mycelium,267,swordIron,13,18,1,1
+110,mycelium,268,swordWood,13,18,1,1
+110,mycelium,272,swordStone,13,18,1,1
+110,mycelium,276,swordDiamond,13,18,1,1
+110,mycelium,283,swordGold,13,18,1,1
+122,dragon egg,267,swordIron,61,90,1,1
+122,dragon egg,268,swordWood,61,90,1,1
+122,dragon egg,272,swordStone,61,90,1,1
+122,dragon egg,276,swordDiamond,61,90,1,1
+122,dragon egg,283,swordGold,61,90,1,1
+123,redstone lamp off,267,swordIron,6,9,1,1
+123,redstone lamp off,268,swordWood,6,9,1,1
+123,redstone lamp off,272,swordStone,6,9,1,1
+123,redstone lamp off,276,swordDiamond,6,9,1,1
+123,redstone lamp off,283,swordGold,6,9,1,1
+124,redstone lamp on,267,swordIron,6,9,1,1
+124,redstone lamp on,268,swordWood,6,9,1,1
+124,redstone lamp on,272,swordStone,6,9,1,1
+124,redstone lamp on,276,swordDiamond,6,9,1,1
+124,redstone lamp on,283,swordGold,6,9,1,1
