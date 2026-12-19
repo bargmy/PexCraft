@@ -107,6 +107,25 @@ int main(void) {
         found_mode = 1;
     }
     assert(found_mode);
+    assert(pex_lang_table_set("selectWorld.mapFeatures", "Generate Structures:"));
+    assert(pex_lang_table_set("selectWorld.mapType", "World Type:"));
+    g_create_more_options = 1;
+    for (int enabled = 0; enabled <= 1; ++enabled) {
+        g_pending_map_features = g_pending_world_type = enabled;
+        rebuild_screen();
+        int found = 0;
+        for (int i = 0; i < g_button_count; ++i) {
+            if (g_buttons[i].id == 4) {
+                assert(!strcmp(g_buttons[i].label, enabled ? "Generate Structures: ON" : "Generate Structures: OFF"));
+                found |= 1;
+            } else if (g_buttons[i].id == 5) {
+                assert(!strcmp(g_buttons[i].label, enabled ? "World Type: Default" : "World Type: Superflat"));
+                found |= 2;
+            }
+        }
+        assert(found == 3);
+    }
+    g_create_more_options = 0;
     int cx = flat_local_chunk_x(0), cz = flat_local_chunk_z(0);
     g_flat_world_chunk_generated[cz][cx] = 1;
     g_flat_chunk_world_cx[cz][cx] = g_flat_chunk_world_cz[cz][cx] = 0;

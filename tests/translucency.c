@@ -30,6 +30,28 @@ static int sample_ice(int below, int both, int reverse) {
     return rgba[0];
 }
 
+/* A rear face alone must leave the background visible through glass. */
+static int sample_glass(int face, int below) {
+    FlatDirectMeshBuilder mesh;
+    flat_direct_begin(&mesh);
+    emit_world_block_face(BLOCK_GLASS, 0, 64, 0, face);
+    flat_direct_end();
+    mesh.glass_icount = mesh.icount;
+    int cx = flat_local_chunk_x(0), cz = flat_local_chunk_z(0);
+    assert(flat_gl_cpu_mesh_install(4, cz, cx, 0, &mesh, 0, 1, g_flat_world_origin_x, g_flat_world_origin_z));
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
+    glRotatef(below ? -90 : 90, 1, 0, 0);
+    glTranslatef(-0.5f, -64.5f, -0.5f);
+    FlatRenderSectionRef ref = {cx, cz, 4, 0};
+    g_flat_section_skip_pass[4][cz][cx][0] = 0;
+    draw_flat_section_passes_gl_cpu(&ref, 1);
+    unsigned char rgba[4];
+    glReadPixels(16, 16, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    return rgba[0];
+}
+
 int main(void) {
     assert(SDL_Init(SDL_INIT_VIDEO) == 0);
     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
@@ -55,6 +77,12 @@ int main(void) {
         fprintf(stderr, "Ice from %s, single %d, front first %d, back first %d\n",
                 below ? "below" : "above", single, front_first, back_first);
         assert(single > 0 && single == front_first && single == back_first);
+    }
+    for (int below = 0; below <= 1; ++below) {
+        int front = sample_glass(!below, below);
+        int back = sample_glass(below, below);
+        fprintf(stderr, "Glass from %s, front %d, back %d\n", below ? "below" : "above", front, back);
+        assert(front > 0 && back == 0);
     }
     SDL_GL_DeleteContext(context);
     SDL_DestroyWindow(window);

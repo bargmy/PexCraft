@@ -1150,10 +1150,15 @@ static void rebuild_screen(void) {
             add_button_full(2, g_gui_w / 2 - 75, 100, 150, 20, gm_label, BUTTON_NORMAL);
             add_button_full(3, g_gui_w / 2 - 75, 172, 150, 20, tr_key_default("selectWorld.moreWorldOptions", "More World Options..."), BUTTON_NORMAL);
         } else {
-            char mf[64];
-            snprintf(mf, sizeof(mf), "%s: %s", tr_key_default("selectWorld.mapFeatures", "Generate Structures"), g_pending_map_features ? tr_key_default("options.on", "ON") : tr_key_default("options.off", "OFF"));
+            char mf[64], wt[96];
+            snprintf(mf, sizeof(mf), "%s %s",
+                     tr_key_default("selectWorld.mapFeatures", "Generate Structures:"),
+                     g_pending_map_features ? tr_key_default("options.on", "ON") : tr_key_default("options.off", "OFF"));
             add_button_full(4, g_gui_w / 2 - 155, 100, 150, 20, mf, BUTTON_NORMAL);
-            { char wt[96]; snprintf(wt, sizeof(wt), "%s: %s", tr_key_default("selectWorld.mapType", "World Type"), g_pending_world_type ? tr_key_default("generator.default", "Default") : tr_key_default("generator.flat", "Superflat")); add_button_full(5, g_gui_w / 2 + 5, 100, 150, 20, wt, BUTTON_NORMAL); }
+            snprintf(wt, sizeof(wt), "%s %s",
+                     tr_key_default("selectWorld.mapType", "World Type:"),
+                     g_pending_world_type ? tr_key_default("generator.default", "Default") : tr_key_default("generator.flat", "Superflat"));
+            add_button_full(5, g_gui_w / 2 + 5, 100, 150, 20, wt, BUTTON_NORMAL);
             add_button_full(3, g_gui_w / 2 - 75, 172, 150, 20, tr_key_default("gui.done", "Done"), BUTTON_NORMAL);
         }
     } else if (g_screen == SCREEN_RENAME_WORLD) {

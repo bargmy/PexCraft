@@ -1556,9 +1556,11 @@ typedef struct FlatDirectMeshBuilder {
        glass block. These are index boundaries inside the combined pass-0 mesh. */
     uint32_t opaque_icount_end;
     uint32_t alpha_one_sided_icount_end;
+    uint32_t glass_icount;
 } FlatDirectMeshBuilder;
 
 typedef struct FlatGLCpuMesh {
+    uint32_t glass_start, glass_icount;
     PexVertex *v;
     PexVertex *lit_v;
     uint32_t *i;
@@ -2671,6 +2673,8 @@ static int flat_gl_cpu_mesh_install(int sy, int cz, int cx, int pass, FlatDirect
     flat_gl_cpu_mesh_free(m);
     m->alpha_test = b->uses_alpha_test ? 1 : 0;
     m->two_sided = b->two_sided ? 1 : 0;
+    m->glass_start = b->opaque_icount_end;
+    m->glass_icount = b->glass_icount;
     m->list = gl_compile_flat_mesh_list(b);
     if (m->list) {
         free(b->v);
@@ -2857,6 +2861,29 @@ static void flat_gl_draw_cpu_mesh_android16(FlatGLCpuMesh *m) {
 }
 #endif
 
+/* World cubes wind clockwise from outside. Only glass should hide its
+   rear surface here. Plants and canonical leaf boundaries need both sides. */
+#if defined(PEX_PLATFORM_LINUX_SDL2) || defined(PEX_PLATFORM_LGWEBOS) || defined(PEX_PLATFORM_WASM)
+static void flat_draw_index_ranges(const FlatGLCpuMesh *m, const uint32_t *indices) {
+    if (m->glass_icount) {
+        uint32_t first = m->glass_start, end = first + m->glass_icount;
+        uintptr_t base = (uintptr_t)indices; /* zero for a bound element buffer */
+        if (first) glDrawElements(GL_TRIANGLES, first, GL_UNSIGNED_INT, indices);
+        glFrontFace(GL_CW);
+        glEnable(GL_CULL_FACE);
+        glDrawElements(GL_TRIANGLES, m->glass_icount, GL_UNSIGNED_INT, (const void *)(base + first * sizeof(uint32_t)));
+        glDisable(GL_CULL_FACE);
+        glFrontFace(GL_CCW);
+        if (end < m->icount)
+            glDrawElements(GL_TRIANGLES, m->icount - end, GL_UNSIGNED_INT, (const void *)(base + end * sizeof(uint32_t)));
+    } else {
+        glDrawElements(GL_TRIANGLES, m->icount, GL_UNSIGNED_INT, indices);
+    }
+}
+#else
+#define flat_draw_index_ranges(m, indices) glDrawElements(GL_TRIANGLES, (m)->icount, GL_UNSIGNED_INT, (indices))
+#endif
+
 static void flat_gl_draw_cpu_mesh(FlatGLCpuMesh *m) {
 #if defined(PEX_PLATFORM_PSP)
     (void)m;
@@ -2877,7 +2904,7 @@ static void flat_gl_draw_cpu_mesh(FlatGLCpuMesh *m) {
         glTexCoordPointer(2, GL_FLOAT, sizeof(PexVertex), (const GLvoid*)offsetof(PexVertex, u));
         glColorPointer(4, GL_UNSIGNED_BYTE, sizeof(PexVertex), (const GLvoid*)offsetof(PexVertex, color));
         pex_shaders_terrain_array_pointers(NULL, 1);
-        glDrawElements(GL_TRIANGLES, (GLsizei)m->icount, GL_UNSIGNED_INT, (const GLvoid*)0);
+        flat_draw_index_ranges(m, NULL);
         pex_shaders_terrain_arrays_end();
         return;
     }
@@ -2898,7 +2925,7 @@ static void flat_gl_draw_cpu_mesh(FlatGLCpuMesh *m) {
     glTexCoordPointer(2, GL_FLOAT, sizeof(PexVertex), (const GLvoid*)&draw_v[0].u);
     glColorPointer(4, GL_UNSIGNED_BYTE, sizeof(PexVertex), (const GLvoid*)&draw_v[0].color);
     pex_shaders_terrain_array_pointers(draw_v, 0);
-    glDrawElements(GL_TRIANGLES, (GLsizei)m->icount, GL_UNSIGNED_INT, (const GLvoid*)m->i);
+    flat_draw_index_ranges(m, m->i);
     pex_shaders_terrain_arrays_end();
 #endif
 #endif
@@ -5713,6 +5740,24 @@ static void emit_world_block_face(int id, int x, int y, int z, int face) {
     emit_world_block_face_at(id, x, y, z, face);
 }
 
+static int emit_section_glass(int x0, int x1, int y0, int y1, int z0, int z1) {
+    int emitted = 0;
+    for (int y = y0; y <= y1; ++y) {
+        if (g_flat_direct_builder && async_section_mesh_cancel_requested()) break;
+        for (int z = z0; z <= z1; ++z) {
+            for (int x = x0; x <= x1; ++x) {
+                if (flat_get_block(x, y, z) != BLOCK_GLASS) continue;
+                for (int face = 0; face < 6; ++face) {
+                    if (!flat_face_exposed_for_block(BLOCK_GLASS, x, y, z, face)) continue;
+                    emit_world_block_face(BLOCK_GLASS, x, y, z, face);
+                    emitted = 1;
+                }
+            }
+        }
+    }
+    return emitted;
+}
+
 static void draw_world_block_face(int id, int x, int y, int z, int face) {
     glBegin(GL_QUADS);
     emit_world_block_face(id, x, y, z, face);
@@ -7303,7 +7348,7 @@ static void rebuild_flat_section_mesh(int sy, int cx, int cz) {
     if (y1 > FLAT_WORLD_Y_MAX) y1 = FLAT_WORLD_Y_MAX;
 
     int has0 = 0, has1 = 0, has_special = 0, has_cutout = 0, has_alpha_texture = 0;
-    int cancelled = 0;
+    int cancelled = 0, has_glass = 0;
     FlatDirectMeshBuilder mb0, mb1;
     memset(&mb0, 0, sizeof(mb0));
     memset(&mb1, 0, sizeof(mb1));
@@ -7325,7 +7370,8 @@ static void rebuild_flat_section_mesh(int sy, int cx, int cz) {
                 if (block_is_lava(id)) { has_cutout = 1; continue; }
                 if (id == BLOCK_ICE || id == BLOCK_PORTAL || id == BLOCK_END_PORTAL) { has1 = 1; continue; }
                 if (block_is_liquid(id)) { if (flat_separate_liquid_pass_enabled()) { has1 = 1; continue; } }
-                if (id == BLOCK_GLASS || id == BLOCK_SNOW_LAYER) { has_alpha_texture = 1; continue; }
+                if (id == BLOCK_GLASS) { has_glass = 1; continue; }
+                if (id == BLOCK_SNOW_LAYER) { has_alpha_texture = 1; continue; }
                 if (block_uses_special_model(id)) { has_special = 1; continue; }
                 if (block_uses_cross_plant_model(id)) { has_cutout = 1; continue; }
                 if (id == BLOCK_LEAVES && flat_fancy_cutout_terrain_enabled()) { has_cutout = 1; continue; }
@@ -7343,6 +7389,13 @@ static void rebuild_flat_section_mesh(int sy, int cx, int cz) {
     }
     mb0.opaque_icount_end = mb0.icount;
 
+    if (!cancelled && has_glass) {
+        glEnable(GL_ALPHA_TEST);
+        has0 |= emit_section_glass(x0, x1, y0, y1, z0, z1);
+        mb0.glass_icount = mb0.icount - mb0.opaque_icount_end;
+        glDisable(GL_ALPHA_TEST);
+    }
+
     /* Layer 1: alpha-tested but still one-sided geometry. Glass, leaves, snow
        and grass overlays need discard, but not double-sided rasterization. */
     if (!cancelled && (has_alpha_texture || has_cutout)) {
@@ -7356,7 +7409,7 @@ static void rebuild_flat_section_mesh(int sy, int cx, int cz) {
                     int id = flat_get_block(x, y, z);
                     if (!id) continue;
                     if (id == BLOCK_SNOW_LAYER) { emit_snow_layer_block(x, y, z); has0 = 1; continue; }
-                    if (id == BLOCK_GLASS || (id == BLOCK_LEAVES && flat_fancy_cutout_terrain_enabled())) {
+                    if (id == BLOCK_LEAVES && flat_fancy_cutout_terrain_enabled()) {
                         for (int face = 0; face < 6; face++) {
                             if (flat_face_exposed_for_block(id, x, y, z, face)) { emit_world_block_face(id, x, y, z, face); has0 = 1; }
                         }
@@ -7405,7 +7458,7 @@ static void rebuild_flat_section_mesh(int sy, int cx, int cz) {
 
     /* Non-Android backends still consume the combined builder, so retain the
        conservative aggregate flags there. Android uses the real index ranges. */
-    if (has_cutout || has_special || has_alpha_texture) mb0.uses_alpha_test = 1;
+    if (has_glass || has_cutout || has_special || has_alpha_texture) mb0.uses_alpha_test = 1;
     if (has_cutout || has_special) mb0.two_sided = 1;
     glColor4f(1,1,1,1);
     flat_direct_end();
@@ -7485,7 +7538,7 @@ static void rebuild_flat_section_list(int sy, int cx, int cz) {
     if (z1 >= g_flat_world_origin_z + FLAT_WORLD_SIZE) z1 = g_flat_world_origin_z + FLAT_WORLD_SIZE - 1;
     if (y1 > FLAT_WORLD_Y_MAX) y1 = FLAT_WORLD_Y_MAX;
 
-    int has0 = 0, has1 = 0, has_special = 0, has_cutout = 0;
+    int has0 = 0, has1 = 0, has_special = 0, has_cutout = 0, has_glass = 0;
 
     glNewList(g_flat_section_lists[sy][cz][cx][0], GL_COMPILE);
     glBindTexture(GL_TEXTURE_2D, tex_terrain.id);
@@ -7509,7 +7562,8 @@ static void rebuild_flat_section_list(int sy, int cx, int cz) {
                     if (flat_separate_liquid_pass_enabled()) { has1 = 1; continue; }
                 }
                 if (block_uses_special_model(id)) { has_special = 1; continue; }
-                if (id == BLOCK_GLASS || block_uses_cross_plant_model(id)) { has_cutout = 1; continue; }
+                if (id == BLOCK_GLASS) { has_glass = 1; continue; }
+                if (block_uses_cross_plant_model(id)) { has_cutout = 1; continue; }
                 if (id == BLOCK_LEAVES && flat_fancy_cutout_terrain_enabled()) { has_cutout = 1; continue; }
                 if (id == BLOCK_GRASS && flat_fancy_grass_overlay_enabled()) {
                     for (int face = 2; face <= 5; face++) {
@@ -7535,6 +7589,21 @@ static void rebuild_flat_section_list(int sy, int cx, int cz) {
         }
     }
 
+    if (has_glass) {
+        glDisable(GL_BLEND);
+        glDepthMask(GL_TRUE);
+        glEnable(GL_ALPHA_TEST);
+        glAlphaFunc(GL_GREATER, 0.5f);
+#if defined(PEX_PLATFORM_WASM) || defined(PEX_PLATFORM_LINUX_SDL2) || defined(PEX_PLATFORM_LGWEBOS)
+        glEnable(GL_CULL_FACE);
+#endif
+        glBegin(GL_QUADS);
+        has0 |= emit_section_glass(x0, x1, y0, y1, z0, z1);
+        glEnd();
+        glDisable(GL_CULL_FACE);
+        glDisable(GL_ALPHA_TEST);
+    }
+
     if (has_cutout) {
         glDisable(GL_BLEND);
         glDepthMask(GL_TRUE);
@@ -7548,7 +7617,7 @@ static void rebuild_flat_section_list(int sy, int cx, int cz) {
                     if (!id) continue;
                     if (block_is_lava(id)) { emit_liquid_block_faces(id, x, y, z); has0 = 1; continue; }
                     if (block_uses_cross_plant_model(id)) { emit_cross_plant_block(id, x, y, z); if (stivufine_better_snow_cross_target(id)) emit_better_snow_overlay_if(x, y, z, 2.0f / 16.0f); has0 = 1; continue; }
-                    if (id == BLOCK_GLASS || (id == BLOCK_LEAVES && flat_fancy_cutout_terrain_enabled())) {
+                    if (id == BLOCK_LEAVES && flat_fancy_cutout_terrain_enabled()) {
                         for (int face = 0; face < 6; face++) {
                             if (flat_face_exposed_for_block(id, x, y, z, face)) { emit_world_block_face(id, x, y, z, face); has0 = 1; }
                         }
@@ -9509,6 +9578,11 @@ static void draw_flat_section_passes(const FlatRenderSectionRef *refs, int count
     glDepthFunc(GL_LEQUAL);
     glDisable(GL_ALPHA_TEST);
     glDepthMask(GL_TRUE);
+    /* The WASM display-list shim records culling per batch, but winding
+       is live GL state and must be set at playback. */
+#if defined(PEX_PLATFORM_WASM) || defined(PEX_PLATFORM_LINUX_SDL2) || defined(PEX_PLATFORM_LGWEBOS)
+    glFrontFace(GL_CW);
+#endif
     for (int i = 0; i < count; i++) {
         int cx = refs[i].cx, cz = refs[i].cz, sy = refs[i].sy;
         if (flat_chunk_light_ready(cx, cz) && g_flat_section_valid[sy][cz][cx] && !g_flat_section_skip_pass[sy][cz][cx][0] &&
@@ -9516,6 +9590,9 @@ static void draw_flat_section_passes(const FlatRenderSectionRef *refs, int count
             glCallList(g_flat_section_lists[sy][cz][cx][0]);
         }
     }
+#if defined(PEX_PLATFORM_WASM) || defined(PEX_PLATFORM_LINUX_SDL2) || defined(PEX_PLATFORM_LGWEBOS)
+    glFrontFace(GL_CCW);
+#endif
     pex_gl_restore_shade_model(old_shade_model);
     glColor4f(1,1,1,1);
 }
