@@ -1956,9 +1956,7 @@ static float passive_biome_temperature_125(int x, int z) {
 }
 
 static int passive_snow_layer_can_place_125(int x,int y,int z) {
-    int below=flat_get_block(x,y-1,z);
-    if(below==0||block_is_liquid(below))return 0;
-    return below==BLOCK_LEAVES || flat_block_is_solid(below);
+    return flat_snow_layer_can_stay_at(x,y,z);
 }
 
 static void passive_snowman_tick_snow_trail(PassiveMob *m) {

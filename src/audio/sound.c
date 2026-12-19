@@ -1038,24 +1038,14 @@ static void pex_game_music_reset_delay(int ticks) {
 }
 
 static void pex_menu_music_start_once(void) {
-    static const char *legacy_title_tracks[] = {
-        "calm1.ogg", "calm2.ogg", "calm3.ogg",
-        "hal1.ogg", "hal2.ogg", "hal3.ogg", "hal4.ogg",
-        "nuance1.ogg", "nuance2.ogg",
-        "piano1.ogg", "piano2.ogg", "piano3.ogg"
-    };
-    if (g_opts.music <= 0.001f) return;
-    char resources[MAX_PATHBUF], music[MAX_PATHBUF], game[MAX_PATHBUF], picked[MAX_PATHBUF];
+    static const char *menu_tracks[] = {"menu1.ogg", "menu2.ogg", "menu3.ogg", "menu4.ogg"};
+    if (g_opts.music <= 0.001f || g_menu_music_started) return;
+    char resources[MAX_PATHBUF], music[MAX_PATHBUF], menu[MAX_PATHBUF], picked[MAX_PATHBUF];
     classic_resources_path(resources, sizeof(resources));
     path_join(music, sizeof(music), resources, "music");
-    path_join(game, sizeof(game), music, "game");
-    pex_pick_music_file_from_list(legacy_title_tracks, (int)ARRAY_COUNT(legacy_title_tracks), game, picked, sizeof(picked));
-    if (!picked[0]) {
-        /* Some installs only selected the separate menu asset pack. */
-        static const char *menu[] = {"menu1.ogg", "menu2.ogg", "menu3.ogg", "menu4.ogg"};
-        path_join(game, sizeof(game), music, "menu");
-        pex_pick_music_file_from_list(menu, (int)ARRAY_COUNT(menu), game, picked, sizeof(picked));
-    }
+    path_join(menu, sizeof(menu), music, "menu");
+    /* Gameplay music is a separate download and must stay in the world. */
+    pex_pick_music_file_from_list(menu_tracks, (int)ARRAY_COUNT(menu_tracks), menu, picked, sizeof(picked));
     if (picked[0] && pex_play_background_music_file(picked)) g_menu_music_started = 1;
 }
 
@@ -1078,12 +1068,21 @@ static void pex_sound_stop_world_audio(void) {
     pex_sound_backend_stop_record();
 }
 
+static int passive_dragon_exists_125(void);
+
 static void pex_game_music_tick(void) {
     static const char *overworld_tracks[] = {
         "calm1.ogg", "calm2.ogg", "calm3.ogg",
         "hal1.ogg", "hal2.ogg", "hal3.ogg", "hal4.ogg",
         "nuance1.ogg", "nuance2.ogg",
         "piano1.ogg", "piano2.ogg", "piano3.ogg"
+    };
+    static const char *nether_tracks[] = {
+        "nether/nether1.ogg", "nether/nether2.ogg", "nether/nether3.ogg", "nether/nether4.ogg"
+    };
+    static const char *creative_tracks[] = {
+        "creative/creative1.ogg", "creative/creative2.ogg", "creative/creative3.ogg",
+        "creative/creative4.ogg", "creative/creative5.ogg", "creative/creative6.ogg"
     };
     char resources[MAX_PATHBUF], music[MAX_PATHBUF], game[MAX_PATHBUF], picked[MAX_PATHBUF];
 
@@ -1102,7 +1101,17 @@ static void pex_game_music_tick(void) {
     path_join(game, sizeof(game), music, "game");
     picked[0] = 0;
 
-    pex_pick_music_file_from_list(overworld_tracks, (int)ARRAY_COUNT(overworld_tracks), game, picked, sizeof(picked));
+    if (g_current_dimension == PEX_DIM_END) {
+        const char *end_track = passive_dragon_exists_125() ? "end/boss.ogg" : "end/end.ogg";
+        pex_pick_music_file_from_list(&end_track, 1, game, picked, sizeof(picked));
+    } else if (g_current_dimension == PEX_DIM_NETHER) {
+        pex_pick_music_file_from_list(nether_tracks, (int)ARRAY_COUNT(nether_tracks), game, picked, sizeof(picked));
+    } else if (player_is_creative()) {
+        pex_pick_music_file_from_list(creative_tracks, (int)ARRAY_COUNT(creative_tracks), game, picked, sizeof(picked));
+    }
+    if (!picked[0]) {
+        pex_pick_music_file_from_list(overworld_tracks, (int)ARRAY_COUNT(overworld_tracks), game, picked, sizeof(picked));
+    }
     if (picked[0] && pex_play_background_music_file(picked)) {
         g_pex_game_music_started = 1;
         g_pex_game_music_ticks_before = (rand() % 12000) + 12000;

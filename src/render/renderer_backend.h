@@ -68,6 +68,7 @@ typedef struct PexRenderState {
     int alpha_test_enabled;
     int depth_enabled;
     int depth_write;
+    int depth_only;
     int fog_enabled;
     float fog_start;
     float fog_end;

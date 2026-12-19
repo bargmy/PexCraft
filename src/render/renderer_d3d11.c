@@ -69,6 +69,7 @@ typedef struct PexD3D11Native {
     ID3D11SamplerState *sampler_wrap;
     ID3D11SamplerState *sampler_clamp;
     ID3D11BlendState *blend_off;
+    ID3D11BlendState *depth_only;
     ID3D11BlendState *blend_alpha;
     ID3D11DepthStencilState *depth_on_write;
     ID3D11DepthStencilState *depth_on_nowrite;
@@ -400,6 +401,8 @@ static int pxr_d3d11_create_pipeline(void) {
 
     D3D11_BLEND_DESC bd; memset(&bd, 0, sizeof(bd));
     bd.RenderTarget[0].BlendEnable = FALSE;
+    bd.RenderTarget[0].RenderTargetWriteMask = 0;
+    if (FAILED(ID3D11Device_CreateBlendState(g_pxr_d3d11.dev, &bd, &g_pxr_d3d11.depth_only))) return 0;
     bd.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
     ID3D11Device_CreateBlendState(g_pxr_d3d11.dev, &bd, &g_pxr_d3d11.blend_off);
     bd.RenderTarget[0].BlendEnable = TRUE;
@@ -435,6 +438,7 @@ static void pxr_d3d11_release_pipeline(void) {
     if (g_pxr_d3d11.ps) { ID3D11PixelShader_Release(g_pxr_d3d11.ps); g_pxr_d3d11.ps = NULL; }
     if (g_pxr_d3d11.sampler_wrap) { ID3D11SamplerState_Release(g_pxr_d3d11.sampler_wrap); g_pxr_d3d11.sampler_wrap = NULL; }
     if (g_pxr_d3d11.sampler_clamp) { ID3D11SamplerState_Release(g_pxr_d3d11.sampler_clamp); g_pxr_d3d11.sampler_clamp = NULL; }
+    if (g_pxr_d3d11.depth_only) { ID3D11BlendState_Release(g_pxr_d3d11.depth_only); g_pxr_d3d11.depth_only = NULL; }
     if (g_pxr_d3d11.blend_off) { ID3D11BlendState_Release(g_pxr_d3d11.blend_off); g_pxr_d3d11.blend_off = NULL; }
     if (g_pxr_d3d11.blend_alpha) { ID3D11BlendState_Release(g_pxr_d3d11.blend_alpha); g_pxr_d3d11.blend_alpha = NULL; }
     if (g_pxr_d3d11.depth_on_write) { ID3D11DepthStencilState_Release(g_pxr_d3d11.depth_on_write); g_pxr_d3d11.depth_on_write = NULL; }
@@ -701,10 +705,12 @@ static int pxr_d3d11_constant_state_equal(const PexRenderState *a, const PexRend
 static void pxr_d3d11_apply_state(const PexRenderState *s) {
     if (!g_pxr_d3d11.ctx || !s) return;
     float blend_factor[4] = {0,0,0,0};
-    if (!g_pxr_d3d11.cache_valid || g_pxr_d3d11.last_blend != s->blend_enabled) {
-        ID3D11BlendState *bs = s->blend_enabled ? g_pxr_d3d11.blend_alpha : g_pxr_d3d11.blend_off;
+    int blend_mode = s->depth_only ? 2 : s->blend_enabled;
+    if (!g_pxr_d3d11.cache_valid || g_pxr_d3d11.last_blend != blend_mode) {
+        ID3D11BlendState *bs = s->depth_only ? g_pxr_d3d11.depth_only :
+            s->blend_enabled ? g_pxr_d3d11.blend_alpha : g_pxr_d3d11.blend_off;
         ID3D11DeviceContext_OMSetBlendState(g_pxr_d3d11.ctx, bs, blend_factor, 0xffffffffu);
-        g_pxr_d3d11.last_blend = s->blend_enabled;
+        g_pxr_d3d11.last_blend = blend_mode;
     }
     if (!g_pxr_d3d11.cache_valid || g_pxr_d3d11.last_depth != s->depth_enabled ||
         g_pxr_d3d11.last_depth_write != s->depth_write) {

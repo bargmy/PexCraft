@@ -9799,6 +9799,10 @@ static void draw_translucent_sections_direct(const FlatRenderSectionRef *refs, i
     if (!rb || !flat_separate_liquid_pass_enabled()) return;
     PexRenderState st;
     flat_direct_make_state(&st, 1);
+    /* Match the GL nearest-surface pass across the entire visible set.
+       The console backends retain their single-pass terrain path. */
+    int prepass = pex_using_d3d9() || pex_using_d3d11();
+    if (prepass) st.depth_write = 1;
 #if defined(_WIN32) || defined(PEX_PLATFORM_XBOX_UWP)
     if (pex_using_d3d11()) {
         static PexMeshHandle handles[FLAT_MAX_VISIBLE_SECTIONS];
@@ -9808,14 +9812,20 @@ static void draw_translucent_sections_direct(const FlatRenderSectionRef *refs, i
             PexMeshHandle h = g_flat_section_direct_mesh[sy][cz][cx][1];
             if (flat_chunk_light_ready(cx, cz) && g_flat_section_valid[sy][cz][cx] && !g_flat_section_skip_pass[sy][cz][cx][1] && h) handles[handle_count++] = h;
         }
+        st.depth_only = 1;
+        d3d11_draw_mesh_batch(handles, handle_count, &st);
+        st.depth_only = 0;
         d3d11_draw_mesh_batch(handles, handle_count, &st);
         return;
     }
 #endif
-    for (int i = count - 1; i >= 0; i--) {
-        int cx = refs[i].cx, cz = refs[i].cz, sy = refs[i].sy;
-        PexMeshHandle h = g_flat_section_direct_mesh[sy][cz][cx][1];
-        if (flat_chunk_light_ready(cx, cz) && g_flat_section_valid[sy][cz][cx] && !g_flat_section_skip_pass[sy][cz][cx][1] && h) rb->draw_mesh(h, &st);
+    for (int depth_only = prepass; depth_only >= 0; --depth_only) {
+        st.depth_only = depth_only;
+        for (int i = count - 1; i >= 0; i--) {
+            int cx = refs[i].cx, cz = refs[i].cz, sy = refs[i].sy;
+            PexMeshHandle h = g_flat_section_direct_mesh[sy][cz][cx][1];
+            if (flat_chunk_light_ready(cx, cz) && g_flat_section_valid[sy][cz][cx] && !g_flat_section_skip_pass[sy][cz][cx][1] && h) rb->draw_mesh(h, &st);
+        }
     }
 }
 

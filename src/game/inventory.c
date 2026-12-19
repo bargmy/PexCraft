@@ -3265,7 +3265,7 @@ static int flat_block_blocks_snow(int id) {
 
 static int flat_snow_layer_can_stay_at(int x, int y, int z) {
     if (!flat_in_bounds(x, y, z) || y <= FLAT_WORLD_Y_MIN) return 0;
-    return flat_block_blocks_snow(flat_get_block(x, y - 1, z));
+    return snow_support_125(flat_get_block(x, y - 1, z));
 }
 
 static void flat_set_block_raw(int x, int y, int z, int id) {

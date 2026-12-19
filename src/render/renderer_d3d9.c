@@ -411,9 +411,13 @@ static void pxr_d3d9_apply_state(const PexRenderState *s) {
         g_pxr_d3d9.last_texture_enabled = s->texture_enabled;
         g_pxr_d3d9.last_texture = s->texture;
     }
-    if (!g_pxr_d3d9.cache_valid || g_pxr_d3d9.last_blend != s->blend_enabled) {
+    int blend_mode = s->depth_only ? 2 : s->blend_enabled;
+    if (!g_pxr_d3d9.cache_valid || g_pxr_d3d9.last_blend != blend_mode) {
+        IDirect3DDevice9_SetRenderState(d, D3DRS_COLORWRITEENABLE, s->depth_only ? 0 :
+            D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE | D3DCOLORWRITEENABLE_ALPHA);
+        IDirect3DDevice9_SetRenderState(d, D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
         IDirect3DDevice9_SetRenderState(d, D3DRS_ALPHABLENDENABLE, s->blend_enabled ? TRUE : FALSE);
-        g_pxr_d3d9.last_blend = s->blend_enabled;
+        g_pxr_d3d9.last_blend = blend_mode;
     }
     if (!g_pxr_d3d9.cache_valid || g_pxr_d3d9.last_depth != s->depth_enabled) {
         IDirect3DDevice9_SetRenderState(d, D3DRS_ZENABLE, s->depth_enabled ? TRUE : FALSE);

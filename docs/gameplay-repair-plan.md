@@ -103,3 +103,17 @@ Remaining checks include live multiplayer, in-game listening, weather and other 
 Local travel now uses the ten-tick held-jump delay, with immediate reset on release. The block at the player's feet determines ladder or vine contact. Sneaking arrests descent, horizontal collision starts the climb, and gravity and drag apply after movement. A controlled local 1.2.5 travel probe measured a downward displacement capped at 0.15 blocks and an upward velocity of 0.1176000023 blocks per tick after wall contact. The probe supplied the collision flag, so it checks travel independently of world geometry.
 
 Mining chips use the bounds of the targeted half of a connected model and the actual height of partial blocks. The inset is capped at half the available width on thin faces. The Linux gameplay target runs a separate `--travel` fixture for both slab orientations, all six hit faces, joined chests, vines, ladder contact, low ceilings, double-tap sprint jumps and momentum on stone and ice. These tests cover local simulation. Live multiplayer, visual checks of every block model and complete movement parity remain unverified.
+
+## Music routing and full installed pack audit, 19 December
+
+The title now selects only the four menu tracks. Without the menu pack it stays silent. The in-world selector checks the End and dragon state, Nether, Creative, then the ordinary world pool as a fallback. Linux gameplay tests inspect the SDL music channel on startup and after returning from each world context.
+
+The installed legacy index matched all 491 effect files, 29 music files and 12 records by path, size and digest. FFmpeg decoded all 532. Two independent SDL runs started every file in opposite orders, checked the active mixer chunk and compared decoded PCM lengths and checksums. Two passes over the 210 effect events produced the sample sets listed in the installed sound manifest. The pack also contains classic_hurt and breath outside those event sets. Snow golem silence agrees with the local Java reference.
+
+Of these files, 430 have a matching digest in the local pre-1.6 index. The other 102 include later assets and records packaged differently. File checks do not establish that every gameplay trigger, mix, pitch or timing matches Java. The credits track was checked directly, without a credits sequence.
+
+## Snow generation and ice rendering, 19 December
+
+A local Java 1.2.5 world and the generator each sampled 100 chunks of seed 42. For k from 0 through 99 the chunk coordinates were (43k mod 97 − 48, 13k mod 89 − 44). The Java probe loaded a 3×3 region around each target. It found 13,422 snow layers, 2,620 ice blocks and one unsupported snow layer. PexCraft initially produced 14,207 layers and 2,678 ice blocks. After correcting the transposed temperature lookup, cutoff, source-water check and support rules, it produced 13,207 layers and 2,723 ice blocks. Warm-column snow and ice went from 1,237 to zero. PexCraft still produced 13 layers over air in both runs. Population order and feature placement can differ. The canvas has no propagated block light. Existing saved chunks are untouched.
+
+Direct3D 9 and 11 now resolve the closest translucent terrain surface before blending as OpenGL does. The Linux OpenGL test checks ice over water in Fast and Fancy with smooth lighting on and off. Native Windows appearance still needs verification.

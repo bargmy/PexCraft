@@ -705,6 +705,51 @@ static void test_swimming_and_chests(void) {
 }
 
 /* Check the file actually submitted to SDL, including the action's pitch. */
+static const char *playing_music_path(void) {
+    assert(g_pex_menu_music_channel == PEX_MUSIC_CHANNEL && pMix_Playing(PEX_MUSIC_CHANNEL));
+    for (int i = 0; i < g_sound_chunk_cache_count; ++i)
+        if (g_sound_chunk_cache[i].chunk == g_voices[PEX_MUSIC_CHANNEL].chunk)
+            return g_sound_chunk_cache[i].path;
+    assert(0 && "active music missing from cache");
+    return "";
+}
+
+static void test_music_routing(void) {
+    g_opts.music = 1;
+    g_player_dead = 0;
+    g_screen = SCREEN_TITLE;
+    pex_sound_stop_world_audio();
+    pex_menu_music_start_once();
+    assert(strstr(playing_music_path(), "/music/menu/menu"));
+    memset(g_passive_mobs, 0, sizeof(g_passive_mobs));
+    for (int i = 0; i < 5; ++i) {
+        pex_menu_music_stop();
+        g_screen = SCREEN_INGAME;
+        g_current_dimension = i >= 3 ? PEX_DIM_END : i == 2 ? PEX_DIM_NETHER : 0;
+        g_passive_mobs[0].active = i == 4;
+        g_passive_mobs[0].type = PASSIVE_MOB_ENDER_DRAGON;
+        g_game_mode = i != 0;
+        pex_game_music_reset_delay(0);
+        pex_game_music_tick();
+        const char *track = strstr(playing_music_path(), "/music/game/");
+        assert(track);
+        track += strlen("/music/game/");
+        if (!i) assert(!strchr(track, '/'));
+        else if (i >= 3) assert(!strcmp(track, i == 3 ? "end/end.ogg" : "end/boss.ogg"));
+        else assert(strstr(track, i == 1 ? "creative/creative" : "nether/nether") == track);
+        pex_sound_stop_world_audio();
+        assert(!pMix_Playing(PEX_MUSIC_CHANNEL));
+        g_screen = SCREEN_TITLE;
+        pex_game_music_reset_delay(0);
+        pex_game_music_tick();
+        assert(!pMix_Playing(PEX_MUSIC_CHANNEL));
+        pex_menu_music_start_once();
+        assert(strstr(playing_music_path(), "/music/menu/menu"));
+    }
+    pex_menu_music_stop();
+    puts("Verified menu, Survival, Creative, Nether, End and boss SDL music routing");
+}
+
 static void check_block_voice(const char *path_part, int pitch) {
     for (int i = 0; i < g_sound_pitch_cache_count; ++i) {
         PexSoundPitchChunkCache *entry = &g_sound_pitch_cache[i];
@@ -923,6 +968,28 @@ static void test_block_placement(void) {
            ARRAY_COUNT(g_creative_blocks_125));
 }
 
+static void test_snow_generation(void) {
+    unsigned char blocks[32768] = {0}, meta[32768] = {0};
+    GenCanvas cv = {0, 0, 1, blocks, meta};
+    const int surfaces[] = {BLOCK_GRASS, BLOCK_LEAVES, BLOCK_ICE, BLOCK_GLASS,
+                            BLOCK_SLAB, BLOCK_STILL_WATER, BLOCK_WATER, BLOCK_STONE};
+    for (int x = 0; x < 8; ++x) {
+        canvas_set_with_meta(&cv,x,90,3,surfaces[x],x == 6 ? 1 : 0);
+        canvas_apply_snow_column(&cv,x,3,x == 7 ? .16f : .15f);
+        assert(canvas_get(&cv,x,91,3) == (x < 2 ? BLOCK_SNOW_LAYER : 0));
+        assert(canvas_get(&cv,x,90,3) == (x == 5 ? BLOCK_ICE : surfaces[x]));
+    }
+    unsigned char data[16384], height[256], biome[256];
+    assert(worldgen_generate_chunk_arrays(42,-5,-16,blocks,data,height,biome));
+    int snow = 0;
+    for (int z=0; z<16; ++z) for (int x=0; x<16; ++x) for (int y=1; y<128; ++y) {
+        if (blocks[chunk_index(x,y,z)] != BLOCK_SNOW_LAYER) continue;
+        assert(world_biome_list[biome[x+16*z]].temperature <= .15f);
+        ++snow;
+    }
+    assert(snow > 0 && snow < 256);
+}
+
 static void test_travel_and_hits(void) {
     int cx = flat_local_chunk_x(0), cz = flat_local_chunk_z(0);
     g_flat_world_chunk_generated[cz][cx] = 1;
@@ -1036,6 +1103,7 @@ int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--place")) { test_block_placement(); return 0; }
     if (argc == 2 && !strcmp(argv[1], "--swim")) { test_swimming_and_chests(); return 0; }
     if (argc == 2 && !strcmp(argv[1], "--travel")) { test_travel_and_hits(); return 0; }
+    test_snow_generation();
     test_release_recipes();
     g_lang_list_loaded = 1;
     assert(pex_lang_table_set("selectWorld.gameMode", "Game Mode:"));
@@ -1567,6 +1635,7 @@ int main(int argc, char **argv) {
         assert(!input.failed && pMix_Playing(0) && g_voices[0].volume == 3);
         sound_backend_stop_all_audio();
         j47_writer_free(&packet);
+        test_music_routing();
         for (int i = 0; i < g_pex_sound_count; ++i) {
             if (!pex_sound_load_chunk_cached(g_pex_sounds[i].path)) {
                 fprintf(stderr, "Decode failed for %s\n", g_pex_sounds[i].path);

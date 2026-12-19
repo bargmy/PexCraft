@@ -1638,12 +1638,34 @@ static int canvas_snow_surface_y(GenCanvas *cv, int wx, int wz) {
     return -1;
 }
 
-static int canvas_can_snow_stay_at(GenCanvas *cv, int wx, int y, int wz) {
-    int below = canvas_get(cv, wx, y - 1, wz);
-    if(below == 0 || below == BLK_ICE || cv_is_liquid_id(below)) return 0;
-    if(below == BLK_LEAVES) return 1;
-    return cv_is_solid_id(below);
+/* Release snow requires solid material and either opaque cube geometry
+   or leaves. This is separate from movement collision and light opacity.
+   The standalone generator also uses these numeric block IDs. */
+static int snow_support_125(int id) {
+    switch (id) {
+        case 1: case 2: case 3: case 4: case 5: case 7:
+        case 12: case 13: case 14: case 15: case 16: case 17: case 18: case 19:
+        case 21: case 22: case 23: case 24: case 25: case 35:
+        case 41: case 42: case 43: case 45: case 46: case 47: case 48: case 49:
+        case 56: case 57: case 58: case 61: case 62: case 73: case 74:
+        case 80: case 82: case 84: case 86: case 87: case 88: case 89: case 91:
+        case 95: case 97: case 98: case 99: case 100: case 103: case 110:
+        case 112: case 121: case 123: case 124: return 1;
+        default: return 0;
+    }
 }
+
+static void canvas_apply_snow_column(GenCanvas *cv, int x, int z, double temperature) {
+    if (temperature > 0.15f) return;
+    int y = canvas_snow_surface_y(cv, x, z);
+    if (y <= 0 || y > 128) return;
+    int below = canvas_get(cv, x, y-1, z);
+    if (cv_is_water_id(below) && canvas_get_meta(cv, x, y-1, z) == 0)
+        canvas_set(cv, x, y-1, z, BLK_ICE);
+    else if (y < 128 && snow_support_125(below) && canvas_get(cv, x, y, z) == 0)
+        canvas_set(cv, x, y, z, BLK_SNOW_LAYER);
+}
+
 static int canvas_can_flower_stay(GenCanvas *cv, int id, int x, int y, int z) {
     int below = canvas_get(cv, x, y - 1, z);
     if(id == BLK_BROWN_MUSHROOM || id == BLK_RED_MUSHROOM) return cv_is_solid_id(below);
@@ -2281,7 +2303,7 @@ static int canvas_lake_has_sky_light(GenCanvas *cv, int x, int y, int z) {
 static int canvas_lake_can_freeze_water(TerrainProvider *tp, GenCanvas *cv, int x, int y, int z) {
     if(y < 0 || y >= 256) return 0;
     int id = canvas_get(cv,x,y,z);
-    if(id != BLK_WATER && id != BLK_STILL_WATER) return 0;
+    if(!cv_is_water_id(id) || canvas_get_meta(cv,x,y,z) != 0) return 0;
     WorldBiome bio = biome_manager_get(&tp->biomeManager, x, z, 1, 1)[0];
     if(bio.temperature > 0.15f) return 0;
     /* Java WorldGenLakes calls World.isBlockHydratedDirectly(), which requires
@@ -4103,10 +4125,9 @@ static void qm_populate_canvas(TerrainProvider *tp, GenCanvas *cv, int cx, int c
 
     tp->snow = biome_manager_temperatures(&tp->biomeManager, tp->snow, &tp->snowCap, baseX+8, baseZ+8, 16,16);
     for(int x=baseX+8; x<baseX+24; x++) for(int z=baseZ+8; z<baseZ+24; z++) {
-        int ix=x-(baseX+8), iz=z-(baseZ+8), y=canvas_snow_surface_y(cv,x,z);
-        double temp=tp->snow[ix*16+iz] - (y-64)/64.0*0.3;
-        if(temp < 0.5 && y>0 && y<128 && cv_is_water_id(canvas_get(cv,x,y-1,z))) canvas_set(cv,x,y-1,z,BLK_ICE);
-        if(temp < 0.5 && y>0 && y<128 && canvas_get(cv,x,y,z)==0 && canvas_can_snow_stay_at(cv,x,y,z)) canvas_set(cv,x,y,z,BLK_SNOW_LAYER);
+        /* Voronoi biome arrays store adjacent X columns contiguously. */
+        int ix=x-(baseX+8), iz=z-(baseZ+8);
+        canvas_apply_snow_column(cv, x, z, tp->snow[ix + 16*iz]);
     }
 }
 static void pack_chunk_metadata_nibbles(const unsigned char *meta_bytes, unsigned char *data_nibbles) {
