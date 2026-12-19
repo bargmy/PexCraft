@@ -17,13 +17,13 @@ typedef struct PexSoundEntry {
 static PexSoundEntry g_pex_sounds[PEX_MAX_SOUND_ENTRIES];
 static int g_pex_sound_count = 0;
 static int g_pex_sound_scanned = 0;
-static double g_pex_last_sound_rescan = 0.0;
 static double g_pex_last_missing_sound_notice = 0.0;
 /* pex_menu_music_start_once() uses the same sound backend as effects, but the
    menu track must be stoppable when the user enters/joins a world. */
 static int g_pex_menu_music_request = 0;
 static int g_pex_game_music_ticks_before = -1;
 static int g_pex_game_music_started = 0;
+static int g_cave_sound_ticks = -1;
 
 static void pex_sound_make_key_from_rel(const char *rel, char *out, size_t cap) {
     char tmp[160];
@@ -101,15 +101,35 @@ static void pex_sound_scan_dir_recursive(const char *root, const char *rel_dir) 
 }
 #endif
 
+/* The simulation worker and the main UI thread share channels and PCM.
+   SDL mutexes are recursive, including during first-use resource indexing. */
+#if defined(PEX_PLATFORM_SDL2)
+static SDL_mutex *g_sound_mutex;
+static SDL_SpinLock g_sound_mutex_init;
+static void sound_lock(void) {
+    SDL_AtomicLock(&g_sound_mutex_init);
+    if (!g_sound_mutex) g_sound_mutex = SDL_CreateMutex();
+    SDL_AtomicUnlock(&g_sound_mutex_init);
+    if (g_sound_mutex) SDL_LockMutex(g_sound_mutex);
+}
+static void sound_unlock(void) {
+    if (g_sound_mutex) SDL_UnlockMutex(g_sound_mutex);
+}
+#else
+static void sound_lock(void) {}
+static void sound_unlock(void) {}
+#endif
+
 static void pex_sound_rescan(void) {
+    sound_lock();
     char resources[MAX_PATHBUF], sound_root[MAX_PATHBUF];
     path_join(resources, sizeof(resources), g_mc_dir, "resources");
     path_join(sound_root, sizeof(sound_root), resources, "sound");
     g_pex_sound_count = 0;
     pex_sound_scan_dir_recursive(sound_root, "");
     g_pex_sound_scanned = 1;
-    g_pex_last_sound_rescan = now_seconds();
     log_msg("Indexed %d PexCraft legacy sounds", g_pex_sound_count);
+    sound_unlock();
 }
 
 static const char *pex_sound_alias(const char *key) {
@@ -143,7 +163,7 @@ static const char *pex_sound_alias(const char *key) {
 }
 
 static const char *pex_sound_find_file(const char *key) {
-    if (!g_pex_sound_scanned || (now_seconds() - g_pex_last_sound_rescan) > 5.0) pex_sound_rescan();
+    if (!g_pex_sound_scanned) pex_sound_rescan();
     const char *want = pex_sound_alias(key);
     if (!want || !*want) return NULL;
     int matches[64];
@@ -171,12 +191,26 @@ static const char *pex_sound_find_file(const char *key) {
     }
     if (count <= 0 && (!strcmp(key, "damage.hurtflesh") || !strcmp(key, "random.hurt")))
         return pex_sound_find_file("damage.hit");
-    if (count <= 0 && !strcmp(key, "liquid.splash")) return pex_sound_find_file("random.splash");
+    if (count <= 0 && !strcmp(key, "random.splash")) return pex_sound_find_file("liquid.splash");
+    if (count <= 0 && !strcmp(key, "mob.zombie.wood")) return pex_sound_find_file("random.wood_click");
+    if (count <= 0 && !strcmp(key, "mob.zombie.woodbreak")) return pex_sound_find_file("random.break");
     if (count <= 0) return NULL;
     int pick = matches[rand() % (count < (int)ARRAY_COUNT(matches) ? count : (int)ARRAY_COUNT(matches))];
     return g_pex_sounds[pick].path;
 }
 
+
+/* Yaw zero looks along +Z, with -X to the listener's right. */
+static int pex_sound_angle(float dx, float dz, float yaw) {
+    if (dx == 0 && dz == 0) return 0;
+    float degrees = atan2f(-dx, dz) * 180.0f / (float)M_PI - yaw;
+    return ((int)floorf(fmodf(degrees, 360.0f) + 0.5f) + 360) % 360;
+}
+
+static float pex_sound_gain(float volume, float distance) {
+    float range = 16.0f * fmaxf(1.0f, volume);
+    return fminf(volume, 1.0f) * fmaxf(0.0f, 1.0f - distance / range);
+}
 
 #if defined(PEX_PLATFORM_SDL2)
 typedef struct Mix_Chunk {
@@ -246,6 +280,20 @@ typedef struct PexSoundPitchChunkCache {
 static PexSoundPitchChunkCache g_sound_pitch_cache[PEX_SOUND_PITCH_CACHE_MAX];
 static int g_sound_pitch_cache_count = 0;
 
+enum { PEX_EFFECT_CHANNELS = 32, PEX_MUSIC_CHANNEL = 32, PEX_RECORD_CHANNEL = 33 };
+typedef struct PexVoice {
+    Mix_Chunk *chunk;
+    float x, y, z, volume;
+    int spatial;
+} PexVoice;
+static PexVoice g_voices[PEX_RECORD_CHANNEL + 1];
+
+static int pex_chunk_busy(Mix_Chunk *chunk) {
+    for (int i = 0; i <= PEX_RECORD_CHANNEL; ++i)
+        if (g_voices[i].chunk == chunk && pMix_Playing(i)) return 1;
+    return 0;
+}
+
 static float pex_sound_clamp_pitch(float pitch) {
     if (pitch < 0.50f) pitch = 0.50f;
     if (pitch > 2.00f) pitch = 2.00f;
@@ -289,12 +337,15 @@ static int pex_sound_backend_init(void) {
         pMix_SetPosition = (PFN_Mix_SetPosition)pex_sdl_load_mixer_symbol("Mix_SetPosition");
         pMix_Playing = (PFN_Mix_Playing)pex_sdl_load_mixer_symbol("Mix_Playing");
         pMix_FreeChunk = (PFN_Mix_FreeChunk)pex_sdl_load_mixer_symbol("Mix_FreeChunk");
-        if (!pMix_OpenAudio || !pMix_LoadWAV_RW || !pMix_PlayChannel) { log_msg("Sound backend: SDL2_mixer missing required symbols"); return 0; }
+        if (!pMix_OpenAudio || !pMix_LoadWAV_RW || !pMix_PlayChannel || !pMix_Playing || !pMix_AllocateChannels || !pMix_Volume || !pMix_HaltChannel) { log_msg("Sound backend: SDL2_mixer missing required symbols"); return 0; }
     }
     SDL_InitSubSystem(SDL_INIT_AUDIO);
     if (pMix_Init) pMix_Init(0x00000002 | 0x00000008 | 0x00000010); /* MOD/MP3/OGG where supported. */
     if (pMix_OpenAudio(44100, AUDIO_S16SYS, 2, 1024) != 0) { log_msg("Sound backend: Mix_OpenAudio failed"); return 0; }
-    if (pMix_AllocateChannels) pMix_AllocateChannels(32);
+    if (pMix_AllocateChannels(PEX_RECORD_CHANNEL + 1) <= PEX_RECORD_CHANNEL) {
+        if (pMix_CloseAudio) pMix_CloseAudio();
+        return 0;
+    }
     g_mix_ready = 1;
     return 1;
 }
@@ -416,6 +467,8 @@ static Mix_Chunk *pex_sound_load_chunk_cached(const char *path) {
     int slot = g_sound_chunk_cache_count;
     if (slot >= PEX_SOUND_CHUNK_CACHE_MAX) {
         slot = rand() % PEX_SOUND_CHUNK_CACHE_MAX;
+        while (pex_chunk_busy(g_sound_chunk_cache[slot].chunk))
+            slot = (slot + 1) % PEX_SOUND_CHUNK_CACHE_MAX;
         if (pMix_FreeChunk && g_sound_chunk_cache[slot].chunk) pMix_FreeChunk(g_sound_chunk_cache[slot].chunk);
     } else {
         g_sound_chunk_cache_count++;
@@ -427,8 +480,9 @@ static Mix_Chunk *pex_sound_load_chunk_cached(const char *path) {
 
 static Mix_Chunk *pex_sound_get_pitched_chunk(const char *path, Mix_Chunk *base, float pitch) {
     pitch = pex_sound_clamp_pitch(pitch);
-    if (!base || !base->abuf || base->alen < 4 || fabsf(pitch - 1.0f) < 0.015f) return base;
-    int q = (int)floorf(pitch * 100.0f + 0.5f);
+    if (!base || !base->abuf || base->alen < 4 || fabsf(pitch - 1.0f) < 0.0005f) return base;
+    int q = (int)floorf(pitch * 1000.0f + 0.5f);
+    pitch = q * 0.001f;
     for (int i = 0; i < g_sound_pitch_cache_count; ++i) {
         if (g_sound_pitch_cache[i].pitch_q == q && !strcmp(g_sound_pitch_cache[i].path, path)) return &g_sound_pitch_cache[i].chunk;
     }
@@ -442,14 +496,22 @@ static Mix_Chunk *pex_sound_get_pitched_chunk(const char *path, Mix_Chunk *base,
     unsigned char *buf = (unsigned char *)malloc(dst_bytes);
     if (!buf) return base;
     for (unsigned int i = 0; i < dst_frames; ++i) {
-        unsigned int si = (unsigned int)((float)i * pitch);
+        float pos = (float)i * pitch;
+        unsigned int si = (unsigned int)pos;
         if (si >= src_frames) si = src_frames - 1;
-        memcpy(buf + i * frame_bytes, base->abuf + si * frame_bytes, frame_bytes);
+        unsigned int next = si + 1 < src_frames ? si + 1 : si;
+        const Sint16 *samples = (const Sint16 *)base->abuf;
+        for (unsigned int side = 0; side < 2; ++side) {
+            int a = samples[2 * si + side], b = samples[2 * next + side];
+            ((Sint16 *)buf)[2 * i + side] = (Sint16)(a + (pos - si) * (b - a));
+        }
     }
 
     int slot = g_sound_pitch_cache_count;
     if (slot >= PEX_SOUND_PITCH_CACHE_MAX) {
         slot = rand() % PEX_SOUND_PITCH_CACHE_MAX;
+        while (pex_chunk_busy(&g_sound_pitch_cache[slot].chunk))
+            slot = (slot + 1) % PEX_SOUND_PITCH_CACHE_MAX;
         free(g_sound_pitch_cache[slot].chunk.abuf);
     } else {
         g_sound_pitch_cache_count++;
@@ -464,22 +526,41 @@ static Mix_Chunk *pex_sound_get_pitched_chunk(const char *path, Mix_Chunk *base,
     return &g_sound_pitch_cache[slot].chunk;
 }
 
-static int pex_sound_backend_play_file(const char *path, float volume, float pitch) {
+static void pex_voice_position(int ch) {
+    const PexVoice *v = &g_voices[ch];
+    float dx = v->x - g_player_x, dy = v->y - g_player_y, dz = v->z - g_player_z;
+    float gain = pex_sound_gain(v->volume, sqrtf(dx*dx + dy*dy + dz*dz));
+    pMix_Volume(ch, (int)(gain * g_opts.sound * 128.0f + 0.5f));
+    if (pMix_SetPosition) pMix_SetPosition(ch, (Sint16)pex_sound_angle(dx, dz, g_player_yaw), 0);
+}
+
+static int pex_sdl_play_voice(const char *path, float volume, float pitch, int spatial,
+                              float x, float y, float z, int music) {
     Mix_Chunk *base = pex_sound_load_chunk_cached(path);
     Mix_Chunk *c = pex_sound_get_pitched_chunk(path, base, pitch);
     if (!c) return 0;
-    int v = (int)(volume * 128.0f);
-    if (v < 0) v = 0;
-    if (v > 128) v = 128;
-    if (pMix_VolumeChunk) pMix_VolumeChunk(c, pMix_Volume ? 128 : v);
-    if (g_pex_menu_music_request && pMix_HaltChannel && g_pex_menu_music_channel >= 0) {
-        pMix_HaltChannel(g_pex_menu_music_channel);
-        g_pex_menu_music_channel = -1;
+    int ch = PEX_MUSIC_CHANNEL;
+    if (music) sound_backend_stop_menu_music();
+    else {
+        for (ch = 0; ch < PEX_EFFECT_CHANNELS && pMix_Playing(ch); ++ch) {}
+        if (ch == PEX_EFFECT_CHANNELS) return 1; /* All voices occupied. */
     }
-    int ch = pMix_PlayChannel(-1, c, 0);
-    if (ch >= 0 && pMix_Volume) pMix_Volume(ch, v);
-    if (g_pex_menu_music_request) g_pex_menu_music_channel = ch;
-    return ch >= 0;
+    PexVoice *v = &g_voices[ch];
+    v->chunk = c;
+    v->spatial = spatial;
+    v->x = x; v->y = y; v->z = z; v->volume = volume;
+    if (spatial) pex_voice_position(ch);
+    else {
+        if (pMix_SetPosition) pMix_SetPosition(ch, 0, 0);
+        pMix_Volume(ch, (int)(volume * 128.0f + 0.5f));
+    }
+    if (pMix_PlayChannel(ch, c, 0) < 0) return 0;
+    if (music) g_pex_menu_music_channel = ch;
+    return 1;
+}
+
+static int pex_sound_backend_play_file(const char *path, float volume, float pitch) {
+    return pex_sdl_play_voice(path, volume, pitch, 0, 0, 0, 0, g_pex_menu_music_request);
 }
 
 static void pex_sdl_record_update_position(void) {
@@ -493,15 +574,7 @@ static void pex_sdl_record_update_position(void) {
     float dz = g_pex_record_z - g_player_z;
     float dy = g_pex_record_y - g_player_y;
     float dist = sqrtf(dx * dx + dy * dy + dz * dz);
-    float yaw = g_player_yaw * (float)M_PI / 180.0f;
-    float fwd_x = -sinf(yaw), fwd_z = cosf(yaw);
-    float right_x = cosf(yaw), right_z = sinf(yaw);
-    float rel_fwd = dx * fwd_x + dz * fwd_z;
-    float rel_right = dx * right_x + dz * right_z;
-    float angle_f = atan2f(rel_right, rel_fwd) * 180.0f / (float)M_PI;
-    if (angle_f < 0.0f) angle_f += 360.0f;
-    int angle_i = (int)(angle_f + 0.5f);
-    if (angle_i >= 360) angle_i -= 360;
+    int angle_i = pex_sound_angle(dx, dz, g_player_yaw);
     int distance_i = (int)(dist * 255.0f / 64.0f + 0.5f);
     if (distance_i < 0) distance_i = 0;
     if (distance_i > 255) distance_i = 255;
@@ -534,7 +607,9 @@ static int pex_sound_backend_play_record_file_at(const char *path, float x, floa
     if (!c) { log_msg("Record backend: Mix_LoadWAV_RW failed for %s", path); return 0; }
     pex_sound_backend_stop_record();
     sound_backend_stop_menu_music();
-    int ch = pMix_PlayChannel(-1, c, 0);
+    g_voices[PEX_RECORD_CHANNEL].chunk = c;
+    pMix_Volume(PEX_RECORD_CHANNEL, 0);
+    int ch = pMix_PlayChannel(PEX_RECORD_CHANNEL, c, 0);
     if (ch < 0) { log_msg("Record backend: Mix_PlayChannel failed for %s", path); return 0; }
     g_pex_record_channel = ch;
     g_pex_record_x = x;
@@ -547,6 +622,11 @@ static int pex_sound_backend_play_record_file_at(const char *path, float x, floa
 }
 
 static void pex_sound_backend_tick_record(void) {
+    if (!g_mix_ready) return;
+    for (int i = 0; i < PEX_EFFECT_CHANNELS; ++i)
+        if (g_voices[i].spatial && pMix_Playing(i)) pex_voice_position(i);
+    if (g_pex_menu_music_channel >= 0)
+        pMix_Volume(g_pex_menu_music_channel, (int)(128 * g_opts.music + 0.5f));
     pex_sdl_record_update_position();
 }
 
@@ -575,6 +655,7 @@ static void pex_sound_shutdown(void) {
         free(g_sound_pitch_cache[i].chunk.abuf);
         g_sound_pitch_cache[i].chunk.abuf = NULL;
     }
+    memset(g_voices, 0, sizeof(g_voices));
     g_sound_pitch_cache_count = 0;
     for (int i = 0; i < g_sound_chunk_cache_count; ++i) {
         if (pMix_FreeChunk && g_sound_chunk_cache[i].chunk) pMix_FreeChunk(g_sound_chunk_cache[i].chunk);
@@ -586,6 +667,8 @@ static void pex_sound_shutdown(void) {
     if (g_mix_lib) SDL_UnloadObject(g_mix_lib);
     g_mix_lib = NULL;
     g_mix_ready = 0;
+    if (g_sound_mutex) SDL_DestroyMutex(g_sound_mutex);
+    g_sound_mutex = NULL;
 }
 #elif defined(_WIN32) && !defined(PEX_PLATFORM_XBOX_UWP)
 /* Windows uses libvorbisfile directly.  Do not use MCI or Media Foundation for
@@ -927,9 +1010,11 @@ static int pex_play_background_music_file(const char *path) {
     float volume = g_opts.music;
     if (volume > 1.0f) volume = 1.0f;
     if (volume < 0.0f) volume = 0.0f;
+    sound_lock();
     g_pex_menu_music_request = 1;
     int ok = pex_sound_backend_play_file(path, volume, 1.0f);
     g_pex_menu_music_request = 0;
+    sound_unlock();
     return ok;
 }
 
@@ -940,7 +1025,6 @@ static void pex_game_music_reset_delay(int ticks) {
 }
 
 static void pex_menu_music_start_once(void) {
-    static const char *menu_tracks[] = { "menu1.ogg", "menu2.ogg", "menu3.ogg", "menu4.ogg" };
     static const char *legacy_title_tracks[] = {
         "calm1.ogg", "calm2.ogg", "calm3.ogg",
         "hal1.ogg", "hal2.ogg", "hal3.ogg", "hal4.ogg",
@@ -948,19 +1032,18 @@ static void pex_menu_music_start_once(void) {
         "piano1.ogg", "piano2.ogg", "piano3.ogg"
     };
     if (g_opts.music <= 0.001f) return;
-    char resources[MAX_PATHBUF], music[MAX_PATHBUF], menu[MAX_PATHBUF], game[MAX_PATHBUF], picked[MAX_PATHBUF];
+    char resources[MAX_PATHBUF], music[MAX_PATHBUF], game[MAX_PATHBUF], picked[MAX_PATHBUF];
     classic_resources_path(resources, sizeof(resources));
     path_join(music, sizeof(music), resources, "music");
-    path_join(menu, sizeof(menu), music, "menu");
     path_join(game, sizeof(game), music, "game");
-    pex_pick_music_file_from_list(menu_tracks, (int)ARRAY_COUNT(menu_tracks), menu, picked, sizeof(picked));
-    /* 1.2.5/legacy assets do not have modern menu1-menu4 files; their music
-       lives in the music directory as OGG files.  The legacy downloader maps those into music/game,
-       so title-screen music should fall back to that pool instead of playing
-       the same one built-in/menu track forever. */
-    if (!picked[0]) pex_pick_music_file_from_list(legacy_title_tracks, (int)ARRAY_COUNT(legacy_title_tracks), game, picked, sizeof(picked));
-    if (!picked[0]) return;
-    if (pex_play_background_music_file(picked)) g_menu_music_started = 1;
+    pex_pick_music_file_from_list(legacy_title_tracks, (int)ARRAY_COUNT(legacy_title_tracks), game, picked, sizeof(picked));
+    if (!picked[0]) {
+        /* Some installs only selected the separate menu asset pack. */
+        static const char *menu[] = {"menu1.ogg", "menu2.ogg", "menu3.ogg", "menu4.ogg"};
+        path_join(game, sizeof(game), music, "menu");
+        pex_pick_music_file_from_list(menu, (int)ARRAY_COUNT(menu), game, picked, sizeof(picked));
+    }
+    if (picked[0] && pex_play_background_music_file(picked)) g_menu_music_started = 1;
 }
 
 static void pex_menu_music_stop(void) {
@@ -977,6 +1060,7 @@ static void pex_sound_stop_world_audio(void) {
     g_menu_music_started = 0;
     g_pex_game_music_started = 0;
     g_pex_game_music_ticks_before = -1;
+    g_cave_sound_ticks = -1;
     sound_backend_stop_all_audio();
     pex_sound_backend_stop_record();
 }
@@ -988,20 +1072,16 @@ static void pex_game_music_tick(void) {
         "nuance1.ogg", "nuance2.ogg",
         "piano1.ogg", "piano2.ogg", "piano3.ogg"
     };
-    static const char *nether_tracks[] = {
-        "nether/nether1.ogg", "nether/nether2.ogg", "nether/nether3.ogg", "nether/nether4.ogg"
-    };
-    static const char *creative_tracks[] = {
-        "creative/creative1.ogg", "creative/creative2.ogg", "creative/creative3.ogg",
-        "creative/creative4.ogg", "creative/creative5.ogg", "creative/creative6.ogg"
-    };
     char resources[MAX_PATHBUF], music[MAX_PATHBUF], game[MAX_PATHBUF], picked[MAX_PATHBUF];
 
     if (g_screen != SCREEN_INGAME || g_player_dead) return;
     if (g_opts.music <= 0.001f) { pex_menu_music_stop(); return; }
+#if defined(PEX_PLATFORM_SDL2)
+    if (g_pex_record_active) return;
+#endif
     if (pex_background_music_playing()) return;
 
-    if (g_pex_game_music_ticks_before < 0) g_pex_game_music_ticks_before = 40 + (rand() % 80);
+    if (g_pex_game_music_ticks_before < 0) g_pex_game_music_ticks_before = rand() % 12000;
     if (g_pex_game_music_ticks_before > 0) { g_pex_game_music_ticks_before--; return; }
 
     classic_resources_path(resources, sizeof(resources));
@@ -1009,15 +1089,7 @@ static void pex_game_music_tick(void) {
     path_join(game, sizeof(game), music, "game");
     picked[0] = 0;
 
-    if (g_current_dimension == PEX_DIM_NETHER) {
-        pex_pick_music_file_from_list(nether_tracks, (int)ARRAY_COUNT(nether_tracks), game, picked, sizeof(picked));
-    }
-    if (!picked[0] && player_is_creative()) {
-        pex_pick_music_file_from_list(creative_tracks, (int)ARRAY_COUNT(creative_tracks), game, picked, sizeof(picked));
-    }
-    if (!picked[0]) {
-        pex_pick_music_file_from_list(overworld_tracks, (int)ARRAY_COUNT(overworld_tracks), game, picked, sizeof(picked));
-    }
+    pex_pick_music_file_from_list(overworld_tracks, (int)ARRAY_COUNT(overworld_tracks), game, picked, sizeof(picked));
     if (picked[0] && pex_play_background_music_file(picked)) {
         g_pex_game_music_started = 1;
         g_pex_game_music_ticks_before = (rand() % 12000) + 12000;
@@ -1038,7 +1110,9 @@ static void pex_sound_stop_record(void) {
 }
 
 static void pex_sound_tick_record_stream(void) {
+    sound_lock();
     pex_sound_backend_tick_record();
+    sound_unlock();
 }
 
 static int pex_sound_play_record_file_at(const char *path, float x, float y, float z, float volume) {
@@ -1048,7 +1122,10 @@ static int pex_sound_play_record_file_at(const char *path, float x, float y, flo
        leaves title music playing over an inserted jukebox disc. */
     pex_menu_music_stop();
     if (g_opts.sound <= 0.001f) { pex_sound_stop_record(); return 0; }
-    if (!pex_sound_backend_play_record_file_at(path, x, y, z, volume)) {
+    sound_lock();
+    int ok = pex_sound_backend_play_record_file_at(path, x, y, z, volume);
+    sound_unlock();
+    if (!ok) {
         pex_sound_missing_notice_once();
         return 0;
     }
@@ -1095,23 +1172,30 @@ static void pex_sound_play(const char *key, float volume, float pitch) {
     if (g_opts.sound <= 0.001f) return;
     if (volume <= 0.001f) return;
     if (!pex_sound_alias(key)[0]) return;
-    float final_volume = volume * g_opts.sound;
+    sound_lock();
+    float final_volume = fminf(volume, 1.0f) * g_opts.sound;
+    if (!strcmp(key, "random.click")) final_volume *= 0.25f;
     if (final_volume > 1.0f) final_volume = 1.0f;
     if (final_volume < 0.0f) final_volume = 0.0f;
     const char *path = pex_sound_find_file(key);
-    if (!path) { pex_sound_missing_notice_once(); return; }
-    if (!pex_sound_backend_play_file(path, final_volume, pitch)) pex_sound_missing_notice_once();
+    if (!path || !pex_sound_backend_play_file(path, final_volume, pitch)) pex_sound_missing_notice_once();
+    sound_unlock();
 }
 
 static void pex_sound_play_at(const char *key, float x, float y, float z, float volume, float pitch) {
     float dx = x - g_player_x, dy = y - g_player_y, dz = z - g_player_z;
-    float dist = sqrtf(dx*dx + dy*dy + dz*dz);
-    float atten = 1.0f;
-    const float max_dist = 16.0f;
-    if (dist > 1.0f) atten = 1.0f - (dist - 1.0f) / max_dist;
-    if (atten <= 0.0f) return;
-    if (atten > 1.0f) atten = 1.0f;
-    pex_sound_play(key, volume * atten, pitch);
+    float gain = pex_sound_gain(volume, sqrtf(dx*dx + dy*dy + dz*dz));
+    if (gain <= 0 || g_opts.sound <= 0.001f || !pex_sound_alias(key)[0]) return;
+    sound_lock();
+    const char *path = pex_sound_find_file(key);
+#if defined(PEX_PLATFORM_SDL2)
+    if (!path || !pex_sdl_play_voice(path, volume, pitch, 1, x, y, z, 0))
+        pex_sound_missing_notice_once();
+#else
+    if (!path || !pex_sound_backend_play_file(path, gain * g_opts.sound, pitch))
+        pex_sound_missing_notice_once();
+#endif
+    sound_unlock();
 }
 
 typedef struct PexBlockStepSound125 {
@@ -1125,23 +1209,22 @@ typedef struct PexBlockStepSound125 {
 static PexBlockStepSound125 pex_block_step_sound_125(int id) {
     /* Block.java 1.2.5 StepSound assignments.  Unlisted blocks inherit
        soundPowderFootstep (stone, volume 1, pitch 1). */
-    PexBlockStepSound125 out = {"step.stone", "dig.stone", "dig.stone", 1.0f, 1.0f};
+    PexBlockStepSound125 out = {"step.stone", "step.stone", "step.stone", 1.0f, 1.0f};
     switch (id) {
         case BLOCK_GRASS: case BLOCK_SAPLING: case BLOCK_LEAVES: case BLOCK_SPONGE:
         case BLOCK_TALL_GRASS: case BLOCK_DEAD_BUSH: case BLOCK_YELLOW_FLOWER:
         case BLOCK_RED_ROSE: case BLOCK_BROWN_MUSHROOM: case BLOCK_RED_MUSHROOM:
         case BLOCK_TNT: case BLOCK_CROPS: case BLOCK_REEDS: case BLOCK_VINE:
         case BLOCK_MYCELIUM: case BLOCK_LILY_PAD:
-            out.step_key = "step.grass"; out.break_key = out.place_key = "dig.grass"; break;
+            out.step_key = "step.grass"; out.break_key = out.place_key = "step.grass"; break;
         case BLOCK_DIRT: case BLOCK_GRAVEL: case BLOCK_FARMLAND: case BLOCK_CLAY:
-            out.step_key = "step.gravel"; out.break_key = out.place_key = "dig.gravel"; break;
+            out.step_key = "step.gravel"; out.break_key = out.place_key = "step.gravel"; break;
         case BLOCK_SAND: case BLOCK_SOUL_SAND:
-            out.step_key = "step.sand"; out.break_key = out.place_key = "dig.sand"; break;
+            out.step_key = "step.sand"; out.break_key = "step.gravel"; out.place_key = "step.sand"; break;
         case BLOCK_SNOW_LAYER: case BLOCK_SNOW_BLOCK:
-            out.step_key = "step.snow"; out.break_key = out.place_key = "dig.snow"; break;
         case BLOCK_WOOL:
         case BLOCK_CACTUS: case BLOCK_CAKE:
-            out.step_key = "step.cloth"; out.break_key = out.place_key = "dig.cloth"; break;
+            out.step_key = "step.cloth"; out.break_key = out.place_key = "step.cloth"; break;
         case BLOCK_PLANKS: case BLOCK_LOG: case BLOCK_BOOKSHELF: case BLOCK_TORCH:
         case BLOCK_FIRE: case BLOCK_WOOD_STAIRS: case BLOCK_CHEST:
         case BLOCK_CRAFTING_TABLE: case BLOCK_SIGN_POST: case BLOCK_WOOD_DOOR:
@@ -1153,7 +1236,7 @@ static PexBlockStepSound125 pex_block_step_sound_125(int id) {
         case BLOCK_TRAPDOOR: case BLOCK_BROWN_MUSHROOM_CAP:
         case BLOCK_RED_MUSHROOM_CAP: case BLOCK_MELON: case BLOCK_PUMPKIN_STEM:
         case BLOCK_MELON_STEM: case BLOCK_FENCE_GATE:
-            out.step_key = "step.wood"; out.break_key = out.place_key = "dig.wood"; break;
+            out.step_key = "step.wood"; out.break_key = out.place_key = "step.wood"; break;
         case BLOCK_POWERED_RAIL: case BLOCK_DETECTOR_RAIL: case BLOCK_GOLD_BLOCK:
         case BLOCK_IRON_BLOCK: case BLOCK_MOB_SPAWNER: case BLOCK_DIAMOND_BLOCK:
         case BLOCK_RAILS: case BLOCK_IRON_DOOR: case BLOCK_IRON_BARS:
@@ -1166,6 +1249,10 @@ static PexBlockStepSound125 pex_block_step_sound_125(int id) {
             break;
     }
     return out;
+}
+
+static float pex_splash_volume(float x, float y, float z) {
+    return fminf(1.0f, 0.2f * sqrtf(y*y + 0.2f * (x*x + z*z)));
 }
 
 static float pex_living_sound_pitch_125(void) {

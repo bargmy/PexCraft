@@ -3538,14 +3538,52 @@ static void update_portal_ambient_effects(void) {
     int pcx = (int)floorf(g_player_x);
     int pcy = (int)floorf(g_player_y - 0.6f);
     int pcz = (int)floorf(g_player_z);
+    if (g_cave_sound_ticks < 0) g_cave_sound_ticks = rand() % 12000;
+    if (g_cave_sound_ticks > 0) --g_cave_sound_ticks;
+    else if (g_opts.sound > 0.001f) {
+        /* Only chunks intersecting the eight-block audible sphere can qualify. */
+        for (int cx = (pcx-8)>>4; cx <= (pcx+8)>>4 && !g_cave_sound_ticks; ++cx)
+            for (int cz = (pcz-8)>>4; cz <= (pcz+8)>>4; ++cz) {
+                int x = cx*16 + rand()%16, z = cz*16 + rand()%16, y = rand()%128;
+                float dx = x+0.5f-g_player_x, dy = y+0.5f-g_player_y, dz = z+0.5f-g_player_z;
+                float d2 = dx*dx + dy*dy + dz*dz;
+                if (d2 <= 4 || d2 >= 64 || !flat_in_bounds(x,y,z) || flat_get_block(x,y,z) ||
+                    flat_get_sky_light(x,y,z) || flat_get_block_light(x,y,z) > rand()%8) continue;
+                pex_sound_play_at("ambient.cave.cave", x+0.5f,y+0.5f,z+0.5f, 0.7f, 0.8f+0.2f*frand01());
+                g_cave_sound_ticks = 6000 + rand()%12000;
+                break;
+            }
+    }
+    /* Sample nearby display ticks independently of the particle budget.
+       Reject most candidates before reading terrain. */
+    if (g_opts.sound > 0.001f) for (int i = 0; i < 1000; ++i) {
+        int roll = rand() % 9600;
+        if (roll >= 400) continue;
+        int x = pcx + rand()%16 - rand()%16;
+        int y = pcy + rand()%16 - rand()%16;
+        int z = pcz + rand()%16 - rand()%16;
+        if (!flat_in_bounds(x,y,z)) continue;
+        int id = flat_get_block(x,y,z);
+        if (id == BLOCK_FIRE) {
+            pex_sound_play_at("fire.fire", x+0.5f,y+0.5f,z+0.5f, 1.0f+frand01(), 0.3f+0.7f*frand01());
+        } else if ((id == BLOCK_WATER || id == BLOCK_STILL_WATER) && roll < 150) {
+            int level = flat_get_meta(x,y,z);
+            if (level > 0 && level < 8)
+                pex_sound_play_at("liquid.water", x+0.5f,y+0.5f,z+0.5f, 0.75f+0.25f*frand01(), 0.5f+frand01());
+        } else if ((id == BLOCK_LAVA || id == BLOCK_STILL_LAVA) && flat_get_block(x,y+1,z) == 0) {
+            if (roll < 96)
+                pex_sound_play_at("liquid.lavapop", x+frand01(),y+1.0f,z+frand01(), 0.2f+0.2f*frand01(), 0.9f+0.15f*frand01());
+            if (rand()%25 < 3)
+                pex_sound_play_at("liquid.lava", x,y,z, 0.2f+0.2f*frand01(), 0.9f+0.15f*frand01());
+        } else if (id == BLOCK_PORTAL && roll < 96) {
+            pex_sound_play_at("portal.portal", x+0.5f,y+0.5f,z+0.5f, 0.5f, 0.8f+frand01()*0.4f);
+        }
+    }
     for (int attempt = 0; attempt < 18; ++attempt) {
         int x = pcx + (rand() % 33) - 16;
         int y = pcy + (rand() % 17) - 8;
         int z = pcz + (rand() % 33) - 16;
         if (!flat_in_bounds(x, y, z) || flat_get_block(x, y, z) != BLOCK_PORTAL) continue;
-        if ((rand() % 100) == 0) {
-            pex_sound_play_at("portal.portal", (float)x + 0.5f, (float)y + 0.5f, (float)z + 0.5f, 0.5f, 0.8f + frand01() * 0.4f);
-        }
         spawn_portal_block_particles(x, y, z);
         break;
     }

@@ -569,8 +569,6 @@ static void draw_xinput_hud_prompts(int hotbar_y) {
 }
 
 static void draw_hud(void) {
-    pex_sound_tick_record_stream();
-    pex_game_music_tick();
     int w = g_gui_w;
     int h = g_gui_h;
     int hud_bottom_offset = pex_xinput_hud_bottom_offset();

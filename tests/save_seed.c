@@ -114,8 +114,12 @@ int main(void) {
     g_drops[0].health = 2;
     g_drops[0].stack.id = 1;
     g_drops[0].stack.count = 1;
+    g_notes[0] = (PexNote){7, 65, -8, 0, 24};
+    g_note_count = 1;
     save_world_state_sync();
+    g_note_count = 0;
     assert(load_current_world_state());
+    assert(g_note_count == 1 && g_notes[0].x == 7 && g_notes[0].z == -8 && g_notes[0].pitch == 24);
     assert(g_player_potion_effects[1].duration == 1234);
     assert(g_map_data[0].active && g_map_data[0].colors[37] == 62 && g_next_map_id == 13);
     assert(g_drops[0].active && g_drops[0].health == 2);

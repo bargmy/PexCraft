@@ -100,7 +100,7 @@ static void set_screen(ScreenId s) {
            inventory, or containers. */
         pex_sound_stop_record();
         pex_menu_music_stop();
-        pex_game_music_reset_delay(40);
+        pex_game_music_reset_delay(rand() % 12000);
     }
     if (s == SCREEN_WORLD_SELECT || s == SCREEN_WORLD_DELETE) {
         g_selected_world_index = -1;

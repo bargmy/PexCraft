@@ -3983,7 +3983,56 @@ static void j47_handle_play_packet(int packet_id, J47Reader *r) {
         case 0x21:{j47_commit_pending_respawn_dimension();int cx=j47_r_be32(r),cz=j47_r_be32(r),full=j47_r_u8(r);unsigned mask=j47_r_be16(r);int32_t n;if(j47_r_varint(r,&n)&&n>=0&&(size_t)n<=r->len-r->pos){if(!j47_queue_chunk(cx,cz,full,mask,r->data+r->pos,(size_t)n,g_j47.dimension==0,1,g_j47.packet_serial))j47_fail("Could not queue Java chunk");}break;}
         case 0x22:{int cx=j47_r_be32(r),cz=j47_r_be32(r);int32_t n;if(j47_r_varint(r,&n)&&n>=0&&n<100000)for(int i=0;i<n;i++){int packed=j47_r_be16(r);int32_t state;j47_r_varint(r,&state);int x=cx*16+((packed>>12)&15),z=cz*16+((packed>>8)&15),y=packed&255;j47_set_block_state(x,y,z,state);}break;}
         case 0x23:{int x=0,y=0,z=0;int32_t s;if(j47_read_block_pos(r,&x,&y,&z)&&j47_r_varint(r,&s))j47_set_block_state(x,y,z,s);break;}
+        case 0x24: {
+            int x, y, z;
+            int32_t id;
+            if (!j47_read_block_pos(r, &x, &y, &z)) break;
+            int action = j47_r_u8(r);
+            int value = j47_r_u8(r);
+            if (r->failed || !j47_r_varint(r, &id)) break;
+            if (id == BLOCK_NOTE_BLOCK && value <= 24) {
+                static const char *instruments[] = {"note.harp", "note.bd", "note.snare", "note.hat", "note.bassattack"};
+                if ((unsigned)action < ARRAY_COUNT(instruments))
+                    pex_sound_play_at(instruments[action], x+0.5f, y+0.5f, z+0.5f, 3.0f, powf(2, (value-12)/12.0f));
+            } else if ((id == BLOCK_PISTON || id == BLOCK_STICKY_PISTON) && action <= 1) {
+                pex_sound_play_at(action ? "tile.piston.in" : "tile.piston.out", x+0.5f, y+0.5f, z+0.5f,
+                                  0.5f, 0.6f + pex_rand_float01() * (action ? 0.15f : 0.25f));
+            }
+            break;
+        }
         case 0x26:{j47_commit_pending_respawn_dimension();int has_sky=j47_r_u8(r);int32_t n;if(!j47_r_varint(r,&n)||n<0||n>1024)break;int*cx=malloc((size_t)n*sizeof(int));int*cz=malloc((size_t)n*sizeof(int));unsigned short*mask=malloc((size_t)n*sizeof(unsigned short));if(!cx||!cz||!mask){free(cx);free(cz);free(mask);break;}for(int i=0;i<n;i++){cx[i]=j47_r_be32(r);cz[i]=j47_r_be32(r);mask[i]=j47_r_be16(r);}for(int i=0;i<n&&!r->failed;i++){size_t bytes=j47_chunk_expected_bytes(mask[i],has_sky,1);if(bytes>r->len-r->pos){r->failed=1;break;}if(!j47_queue_chunk(cx[i],cz[i],1,mask[i],r->data+r->pos,bytes,has_sky,0,g_j47.packet_serial)){j47_fail("Could not queue Java bulk chunk");break;}r->pos+=bytes;}free(cx);free(cz);free(mask);break;}
+        case 0x28: {
+            int event = j47_r_be32(r), x, y, z;
+            if (!j47_read_block_pos(r, &x, &y, &z)) break;
+            int data = j47_r_be32(r);
+            (void)j47_r_u8(r);
+            if (r->failed) break;
+            if (event == 1005) {
+                const char *record = record_name_for_id(data);
+                if (record) pex_sound_play_record_key_at(record, x+0.5f, y+0.5f, z+0.5f, 1);
+                else if (!data) pex_sound_stop_record();
+            } else if (event == 2001 && (data & 4095)) {
+                PexBlockStepSound125 s = pex_block_step_sound_125(data & 4095);
+                pex_sound_play_at(s.break_key, x+0.5f, y+0.5f, z+0.5f, (s.volume+1)*0.5f, s.pitch*0.8f);
+            }
+            break;
+        }
+        case 0x29: {
+            /* Protocol 47 sends fixed-point coordinates and pitch. Only resolve
+               names against the local effect index, never as file paths. */
+            char name[128];
+            if (!j47_r_string(r, name, sizeof(name))) break;
+            float x = j47_r_be32(r) / 8.0f;
+            float y = j47_r_be32(r) / 8.0f;
+            float z = j47_r_be32(r) / 8.0f;
+            float volume = j47_r_float(r);
+            float pitch = j47_r_u8(r) / 63.0f;
+            if (r->failed || !isfinite(volume) || volume <= 0) break;
+            const char *key = !strncmp(name, "minecraft:", 10) ? name + 10 : name;
+            if (!*key) break;
+            pex_sound_play_at(key, x, y, z, volume, pitch);
+            break;
+        }
         case 0x2B:{int reason=j47_r_u8(r);float v=j47_r_float(r);if(reason==3){g_game_mode=(int)v==1?1:0;g_pending_game_mode=g_game_mode;g_j47.game_mode=g_game_mode;if(!g_game_mode)g_creative_flying=0;g_j47.last_abilities_flags=-1;}break;}
         case 0x2D:{
             memset(&g_j47.window,0,sizeof(g_j47.window));

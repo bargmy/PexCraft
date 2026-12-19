@@ -3362,9 +3362,55 @@ static void rail_refresh_shape(int x, int y, int z) {
     flat_set_meta_raw(x,y,z,shape | (id == BLOCK_RAILS ? 0 : old & 8));
 }
 
+static int note_index(int x, int y, int z) {
+    for (int i = 0; i < g_note_count; ++i) {
+        PexNote *n = &g_notes[i];
+        if (n->x == x && n->y == y && n->z == z && n->dimension == g_current_dimension) return i;
+    }
+    return -1;
+}
+
+static const char *note_instrument(int id) {
+    /* Material groups in the original numeric block registry. */
+    switch (id) {
+    case 1: case 4: case 7: case 14: case 15: case 16: case 21: case 22: case 23:
+    case 24: case 43: case 44: case 45: case 48: case 49: case 52: case 56: case 61:
+    case 62: case 67: case 70: case 73: case 74: case 87: case 98: case 108: case 109:
+    case 112: case 113: case 114: case 116: case 121: return "note.bd";
+    case 12: case 13: case 88: return "note.snare";
+    case 20: case 89: case 102: case 120: return "note.hat";
+    case 5: case 17: case 25: case 47: case 53: case 54: case 58: case 63: case 64:
+    case 68: case 72: case 84: case 85: case 95: case 96: case 99: case 100:
+    case 107: return "note.bassattack";
+    default: return "note.harp";
+    }
+}
+
+static void play_note_block(int x, int y, int z, int tune) {
+    int i = note_index(x,y,z);
+    int pitch = i < 0 ? 0 : g_notes[i].pitch;
+    if (tune) {
+        g_save_dirty = 1;
+        pitch = (pitch + 1) % 25;
+        if (i >= 0 && !pitch) g_notes[i] = g_notes[--g_note_count];
+        else if (i >= 0) g_notes[i].pitch = pitch;
+        else if (g_note_count < PEX_MAX_NOTES) {
+            PexNote n = {x,y,z,g_current_dimension,pitch};
+            g_notes[g_note_count++] = n;
+        } else return;
+    }
+    if (flat_get_block(x,y+1,z) != 0) return;
+    pex_sound_play_at(note_instrument(flat_get_block(x,y-1,z)), x+0.5f,y+0.5f,z+0.5f,
+                      3.0f, powf(2.0f, (pitch-12)/12.0f));
+}
+
 static void flat_set_block(int x, int y, int z, int id) {
     if (!flat_in_bounds(x, y, z)) return;
 
+    if (g_note_count && id != BLOCK_NOTE_BLOCK && flat_get_block(x,y,z) == BLOCK_NOTE_BLOCK) {
+        int i = note_index(x,y,z);
+        if (i >= 0) g_notes[i] = g_notes[--g_note_count];
+    }
     int rail_edit = block_is_rail_id(id) || block_is_rail_id(flat_get_block(x,y,z));
     flat_set_block_raw(x, y, z, id);
     if (rail_edit && !g_mp_connected) {
@@ -4167,6 +4213,7 @@ static void flat_world_reset_blocks(void) {
     memset(g_drops, 0, sizeof(g_drops));
     g_pending_drop_count = 0;
     memset(g_vehicles, 0, sizeof(g_vehicles));
+    g_note_count = 0;
     memset(g_jukebox_tiles, 0, sizeof(g_jukebox_tiles));
     memset(g_player_potion_effects, 0, sizeof(g_player_potion_effects));
     memset(g_map_data, 0, sizeof(g_map_data));
@@ -4224,6 +4271,7 @@ static void flat_world_unload_state(void) {
     memset(g_drops, 0, sizeof(g_drops));
     g_pending_drop_count = 0;
     memset(g_vehicles, 0, sizeof(g_vehicles));
+    g_note_count = 0;
     memset(g_jukebox_tiles, 0, sizeof(g_jukebox_tiles));
     memset(g_player_potion_effects, 0, sizeof(g_player_potion_effects));
     memset(g_map_data, 0, sizeof(g_map_data));
@@ -6692,7 +6740,7 @@ static void door_toggle_at_ex(int x, int y, int z, int player_action) {
     flat_set_meta_raw(x, ly, z, meta);
     if (flat_get_block(x, ly + 1, z) == id) flat_set_meta_raw(x, ly + 1, z, meta + 8);
     if (!g_mp_connected) flat_end_persistent_edit();
-    pex_sound_play_at((meta & 4) ? "random.door_open" : "random.door_close", (float)x + 0.5f, (float)ly + 0.5f, (float)z + 0.5f, 1.0f, 1.0f);
+    pex_sound_play_at((meta & 4) ? "random.door_open" : "random.door_close", (float)x + 0.5f, (float)ly + 0.5f, (float)z + 0.5f, 1.0f, 0.9f+0.1f*pex_rand_float01());
     /* Only a local player click reaches PlayerController and swings the hand.
        Villager AI and other world-side door changes must not impersonate an
        input action or emit a client block-action packet. */
@@ -6941,9 +6989,9 @@ static int redstone_calc_wire_strength_at(int x, int y, int z) {
     return best;
 }
 
-static int redstone_door_should_open(int x, int lower_y, int z) {
+static int redstone_receives_power(int x, int lower_y, int z, int height) {
     static const int d[6][3] = {{1,0,0},{-1,0,0},{0,0,1},{0,0,-1},{0,1,0},{0,-1,0}};
-    for (int half = 0; half < 2; half++) {
+    for (int half = 0; half < height; half++) {
         int y = lower_y + half;
         if (redstone_is_strongly_powered(x, y, z)) return 1;
         for (int i = 0; i < 6; i++) {
@@ -6961,9 +7009,11 @@ static void redstone_set_door_open_if_needed(int x, int y, int z) {
     if (!block_is_door_id(id)) return;
     int ly = door_lower_y_at(x, y, z);
     int lower_meta = flat_get_meta(x, ly, z);
-    int should_open = redstone_door_should_open(x, ly, z);
+    int should_open = redstone_receives_power(x, ly, z, 2);
     int is_open = (lower_meta & 4) ? 1 : 0;
     if (should_open == is_open) return;
+    pex_sound_play_at(should_open ? "random.door_open" : "random.door_close",
+                      x+0.5f, ly+0.5f, z+0.5f, 1.0f, 0.9f+0.1f*pex_rand_float01());
     lower_meta = should_open ? (lower_meta | 4) : (lower_meta & ~4);
     flat_set_meta_raw(x, ly, z, lower_meta);
     if (flat_get_block(x, ly + 1, z) == id) flat_set_meta_raw(x, ly + 1, z, lower_meta + 8);
@@ -6997,6 +7047,12 @@ static void redstone_update_near(int cx, int cy, int cz) {
                 int id = flat_get_block(x, y, z);
                 if (block_is_door_id(id) && !door_meta_is_upper(flat_get_meta(x, y, z))) {
                     redstone_set_door_open_if_needed(x, y, z);
+                } else if (id == BLOCK_NOTE_BLOCK && !g_mp_connected) {
+                    int powered = redstone_receives_power(x, y, z, 1);
+                    if (powered != (flat_get_meta(x,y,z) & 1)) {
+                        flat_set_meta_raw(x,y,z,powered);
+                        if (powered) play_note_block(x,y,z,0);
+                    }
                 }
             }
         }
@@ -7484,6 +7540,9 @@ static void mine_target(FlatRayHit hit, int pressed) {
         return;
     }
 
+    if (pressed && id == BLOCK_NOTE_BLOCK && !g_mp_connected && !player_is_creative())
+        play_note_block(hit.bx, hit.by, hit.bz, 0);
+
     /* A press can start and end between two simulation ticks. Resolve
        instant hits here, without charging the held-mining cooldown. */
     int creative = player_is_creative();
@@ -7707,7 +7766,11 @@ static void damage_held_item(ItemStack *held, int amount) {
     int unbreaking = item_stack_enchant_level_125(held, PEX_ENCHANT_UNBREAKING);
     if (unbreaking && rand() % (1u + (unsigned)unbreaking)) return;
     held->damage += amount;
-    if (held->damage > maxd) { stack_clear(held); pex_stats_add_broken(old_id, 1); }
+    if (held->damage > maxd) {
+        pex_sound_play("random.break", 0.8f, 0.8f + pex_rand_float01() * 0.4f);
+        stack_clear(held);
+        pex_stats_add_broken(old_id, 1);
+    }
 }
 
 static int dye_to_wool_meta(int dye_damage) {
@@ -8682,7 +8745,7 @@ static void pex_projectile_impact(FlatProjectile *p) {
         else pex_projectile_small_fireball_set_fire_125(p);
         for (int i = 0; i < 24; ++i) add_splash_particle(p->x, p->y, p->z, (pex_rand_float01()-0.5f)*0.25f, pex_rand_float01()*0.25f, (pex_rand_float01()-0.5f)*0.25f);
     } else if (p->type == FLAT_PROJECTILE_ARROW) {
-        pex_sound_play_at("random.bowhit", p->x, p->y, p->z, 1.0f, 1.2f);
+        pex_sound_play_at("random.bowhit", p->x, p->y, p->z, 1.0f, 1.2f / (pex_rand_float01() * 0.2f + 0.9f));
     } else if (p->type == FLAT_PROJECTILE_PEARL) {
         land_ender_pearl(p);
     } else if (p->type == FLAT_PROJECTILE_SNOWBALL || p->type == FLAT_PROJECTILE_EGG) {
@@ -9687,7 +9750,7 @@ static int use_simple_block(int id, int x, int y, int z, int face, ItemStack *he
         }
         flat_set_meta_raw(x,y,z,meta ^ 4);
         pex_sound_play_at((meta & 4) ? "random.door_close" : "random.door_open",
-                          x+0.5f, y+0.5f, z+0.5f, 1.0f, 1.0f);
+                          x+0.5f, y+0.5f, z+0.5f, 1.0f, 0.9f+0.1f*pex_rand_float01());
     }
     flat_end_persistent_edit();
     restart_hand_swing();
@@ -9992,6 +10055,12 @@ static void ingame_right_click_impl(int *clicked_block) {
         if (target_id == BLOCK_CHEST) {
             if (g_mp_connected) pex_net_send_block_interact(hit.bx, hit.by, hit.bz, hit.face);
             chest_open_at(hit.bx, hit.by, hit.bz);
+            return;
+        }
+        if (target_id == BLOCK_NOTE_BLOCK) {
+            if (g_mp_connected) pex_net_send_block_interact(hit.bx, hit.by, hit.bz, hit.face);
+            else play_note_block(hit.bx, hit.by, hit.bz, 1);
+            restart_hand_swing();
             return;
         }
         if (target_id == BLOCK_JUKEBOX && flat_get_meta(hit.bx, hit.by, hit.bz) != 0) {
@@ -10749,7 +10818,7 @@ static void reset_flat_player_spawn(void) {
     g_render_arm_yaw = g_prev_render_arm_yaw = 0.0f;
     g_render_arm_pitch = g_prev_render_arm_pitch = 0.0f;
     g_player_was_in_water = 0;
-    g_swim_distance = 0.0f;
+    g_next_footstep_distance = 1.0f;
     g_hand_swing = g_prev_hand_swing = 0.0f;
     g_hand_swing_ticks = 0;
     g_hand_swing_active = 0;

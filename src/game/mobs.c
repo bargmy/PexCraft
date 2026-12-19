@@ -188,7 +188,7 @@ static const PexMobInfo g_pex_mob_info[] = {
     {PASSIVE_MOB_MOOSHROOM,    96,  "Mooshroom",     0.9f, 1.3f,  10, 0.23f, 0, 0, 0, PEX_MOB_MODEL_QUADRUPED,  &tex_mob_mooshroom,        "mob.cow",          "mob.cowhurt",         "mob.cowhurt",           0.4f, ITEM_LEATHER, ITEM_BEEF_RAW},
     {PASSIVE_MOB_SNOWMAN,      97,  "Snow Golem",    0.4f, 1.8f,   4, 0.25f, 0, 0, 0, PEX_MOB_MODEL_SNOWMAN,    &tex_mob_snowman,          NULL,               "mob.snowman",         "mob.snowman",           1.0f, ITEM_SNOWBALL, 0},
     {PASSIVE_MOB_OCELOT,       98,  "Ocelot",        0.6f, 0.8f,  10, 0.30f, 3, 0, 0, PEX_MOB_MODEL_QUADRUPED,  &tex_mob_ocelot,           "mob.cat.meow",     "mob.cat.hitt",        "mob.cat.hitt",          0.4f, 0, 0},
-    {PASSIVE_MOB_IRON_GOLEM,   99,  "Iron Golem",    1.4f, 2.9f, 100, 0.25f,15, 0, 0, PEX_MOB_MODEL_IRON_GOLEM, &tex_mob_villager_golem,   "mob.irongolem.walk","mob.irongolem.hit",    "mob.irongolem.death",   1.0f, ITEM_INGOT_IRON, BLOCK_RED_ROSE},
+    {PASSIVE_MOB_IRON_GOLEM,   99,  "Iron Golem",    1.4f, 2.9f, 100, 0.25f,15, 0, 0, PEX_MOB_MODEL_IRON_GOLEM, &tex_mob_villager_golem,   NULL,                "mob.irongolem.hit",    "mob.irongolem.death",   1.0f, ITEM_INGOT_IRON, BLOCK_RED_ROSE},
     {PASSIVE_MOB_VILLAGER,    120,  "Villager",      0.6f, 1.8f,  20, 0.50f, 0, 0, 0, PEX_MOB_MODEL_VILLAGER,   &tex_mob_villager,         "mob.villager.default","mob.villager.defaulthurt","mob.villager.death",  1.0f, 0, 0}
 };
 
@@ -2932,7 +2932,7 @@ static int passive_mob_update_liquid_state(PassiveMob *m) {
     if (m->type == PASSIVE_MOB_MAGMA_CUBE && in_lava_now) in_liquid = m->in_water;
     if (m->in_water && !m->was_in_water) {
         spawn_water_entry_particles(m->x, m->y + 0.15f, m->z, m->mx, m->mz);
-        pex_sound_play_at("random.splash", m->x, m->y, m->z, 1.0f,
+        pex_sound_play_at("random.splash", m->x, m->y, m->z, pex_splash_volume(m->mx, m->my, m->mz),
                           1.0f + (pex_rand_float01() - pex_rand_float01()) * 0.4f);
     }
     return in_liquid;
@@ -3135,7 +3135,7 @@ static void passive_mob_attack_player(PassiveMob *m, int ranged) {
         }
         if (m->type == PASSIVE_MOB_GHAST) {
             if (pex_spawn_projectile_from_entity(FLAT_PROJECTILE_LARGE_FIREBALL, m->type, owner_idx, sx, sy, sz, tx, ty, tz, 0.45f, dmg)) {
-                pex_sound_play_at("mob.ghast.fireball", m->x, m->y, m->z, 10.0f, 1.0f);
+                pex_sound_play_at("mob.ghast.fireball", m->x, m->y, m->z, 10.0f, pex_living_sound_pitch_125());
                 passive_owned_wolves_defend_player_125(m);
                 m->attack_time = 60;
             }
@@ -4757,12 +4757,12 @@ static int passive_zombie_tick_break_door_125(PassiveMob *m) {
     }
     m->ai_task_mask |= PEX_AI_BREAK_DOOR;
     if ((rand() % 20) == 0) {
-        pex_sound_play_at("random.wood_click", (float)x + 0.5f, (float)y + 0.5f, (float)z + 0.5f, 1.0f, 1.0f);
+        pex_sound_play_at("mob.zombie.wood", (float)x + 0.5f, (float)y + 0.5f, (float)z + 0.5f, 2.0f, pex_living_sound_pitch_125());
     }
     if (m->door_open_time <= 1) {
         if ((g_opts.difficulty & 3) == 3) {
             door_break_at(x, y, z, 0);
-            pex_sound_play_at("random.break", (float)x + 0.5f, (float)y + 0.5f, (float)z + 0.5f, 1.0f, 1.0f);
+            pex_sound_play_at("mob.zombie.woodbreak", (float)x + 0.5f, (float)y + 0.5f, (float)z + 0.5f, 2.0f, pex_living_sound_pitch_125());
             g_save_dirty = 1;
         }
         m->door_open_time = 0;
@@ -7243,13 +7243,13 @@ static void passive_ghast_update_125(PassiveMob *m) {
         float ad2=ax*ax+ay*ay+az*az;
         m->yaw=m->render_yaw=-atan2f(ax,az)*57.29578f;
         if (ad2<4096.0f && passive_senses_can_see_player(m)) {
-            if (s->ghast_attack_counter==10) pex_sound_play_at("mob.ghast.fireball",m->x,m->y,m->z,10.0f,0.75f);
+            if (s->ghast_attack_counter==10) pex_sound_play_at("mob.ghast.charge",m->x,m->y,m->z,10.0f,pex_living_sound_pitch_125());
             ++s->ghast_attack_counter;
             if (s->ghast_attack_counter==20) {
                 float yaw=m->yaw*(float)M_PI/180.0f;
                 float sx=m->x-sinf(yaw)*4.0f, sy=m->y+m->height*0.5f+0.5f, sz=m->z+cosf(yaw)*4.0f;
                 (void)pex_spawn_projectile_from_entity(FLAT_PROJECTILE_LARGE_FIREBALL,m->type,passive_mob_index_of(m),sx,sy,sz,tx,ty+th*0.5f,tz,0.45f,6);
-                pex_sound_play_at("mob.ghast.fireball",m->x,m->y,m->z,10.0f,1.0f);
+                pex_sound_play_at("mob.ghast.fireball",m->x,m->y,m->z,10.0f,pex_living_sound_pitch_125());
                 s->ghast_attack_counter=-40;
             }
         } else if (s->ghast_attack_counter>0) --s->ghast_attack_counter;
@@ -7484,7 +7484,7 @@ static void passive_mob_tick_species_behavior(PassiveMob *m) {
                 PexDamageSource src=pex_damage_source_simple(PEX_DAMAGE_EXPLOSION); pex_damage_source_set_true_mob(&src,m);
                 (void)player_attack_entity_from(src,dmg);
             }
-            passive_creeper_explode(m); pex_sound_play_at("random.explode",m->x,m->y,m->z,4.0f,1.0f);
+            passive_creeper_explode(m); pex_sound_play_at("random.explode",m->x,m->y,m->z,4.0f,0.7f*(1.0f+(pex_rand_float01()-pex_rand_float01())*0.2f));
             PexDamageSource self=pex_damage_source_simple(PEX_DAMAGE_EXPLOSION); pex_damage_source_set_true_mob(&self,m);
             passive_mob_start_death(m,&self);
         }
@@ -7511,7 +7511,7 @@ static void passive_mob_tick_species_behavior(PassiveMob *m) {
         m->species.slime_was_on_ground=m->on_ground;
         m->chicken_wing_rot*=m->type==PASSIVE_MOB_MAGMA_CUBE?0.9f:0.6f;
     } else if (m->type == PASSIVE_MOB_BLAZE) {
-        if((rand()%24)==0) pex_sound_play_at("fire.fire",m->x,m->y,m->z,1.0f,1.0f+(pex_rand_float01()-pex_rand_float01())*0.2f);
+        if((rand()%24)==0) pex_sound_play_at("fire.fire",m->x,m->y,m->z,1.0f+pex_rand_float01(),0.3f+pex_rand_float01()*0.7f);
         add_smoke_particle(m->x+(pex_rand_float01()-0.5f)*m->width,
                            m->y+pex_rand_float01()*m->height,
                            m->z+(pex_rand_float01()-0.5f)*m->width,0.0f,0.0f,0.0f,1.0f);
@@ -7667,9 +7667,13 @@ static void passive_mob_apply_physics(PassiveMob *m, float forward, int in_liqui
             if (!was_on_ground && m->fall_distance > 3.0f && !passive_mob_ignores_fall_damage_125(m->type)) {
                 int dmg = (int)ceilf(m->fall_distance - 3.0f);
                 if (dmg > 0) {
-                    pex_sound_play_at(m->fall_distance > 6.0f ? "damage.fallbig" : "damage.fallsmall",
+                    pex_sound_play_at(m->fall_distance > 7.0f ? "damage.fallbig" : "damage.fallsmall",
                                       m->x, m->y, m->z, 1.0f, 1.0f);
                     (void)pex_mob_attack_entity_from(m, pex_damage_source_simple(PEX_DAMAGE_FALL), dmg);
+                    if (below > 0) {
+                        PexBlockStepSound125 step = pex_block_step_sound_125(below);
+                        pex_sound_play_at(step.step_key, m->x,m->y,m->z, step.volume * 0.5f, step.pitch * 0.75f);
+                    }
                 }
             }
             m->fall_distance = 0.0f;
@@ -7712,11 +7716,28 @@ static int passive_mob_uses_new_ai_125(int type) {
 }
 
 static void passive_mob_tick_animation(PassiveMob *m, float forward, int in_liquid) {
-    (void)in_liquid;
     float dx = m->x - m->prev_x;
     float dz = m->z - m->prev_z;
     float speed2 = dx * dx + dz * dz;
     float speed = sqrtf(speed2);
+    if (m->on_ground && !in_liquid && m->riding_entity_id < 0 && speed > 0 && speed < 2 &&
+        m->type != PASSIVE_MOB_SLIME && m->type != PASSIVE_MOB_MAGMA_CUBE) {
+        m->step_distance += speed * 0.6f;
+        if (m->step_distance > 1.0f) {
+            m->step_distance -= 1.0f;
+            int x = (int)floorf(m->x), y = (int)floorf(m->y - 0.2f), z = (int)floorf(m->z);
+            int block = flat_get_block(x,y,z);
+            if (flat_get_block(x,y+1,z) == BLOCK_SNOW_LAYER) block = BLOCK_SNOW_LAYER;
+            if (block > 0 && !block_is_liquid(block)) {
+                PexBlockStepSound125 step = pex_block_step_sound_125(block);
+                if (m->type == PASSIVE_MOB_IRON_GOLEM)
+                    pex_sound_play_at("mob.irongolem.walk", m->x,m->y,m->z, 1.0f, 1.0f);
+                else if (m->type == PASSIVE_MOB_SILVERFISH)
+                    pex_sound_play_at("mob.silverfish.step", m->x,m->y,m->z, 0.15f, 1.0f);
+                else pex_sound_play_at(step.step_key, m->x,m->y,m->z, step.volume * 0.15f, step.pitch);
+            }
+        }
+    }
     if (m->has_path_target && forward > 0.0f && speed < 0.006f &&
         (m->collided_horizontal || m->on_ground)) {
         if (m->stuck_ticks < 200) ++m->stuck_ticks;

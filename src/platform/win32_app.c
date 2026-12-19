@@ -429,6 +429,8 @@ static void main_loop(void) {
                 ingame_tick_async_queue();
                 profile_add_time(PROF_TICK_INGAME_ENQUEUE, t_ingame_enqueue);
             }
+            pex_sound_tick_record_stream();
+            pex_game_music_tick();
             profile_add_time(PROF_TICK_TOTAL, tick_start);
             tick_accum -= 1.0;
             ticks_this_frame++;

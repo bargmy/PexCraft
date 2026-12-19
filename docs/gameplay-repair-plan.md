@@ -87,3 +87,13 @@ The local 1.2.5 probes covered replaceable targets, slab merging, stair inversio
 - Compare first-frame and rebuilt terrain pixels in 14 states with installed assets. The test also checks geometry for the upper slab, inverted stairs and both bed halves.
 
 Most cases exercise the shared placement function directly. The tests do not exhaust every face, support and yaw for every item. Server reconciliation, sign text, sleeping, non-Linux rendering and custom shader packs remain outside this verification.
+
+## Audio checks, 19 December
+
+Compared the local 1.2.5 block registry with PexCraft for IDs 1 through 124. The break key, step key, volume and pitch matched for every entry, and placement uses the step key. Sand breaks with gravel, snow uses cloth, and glass breaks separately from its stone footstep. The supplied reference uses a velocity-dependent entry splash without the later periodic swim effect.
+
+The SDL mixer now keeps active samples out of cache eviction, interpolates pitched stereo samples, reserves separate music and record channels, and updates effect direction and distance as the listener moves. Music delays use simulation ticks. Effects include ground and landing sounds, cave and liquid ambience, fire, doors, tool breakage, and mob cues. Note blocks support five instruments, 25 pitches, tuning, Survival playback and rising redstone power. An optional level trailer stores up to 1,024 non-default tunings per save, keyed by dimension and position.
+
+Linux SDL dummy output decoded 491 installed effects. Additional checks started 12 installed records and 12 game tracks, verified record exclusion of background music and concurrent UI playback with music. The tests cover gain, orientation, cache pressure, note tuning, power transitions, and save reload. Protocol 47 handles named effects, note and piston actions, record events and block-break effects.
+
+Remaining checks include live multiplayer, in-game listening, weather and other missing world events, full mob timing, native non-SDL audio and exact waveform comparisons. The installed pack contains later assets and aliases. Decoding a file does not establish a match to an original recording.

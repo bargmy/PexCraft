@@ -713,6 +713,22 @@ static void test_block_placement(void) {
     g_player_x = g_player_z = 4.5f;
     g_player_y = 81.62f;
     g_player_yaw = 0;
+    flat_set_block(8,80,8,BLOCK_NOTE_BLOCK);
+    flat_set_block(9,80,8,BLOCK_REDSTONE_TORCH_ON);
+    redstone_update_near(9,80,8);
+    assert(flat_get_meta(8,80,8) == 1);
+    flat_set_block(9,80,8,0);
+    redstone_update_near(9,80,8);
+    assert(flat_get_meta(8,80,8) == 0);
+    for (int n=1; n<=24; ++n) {
+        play_note_block(8,80,8,1);
+        assert(g_note_count == 1 && g_notes[0].pitch == n);
+    }
+    play_note_block(8,80,8,1);
+    assert(!g_note_count);
+    play_note_block(8,80,8,1);
+    flat_set_block(8,80,8,0);
+    assert(!g_note_count);
     ItemStack *held = &g_inventory[0];
     FlatRayHit floor_hit = {.hit=1,.bx=8,.by=79,.bz=8,.face=1};
     FlatRayHit wall_hit = {.hit=1,.bx=8,.by=80,.bz=9,.face=2};
@@ -1078,9 +1094,17 @@ int main(int argc, char **argv) {
     g_flat_direct_capture_out0 = g_flat_direct_capture_out1 = NULL;
     tex_terrain.rgba = NULL;
 
+    assert(pex_sound_angle(0,1,0) == 0 && pex_sound_angle(-1,0,0) == 90);
+    assert(pex_sound_angle(0,1,90) == 270 && pex_sound_angle(-1,0,90) == 0);
+    assert(pex_sound_gain(1,16) == 0 && pex_sound_gain(4,32) == 0.5f);
+    assert(pex_sound_gain(0.5f,8) == 0.25f && pex_sound_gain(4,0) == 1);
+    assert(pex_splash_volume(0,-2,0) == 0.4f && pex_splash_volume(0,-8,0) == 1);
+    assert(!strcmp(pex_block_step_sound_125(BLOCK_SAND).break_key, "step.gravel"));
+    assert(!strcmp(pex_block_step_sound_125(BLOCK_SAND).place_key, "step.sand"));
+    assert(!strcmp(pex_block_step_sound_125(BLOCK_SNOW_LAYER).step_key, "step.cloth"));
     assert(!strcmp(pex_block_step_sound_125(BLOCK_GLASS).break_key, "random.glass"));
-    assert(!strcmp(pex_block_step_sound_125(BLOCK_GLASS).place_key, "dig.stone"));
-    assert(!strcmp(pex_block_step_sound_125(BLOCK_PLANKS).break_key, "dig.wood"));
+    assert(!strcmp(pex_block_step_sound_125(BLOCK_GLASS).place_key, "step.stone"));
+    assert(!strcmp(pex_block_step_sound_125(BLOCK_PLANKS).break_key, "step.wood"));
     test_dropped_items();
     ItemStack shrub = make_stack(BLOCK_TALL_GRASS, 1, 0);
     assert(!strcmp(item_stack_display_name(&shrub), "Shrub"));
@@ -1329,7 +1353,60 @@ int main(int argc, char **argv) {
                 return 1;
             }
         }
-        puts("Sound playback checks passed on SDL dummy output");
+        sound_backend_stop_all_audio();
+        g_opts.sound = 1;
+        pex_sound_play("random.click", 1, 1);
+        assert(pMix_Volume(0, -1) == 32);
+        sound_backend_stop_all_audio();
+        pex_sound_play_at("note.harp", g_player_x-24, g_player_y, g_player_z, 3, 0.5f);
+        assert(g_voices[0].spatial && pMix_Volume(0, -1) == 64);
+        Mix_Chunk *held = g_voices[0].chunk;
+        Uint8 *original = held->abuf;
+        const char *click = pex_sound_find_file("random.click");
+        Mix_Chunk *base = pex_sound_load_chunk_cached(click);
+        for (int i = 0; i < 160; ++i)
+            assert(pex_sound_get_pitched_chunk(click, base, 0.5f + i * 0.005f));
+        assert(pMix_Playing(0) && held->abuf == original);
+        g_player_x -= 12;
+        pex_sound_tick_record_stream();
+        assert(pMix_Volume(0, -1) == 96);
+        sound_backend_stop_all_audio();
+        J47Writer packet;
+        J47Reader input;
+        j47_writer_init(&packet, 64);
+        j47_w_string(&packet, "minecraft:note.harp");
+        j47_w_be32(&packet, -12);
+        j47_w_be32(&packet, 640);
+        j47_w_be32(&packet, 4);
+        j47_w_float(&packet, 1);
+        j47_w_u8(&packet, 63);
+        g_player_x = g_player_z = 0;
+        g_player_y = 80;
+        j47_reader_init(&input, packet.data, packet.len-1);
+        j47_handle_play_packet(0x29, &input);
+        assert(input.failed && !pMix_Playing(0));
+        j47_reader_init(&input, packet.data, packet.len);
+        j47_handle_play_packet(0x29, &input);
+        assert(!input.failed && pMix_Playing(0) && g_voices[0].x == -1.5f && g_voices[0].z == 0.5f);
+        sound_backend_stop_all_audio();
+        packet.len = 0;
+        j47_write_block_pos(&packet, 1, 80, -2);
+        j47_w_u8(&packet, 4);
+        j47_w_u8(&packet, 12);
+        j47_w_varint(&packet, BLOCK_NOTE_BLOCK);
+        j47_reader_init(&input, packet.data, packet.len);
+        j47_handle_play_packet(0x24, &input);
+        assert(!input.failed && pMix_Playing(0) && g_voices[0].volume == 3);
+        sound_backend_stop_all_audio();
+        j47_writer_free(&packet);
+        for (int i = 0; i < g_pex_sound_count; ++i) {
+            if (!pex_sound_load_chunk_cached(g_pex_sounds[i].path)) {
+                fprintf(stderr, "Decode failed for %s\n", g_pex_sounds[i].path);
+                return 1;
+            }
+        }
+        printf("Decoded %d effects and checked SDL playback, pitch cache and positioning\n", g_pex_sound_count);
+        pex_sound_shutdown();
     }
     puts("Gameplay checks passed");
     return 0;

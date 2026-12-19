@@ -484,6 +484,8 @@ static PexSaveSnapshot *pex_save_snapshot_metadata(int write_world_state) {
     memcpy(ss->xp_orbs, g_xp_orbs, sizeof(g_xp_orbs));
     memcpy(ss->projectiles, g_projectiles, sizeof(g_projectiles));
     memcpy(ss->vehicles, g_vehicles, sizeof(g_vehicles));
+    ss->note_count = g_note_count;
+    memcpy(ss->notes, g_notes, g_note_count * sizeof(PexNote));
     memcpy(ss->jukebox_tiles, g_jukebox_tiles, sizeof(g_jukebox_tiles));
     memcpy(ss->player_potion_effects, g_player_potion_effects, sizeof(g_player_potion_effects));
     memcpy(ss->map_data, g_map_data, sizeof(g_map_data));
@@ -937,6 +939,12 @@ static int save_snapshot_world_state(PexSaveSnapshot *ss) {
         fwrite(m->colors, 1, sizeof(m->colors), f);
     }
 
+    /* Optional trailer keeps existing level readers compatible. */
+    if (ss->note_count) {
+        fwrite("NOTE", 1, 4, f);
+        fwrite(&ss->note_count, sizeof(int), 1, f);
+        fwrite(ss->notes, sizeof(PexNote), ss->note_count, f);
+    }
     int ok = fflush(f) == 0 && !ferror(f) && save_previous_level(path);
     if (!save_finish_file(f, tmp, path, ok)) return 0;
     write_session_lock(ss->loaded_world_dir);
@@ -1515,6 +1523,15 @@ static int load_current_world_state(void) {
                 if (m->id >= g_next_map_id) g_next_map_id = m->id + 1;
             }
         }
+    }
+    g_note_count = 0;
+    char tag[4];
+    int notes;
+    if (fread(tag, 1, 4, f) == 4 && !memcmp(tag, "NOTE", 4) &&
+        fread(&notes, sizeof(int), 1, f) == 1 && notes > 0 && notes <= PEX_MAX_NOTES &&
+        fread(g_notes, sizeof(PexNote), notes, f) == (size_t)notes) {
+        for (int i = 0; i < notes; ++i)
+            if (g_notes[i].pitch > 0 && g_notes[i].pitch < 25) g_notes[g_note_count++] = g_notes[i];
     }
     g_passive_mobs_need_initial_spawn = (version < 16) ? 1 : 0;
     fclose(f);

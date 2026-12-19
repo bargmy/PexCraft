@@ -1141,6 +1141,7 @@ typedef struct PassiveMob {
     float fall_distance;
     int age;
     int living_sound_delay;
+    float step_distance;
     float limb_swing;
     float prev_limb_swing;
     float limb_amount;
@@ -2127,6 +2128,11 @@ typedef struct FlatVehicle {
     int on_ground;
 } FlatVehicle;
 
+#define PEX_MAX_NOTES 1024
+typedef struct PexNote { int x, y, z, dimension, pitch; } PexNote;
+static PexNote g_notes[PEX_MAX_NOTES];
+static int g_note_count;
+
 typedef struct JukeboxTile {
     int active;
     int x, y, z;
@@ -2567,6 +2573,8 @@ typedef struct PexSaveSnapshot {
     FlatProjectile projectiles[MAX_PROJECTILE_ENTITIES];
     FlatVehicle vehicles[MAX_VEHICLE_ENTITIES];
     JukeboxTile jukebox_tiles[MAX_JUKEBOX_TILES];
+    PexNote notes[PEX_MAX_NOTES];
+    int note_count;
     PexPotionEffectState player_potion_effects[PEX_POTION_MAX];
     PexMapData map_data[MAX_MAP_DATA];
     int next_map_id;
@@ -2653,9 +2661,8 @@ static int g_player_on_ground = 1;
    stable at block edges. */
 static int g_player_server_on_ground = 1;
 static int g_player_was_in_water = 0;
-static float g_swim_distance = 0.0f;
 static float g_distance_walked = 0.0f, g_prev_distance_walked = 0.0f;
-static float g_next_footstep_distance = 0.0f;
+static float g_next_footstep_distance = 1.0f;
 static float g_limb_swing = 0.0f, g_prev_limb_swing = 0.0f;
 static float g_limb_swing_amount = 0.0f, g_prev_limb_swing_amount = 0.0f;
 static float g_camera_yaw = 0.0f, g_prev_camera_yaw = 0.0f;

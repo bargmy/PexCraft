@@ -1190,10 +1190,8 @@ static void ingame_tick(void) {
     int leaving_water = !in_water && g_player_was_in_water && !in_lava;
     if (in_water && !g_player_was_in_water) {
         spawn_water_entry_particles(g_player_x, g_player_y - 1.0f, g_player_z, g_player_motion_x, g_player_motion_z);
-        float impact = sqrtf(g_player_motion_y * g_player_motion_y +
-            0.2f * (g_player_motion_x * g_player_motion_x + g_player_motion_z * g_player_motion_z));
-        pex_sound_play("liquid.splash", fminf(1.0f, 0.15f + impact * 0.6f), pex_living_sound_pitch_125());
-        g_swim_distance = 0.0f;
+        pex_sound_play("random.splash", pex_splash_volume(g_player_motion_x, g_player_motion_y, g_player_motion_z),
+                       1.0f + (pex_rand_float01() - pex_rand_float01()) * 0.4f);
     }
     g_player_was_in_water = in_water;
     if (!g_mp_connected) {
@@ -1539,9 +1537,14 @@ static void ingame_tick(void) {
                 pex_stats_add_general(PEX_STAT_FALL_CM, (long long)floorf(g_player_fall_distance * 100.0f + 0.5f));
             }
             if (!was_on_ground && g_player_fall_distance > 3.0f) {
-                pex_sound_play(g_player_fall_distance > 6.0f ? "damage.fallbig" : "damage.fallsmall", 1.0f, 1.0f);
+                pex_sound_play(g_player_fall_distance > 7.0f ? "damage.fallbig" : "damage.fallsmall", 1.0f, 1.0f);
                 int dmg = (int)ceilf(g_player_fall_distance - 3.0f);
                 if (dmg > 0) (void)player_attack_entity_from(pex_damage_source_simple(PEX_DAMAGE_FALL), dmg);
+                int ground = flat_get_block((int)floorf(g_player_x), (int)floorf(g_player_y - 1.82f), (int)floorf(g_player_z));
+                if (ground > 0) {
+                    PexBlockStepSound125 sound = pex_block_step_sound_125(ground);
+                    pex_sound_play(sound.step_key, sound.volume * 0.5f, sound.pitch * 0.75f);
+                }
             }
         }
         g_player_fall_distance = 0.0f;
@@ -1600,26 +1603,18 @@ static void ingame_tick(void) {
         }
     }
     g_distance_walked += horizontal * 0.6f;
-    if (in_water && !g_creative_flying) {
-        g_swim_distance += horizontal;
-        if (g_swim_distance >= 1.6f) {
-            g_swim_distance = fmodf(g_swim_distance, 1.6f);
-            pex_sound_play("liquid.swim", fminf(horizontal * 2.0f, 0.6f), pex_living_sound_pitch_125());
-        }
-    }
-    if (!in_water && !in_lava && g_player_on_ground && horizontal > 0.015f && g_distance_walked >= g_next_footstep_distance) {
-        int bx = (int)floorf(g_player_x);
-        int by = (int)floorf(g_player_y - 1.75f);
-        int bz = (int)floorf(g_player_z);
+    if (!sneaking && !g_creative_flying && g_player_on_ground && horizontal > 0 &&
+        g_distance_walked > g_next_footstep_distance) {
+        int bx = (int)floorf(g_player_x), bz = (int)floorf(g_player_z);
+        int by = (int)floorf(g_player_y - 1.62f - 0.2f);
         int step_block = flat_get_block(bx, by, bz);
+        if (flat_get_block(bx, by + 1, bz) == BLOCK_SNOW_LAYER) step_block = BLOCK_SNOW_LAYER;
         if (step_block > 0 && !block_is_liquid(step_block)) {
             PexBlockStepSound125 sound = pex_block_step_sound_125(step_block);
-            pex_sound_play_at(sound.step_key, g_player_x, g_player_y - 1.0f, g_player_z,
-                              sound.volume * 0.15f, sound.pitch);
+            pex_sound_play(sound.step_key, sound.volume * 0.15f, sound.pitch);
+            g_next_footstep_distance = floorf(g_distance_walked) + 1.0f;
         }
-        g_next_footstep_distance = floorf(g_distance_walked) + 1.0f;
     }
-    if (!g_player_on_ground) g_next_footstep_distance = g_distance_walked + 0.30f;
 
     float target_limb = horizontal * 4.0f;
     if (target_limb > 1.0f) target_limb = 1.0f;
