@@ -2039,6 +2039,8 @@ typedef enum PexDimension {
 
 #define PEX_ITEMSTACK_ENCHANT_MAX 4
 #define PEX_ENCHANT_AQUA_AFFINITY 6
+#define PEX_ENCHANT_KNOCKBACK 19
+#define PEX_ENCHANT_PUNCH 49
 #define PEX_ENCHANT_LOOTING 21
 #define PEX_ENCHANT_EFFICIENCY 32
 
@@ -3302,6 +3304,8 @@ static int flat_player_head_block(void);
 static int flat_player_head_in_water(void);
 static int flat_player_head_in_lava(void);
 static void update_falling_blocks(void);
+static void player_set_sprinting_125(int sprinting);
+static void terrain_tile_uv(int tile, float *u0, float *v0, float *u1, float *v1);
 static void passive_mobs_reset(void);
 static void passive_mobs_spawn_initial(void);
 static void passive_mobs_ensure_population(int wanted, int attempts);

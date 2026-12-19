@@ -2127,46 +2127,34 @@ static int passive_mobs_apply_dye_to_target(int dye_damage) {
     return 1;
 }
 
-static void passive_mob_apply_player_knockback(PassiveMob *m) {
-    float dx = g_player_x - m->x;
-    float dz = g_player_z - m->z;
-    float len = sqrtf(dx * dx + dz * dz);
-    if (len < 0.001f) len = 0.001f;
-    m->mx -= dx / len * 0.4f;
-    m->mz -= dz / len * 0.4f;
-    m->my += 0.4f;
-    if (m->my > 0.4f) m->my = 0.4f;
+/* Base impulse on a fresh living-entity hit, before sprint or enchantment bonuses. */
+static float living_hit_impulse(float x, float z, float *mx, float *my, float *mz,
+                                const PexDamageSource *source) {
+    if (source->true_kind != PEX_DAMAGE_ENTITY_PLAYER && source->true_kind != PEX_DAMAGE_ENTITY_MOB)
+        return 0.f;
+    float dx = source->true_x - x, dz = source->true_z - z;
+    while (dx*dx + dz*dz < 0.0001f) {
+        dx = (pex_rand_float01() - pex_rand_float01()) * 0.01f;
+        dz = (pex_rand_float01() - pex_rand_float01()) * 0.01f;
+    }
+    float strength = 0.4f / sqrtf(dx*dx + dz*dz);
+    *mx = *mx * 0.5f - dx * strength;
+    *mz = *mz * 0.5f - dz * strength;
+    *my = *my * 0.5f + 0.4f;
+    if (*my > 0.4f) *my = 0.4f;
+    return atan2f(dz, dx) * 57.2957795f;
 }
 
-static void passive_mob_apply_knockback(PassiveMob *m, const PexDamageSource *source, int damage) {
-    if (!m || !source) return;
-    if (source->true_kind == PEX_DAMAGE_ENTITY_PLAYER) {
-        passive_mob_apply_player_knockback(m);
-        return;
-    }
-    float src_x = source->true_x;
-    float src_z = source->true_z;
-    if (source->direct_kind == PEX_DAMAGE_ENTITY_PROJECTILE) {
-        src_x = source->direct_x;
-        src_z = source->direct_z;
-    }
-    float dx = src_x - m->x;
-    float dz = src_z - m->z;
-    float len = sqrtf(dx * dx + dz * dz);
-    if (len < 0.001f) {
-        dx = pex_rand_float01() - pex_rand_float01();
-        dz = pex_rand_float01() - pex_rand_float01();
-        len = sqrtf(dx * dx + dz * dz);
-        if (len < 0.001f) len = 0.001f;
-    }
-    (void)damage;
-    m->mx /= 2.0f;
-    m->my /= 2.0f;
-    m->mz /= 2.0f;
-    m->mx -= dx / len * 0.4f;
-    m->mz -= dz / len * 0.4f;
-    m->my += 0.4f;
-    if (m->my > 0.4f) m->my = 0.4f;
+static void player_melee_bonus_impulse(PassiveMob *m, int level) {
+    if (g_player_sprinting) ++level;
+    if (level <= 0) return;
+    float yaw = g_player_yaw * (float)M_PI / 180.f;
+    m->mx -= sinf(yaw) * level * 0.5f;
+    m->mz += cosf(yaw) * level * 0.5f;
+    m->my += 0.1f;
+    g_player_motion_x *= 0.6f;
+    g_player_motion_z *= 0.6f;
+    player_set_sprinting_125(0);
 }
 
 static int passive_mob_is_entity_living_source(const PexDamageSource *source) {
@@ -2400,6 +2388,7 @@ static int pex_mob_attack_entity_from(PassiveMob *m, PexDamageSource source, int
         }
     }
     int applied = passive_mob_damage_entity(m, &source, incoming);
+    if (play_hurt) living_hit_impulse(m->x,m->z,&m->mx,&m->my,&m->mz,&source);
     if (applied <= 0 && incoming > 0) {
         if (play_hurt) m->hurt_time = 10;
         g_save_dirty = 1;
@@ -2407,7 +2396,6 @@ static int pex_mob_attack_entity_from(PassiveMob *m, PexDamageSource source, int
     }
     passive_mob_on_attacked_by_source(m, &source);
     if (play_hurt) {
-        passive_mob_apply_knockback(m, &source, applied);
         if (m->health <= 0) {
             /* passive_mob_start_death owns the death sound and drop transition. */
         } else {
@@ -2613,7 +2601,11 @@ static int passive_mobs_attack_from_player(void) {
     restart_hand_swing();
     if (m->type == PASSIVE_MOB_WOLF && !passive_mob_is_owned_by_player(m)) { m->rideable = 1; m->tame_state = 2; }
     g_player_last_attacked_mob_entity_id=m->entity_id; g_player_last_attacked_mob_ticks=100;
-    (void)pex_mob_attack_entity_from(m, pex_damage_source_player(), m->type == PASSIVE_MOB_ENDER_DRAGON ? passive_dragon_player_part_damage_125(m, held_damage_vs_mob()) : held_damage_vs_mob());
+    int bonus = item_stack_enchant_level_125(&g_inventory[g_selected_hotbar_slot], PEX_ENCHANT_KNOCKBACK);
+    int damage = held_damage_vs_mob();
+    if (m->type == PASSIVE_MOB_ENDER_DRAGON) damage = passive_dragon_player_part_damage_125(m, damage);
+    if (pex_mob_attack_entity_from(m, pex_damage_source_player(), damage))
+        player_melee_bonus_impulse(m, bonus);
     if (m->active && m->death_time <= 0) passive_owned_wolves_target_mob_125(m);
     return 1;
 }
@@ -9355,9 +9347,6 @@ static void passive_render_entry_overlay_125(const PassiveMobRenderEntry *e, flo
 
 static void passive_render_entity_on_fire_125(const PassiveMobRenderEntry *e) {
     if(!e||e->burn_time<=0||!tex_terrain.id)return;
-    int tile=31, tx=(tile&15)*16, ty=tile&240;
-    float u0=(float)tx/256.0f,u1=((float)tx+15.99f)/256.0f;
-    float v0=(float)ty/256.0f,v1=((float)ty+15.99f)/256.0f;
     glBindTexture(GL_TEXTURE_2D,tex_terrain.id);
     glPushMatrix();
     glTranslatef(e->x,e->y,e->z);
@@ -9371,7 +9360,8 @@ static void passive_render_entity_on_fire_125(const PassiveMobRenderEntry *e) {
     glBegin(GL_QUADS);
     int layer=0;
     while(remain>0.0f){
-        float a0=u0,a1=u1,b0=(layer&1)?v0+16.0f/256.0f:v0,b1=(layer&1)?v1+16.0f/256.0f:v1;
+        float a0,a1,b0,b1;
+        terrain_tile_uv(31 + (layer & 1)*16, &a0, &b0, &a1, &b1);
         if((layer/2)%2==0){float t=a1;a1=a0;a0=t;}
         glTexCoord2f(a1,b1);glVertex3f( half-shift,-yoff,z);
         glTexCoord2f(a0,b1);glVertex3f(-half-shift,-yoff,z);

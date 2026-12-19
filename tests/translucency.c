@@ -84,6 +84,26 @@ int main(void) {
         fprintf(stderr, "Glass from %s, front %d, back %d\n", below ? "below" : "above", front, back);
         assert(front > 0 && back == 0);
     }
+    /* Read the depth buffer, since blending alone hides the defect until
+       a translucent surface is drawn behind a sprite. */
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
+    glDepthMask(GL_TRUE);
+    glGenTextures(1,&tex_items.id);
+    glBindTexture(GL_TEXTURE_2D,tex_items.id);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
+    g_projectiles[0] = (FlatProjectile){.active=1,.type=FLAT_PROJECTILE_PEARL};
+    for (int opaque=0; opaque<2; ++opaque) {
+        unsigned char sprite[] = {255,255,255,opaque ? 255 : 0};
+        glBindTexture(GL_TEXTURE_2D,tex_items.id);
+        glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,1,1,0,GL_RGBA,GL_UNSIGNED_BYTE,sprite);
+        glClear(GL_DEPTH_BUFFER_BIT);
+        draw_projectiles(0);
+        float depth;
+        glReadPixels(16,16,1,1,GL_DEPTH_COMPONENT,GL_FLOAT,&depth);
+        assert(opaque ? depth<0.99f : depth==1.f);
+    }
+    puts("Projectile depth checks passed");
     const char *assets = getenv("PEX_TEST_ASSETS");
     if (assets) {
         snprintf(g_mc_dir, sizeof(g_mc_dir), "%s", assets);

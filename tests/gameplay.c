@@ -765,6 +765,33 @@ int main(void) {
     assert(flat_raycast().bz == 6);
 
     test_end_rails_commands();
+
+    g_game_mode = g_mp_connected = g_player_dead = g_hearts_life = 0;
+    g_player_health = 20;
+    g_player_x = 5; g_player_z = 5; g_player_yaw = 0;
+    g_player_motion_x = 0.2f; g_player_motion_y = -0.2f; g_player_motion_z = 0.4f;
+    PexDamageSource hit = pex_damage_source_simple(PEX_DAMAGE_MOB);
+    hit.true_kind = PEX_DAMAGE_ENTITY_MOB;
+    hit.true_x = 6; hit.true_z = 5;
+    assert(player_attack_entity_from(hit, 2));
+    assert(fabsf(g_player_motion_x+0.3f)<1e-5f && fabsf(g_player_motion_y-0.3f)<1e-5f);
+    assert(fabsf(g_player_motion_z-0.2f)<1e-5f);
+    assert(!player_attack_entity_from(hit, 2));
+    assert(player_attack_entity_from(hit, 3));
+    assert(fabsf(g_player_motion_x+0.3f)<1e-5f);
+    PassiveMob target = {.active=1,.type=PASSIVE_MOB_COW,.health=10,.x=5,.z=7,.mz=-0.2f,.my=0.1f};
+    assert(pex_mob_attack_entity_from(&target,pex_damage_source_player(),1));
+    assert(fabsf(target.mz-0.3f)<1e-5f && fabsf(target.my-0.4f)<1e-5f);
+    player_set_sprinting_125(1);
+    player_melee_bonus_impulse(&target,1);
+    assert(!g_player_sprinting && fabsf(target.mz-1.3f)<1e-5f && fabsf(target.my-0.5f)<1e-5f);
+    assert(fabsf(g_player_motion_z-0.12f)<1e-5f);
+    g_selected_hotbar_slot = 0;
+    g_inventory[0] = make_stack(ITEM_BOW,1,0);
+    item_stack_set_enchant_125(g_inventory,PEX_ENCHANT_PUNCH,2);
+    memset(g_projectiles,0,sizeof(g_projectiles));
+    assert(pex_spawn_projectile_with_speed(FLAT_PROJECTILE_ARROW,0,3,2,1));
+    assert(g_projectiles[0].arrow_knockback==2);
     const char *assets = getenv("PEX_TEST_ASSETS");
     if (assets) {
         snprintf(g_mc_dir, sizeof(g_mc_dir), "%s", assets);

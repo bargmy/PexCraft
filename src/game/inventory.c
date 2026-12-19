@@ -8289,6 +8289,8 @@ static int pex_spawn_projectile_with_speed(int type, int damage, float speed, in
     if (type == FLAT_PROJECTILE_ARROW) {
         p->tile_x = p->tile_y = p->tile_z = -1;
         p->player_arrow = !player_is_creative();
+        if (g_selected_hotbar_slot >= 0 && g_selected_hotbar_slot < 9 && g_inventory[g_selected_hotbar_slot].id == ITEM_BOW)
+            p->arrow_knockback = item_stack_enchant_level_125(&g_inventory[g_selected_hotbar_slot], PEX_ENCHANT_PUNCH);
     }
     p->x = p->prev_x = g_player_x + lx * 0.35f;
     p->y = p->prev_y = g_player_y - 0.10f + ly * 0.35f;

@@ -380,6 +380,13 @@ static int player_attack_entity_from(PexDamageSource source, int amount) {
         g_hearts_life = PEX_HEARTS_HALVES_LIFE;
     }
 
+    if (play_hurt) {
+        g_player_attacked_at_yaw = 0.f;
+        if (source.true_kind == PEX_DAMAGE_ENTITY_MOB || source.true_kind == PEX_DAMAGE_ENTITY_PLAYER)
+            g_player_attacked_at_yaw = living_hit_impulse(g_player_x,g_player_z,
+                &g_player_motion_x,&g_player_motion_y,&g_player_motion_z,&source) - g_player_yaw;
+    }
+
     /* EntityPlayer.damageEntity in 1.2.5 halves all blockable damage before
        armor and potion calculations, rounding odd values upward. */
     if (!source.unblockable && player_is_blocking_125()) incoming = (incoming + 1) >> 1;
@@ -395,7 +402,6 @@ static int player_attack_entity_from(PexDamageSource source, int amount) {
         return 1;
     }
     if (play_hurt) g_player_hurt_time = g_player_max_hurt_time;
-    g_player_attacked_at_yaw = 0.0f;
     pex_stats_add_general(PEX_STAT_DAMAGE_TAKEN, incoming);
     player_health_set_hearts(g_player_health - incoming);
     if (play_hurt) pex_sound_play("damage.hurtflesh", 1.0f, pex_living_sound_pitch_125());

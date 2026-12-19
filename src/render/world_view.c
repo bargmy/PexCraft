@@ -4460,6 +4460,9 @@ static void draw_projectile_billboard_quad(int tile) {
 
 static void draw_projectiles(float partial) {
     if (!tex_items.id) return;
+    /* Transparent sprite pixels must not occlude the later ice/water pass. */
+    glEnable(GL_ALPHA_TEST);
+    glAlphaFunc(GL_GREATER, 0.1f);
     glEnable(GL_TEXTURE_2D);
     glEnable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
@@ -4544,6 +4547,7 @@ static void draw_projectiles(float partial) {
         glPopMatrix();
         if (p->fire_ticks > 0) draw_projectile_fire_overlay_125(x, y, z);
     }
+    glDisable(GL_ALPHA_TEST);
     glBindTexture(GL_TEXTURE_2D,tex_items.id);
     glColor4f(1,1,1,1);
 }
