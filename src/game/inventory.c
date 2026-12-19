@@ -65,7 +65,7 @@ static int stack_limit_for_id(int id) {
         id == ITEM_SADDLE || id == ITEM_WOOD_DOOR || id == ITEM_IRON_DOOR || id == ITEM_SIGN ||
         id == ITEM_BUCKET_EMPTY || id == ITEM_WATER_BUCKET || id == ITEM_LAVA_BUCKET || id == ITEM_MILK ||
         id == ITEM_MUSHROOM_STEW || id == ITEM_CAKE || id == ITEM_BED || id == ITEM_MAP ||
-        id == ITEM_SHEARS || id == ITEM_POTION || id == ITEM_EXP_BOTTLE ||
+        id == ITEM_SHEARS || id == ITEM_POTION || id == ITEM_FISHING_ROD ||
         id == ITEM_RECORD13 || id == ITEM_RECORD_CAT || id == ITEM_RECORD_BLOCKS || id == ITEM_RECORD_CHIRP ||
         id == ITEM_RECORD_FAR || id == ITEM_RECORD_MALL || id == ITEM_RECORD_MELLOHI || id == ITEM_RECORD_STAL ||
         id == ITEM_RECORD_STRAD || id == ITEM_RECORD_WARD || id == ITEM_RECORD_11 || id == ITEM_RECORD_TWOFACE) return 1;
@@ -363,20 +363,11 @@ static int armor_stack_material_index(int id) {
     return -1;
 }
 
-static int armor_stack_level(int id) {
-    int mat = armor_stack_material_index(id);
-    if (mat == 0) return 0;       /* leather */
-    if (mat == 1 || mat == 4) return 1; /* chain/gold */
-    if (mat == 2) return 2;       /* iron */
-    if (mat == 3) return 3;       /* diamond */
-    return 0;
-}
-
 static int armor_stack_max_damage(int id) {
-    static const int base_by_type[4] = {11, 16, 15, 13};
-    int type = armor_stack_type(id);
-    if (type < 0) return 0;
-    return (base_by_type[type] * 3) << armor_stack_level(id);
+    static const int base_by_type[] = {11, 16, 15, 13};
+    static const int durability[] = {5, 15, 15, 33, 7};
+    int type = armor_stack_type(id), material = armor_stack_material_index(id);
+    return type < 0 || material < 0 ? 0 : base_by_type[type] * durability[material];
 }
 
 static int armor_stack_damage_reduce_amount(int id) {
@@ -6436,18 +6427,108 @@ typedef struct BlockBounds {
     float x0, y0, z0, x1, y1, z1;
 } BlockBounds;
 
+static int block_is_rail_id(int id) {
+    return id == BLOCK_RAILS || id == BLOCK_POWERED_RAIL || id == BLOCK_DETECTOR_RAIL;
+}
+
+/* Full, opaque support in the release block registry. Collision alone
+   would allow rails on ice, glass and other unsupported surfaces. */
+static int block_is_normal_cube_125(int id) {
+    switch (id) {
+        case BLOCK_STONE: case BLOCK_GRASS: case BLOCK_DIRT: case BLOCK_COBBLESTONE:
+        case BLOCK_PLANKS: case BLOCK_BEDROCK: case BLOCK_SAND: case BLOCK_GRAVEL:
+        case BLOCK_GOLD_ORE: case BLOCK_IRON_ORE: case BLOCK_COAL_ORE: case BLOCK_LOG:
+        case BLOCK_SPONGE: case BLOCK_LAPIS_ORE: case BLOCK_LAPIS_BLOCK: case BLOCK_DISPENSER:
+        case BLOCK_SANDSTONE: case BLOCK_NOTE_BLOCK: case BLOCK_WOOL: case BLOCK_GOLD_BLOCK:
+        case BLOCK_IRON_BLOCK: case BLOCK_DOUBLE_SLAB: case BLOCK_BRICK: case BLOCK_BOOKSHELF:
+        case BLOCK_MOSSY_COBBLESTONE: case BLOCK_OBSIDIAN: case BLOCK_MOB_SPAWNER: case BLOCK_DIAMOND_ORE:
+        case BLOCK_DIAMOND_BLOCK: case BLOCK_CRAFTING_TABLE: case BLOCK_FURNACE: case BLOCK_FURNACE_LIT:
+        case BLOCK_REDSTONE_ORE: case BLOCK_REDSTONE_ORE_GLOWING: case BLOCK_SNOW_BLOCK: case BLOCK_CLAY:
+        case BLOCK_JUKEBOX: case BLOCK_PUMPKIN: case BLOCK_NETHERRACK: case BLOCK_SOUL_SAND:
+        case BLOCK_JACK_O_LANTERN: case BLOCK_LOCKED_CHEST: case BLOCK_SILVERFISH: case BLOCK_STONE_BRICK:
+        case BLOCK_BROWN_MUSHROOM_CAP: case BLOCK_RED_MUSHROOM_CAP: case BLOCK_MELON: case BLOCK_MYCELIUM:
+        case BLOCK_NETHER_BRICK: case BLOCK_END_STONE: case BLOCK_REDSTONE_LAMP_OFF: case BLOCK_REDSTONE_LAMP_ON:
+            return 1;
+        default: return 0;
+    }
+}
+
+static int fence_connects_to(int fence, int neighbor) {
+    return neighbor == fence || neighbor == BLOCK_FENCE_GATE ||
+           (neighbor != BLOCK_PUMPKIN && neighbor != BLOCK_JACK_O_LANTERN && block_is_normal_cube_125(neighbor));
+}
+
 static BlockBounds block_bounds_for_selection(int id, int x, int y, int z) {
     BlockBounds b = {(float)x, (float)y, (float)z, (float)x + 1.0f, (float)y + 1.0f, (float)z + 1.0f};
     int meta = flat_get_meta(x, y, z);
-    if (id == BLOCK_SNOW_LAYER) b.y1 = (float)y + 2.0f / 16.0f;
-    else if (id == BLOCK_SLAB) b.y1 = (float)y + 0.5f;
+    if (id == BLOCK_SNOW_LAYER) b.y1 = y + ((meta & 7) + 1) / 8.0f;
+    else if (id == BLOCK_SLAB) {
+        if (meta & 8) b.y0 += 0.5f;
+        else b.y1 -= 0.5f;
+    } else if (id == BLOCK_BED) b.y1 = y + 9.0f / 16;
+    else if (id == BLOCK_FARMLAND) b.y1 = y + 15.0f / 16;
+    else if (id == BLOCK_CROPS || id == BLOCK_NETHER_WART) b.y1 = y + 0.25f;
+    else if (id == BLOCK_ENCHANTMENT_TABLE) b.y1 = y + 0.75f;
+    else if (id == BLOCK_LILY_PAD) b.y1 = y + 1.0f / 64;
+    else if (id == BLOCK_REDSTONE_REPEATER_OFF || id == BLOCK_REDSTONE_REPEATER_ON) b.y1 = y + 0.125f;
+    else if (id == BLOCK_REDSTONE_WIRE || id == BLOCK_END_PORTAL) b.y1 = y + 0.0625f;
+    else if (id == BLOCK_CAKE) {
+        b.x0 += (1 + 2 * (meta > 5 ? 5 : meta)) / 16.0f;
+        b.x1 -= 0.0625f; b.z0 += 0.0625f; b.z1 -= 0.0625f; b.y1 -= 0.5f;
+    } else if (id == BLOCK_PISTON_EXTENSION ||
+               ((id == BLOCK_PISTON || id == BLOCK_STICKY_PISTON) && (meta & 8))) {
+        int face = meta & 7;
+        int head = id == BLOCK_PISTON_EXTENSION;
+        float cut = head ? 0.75f : 0.25f;
+        if (face < 6) {
+            switch (face ^ head) {
+                case 0: b.y0 += cut; break;
+                case 1: b.y1 -= cut; break;
+                case 2: b.z0 += cut; break;
+                case 3: b.z1 -= cut; break;
+                case 4: b.x0 += cut; break;
+                case 5: b.x1 -= cut; break;
+            }
+        }
+    } else if (id == BLOCK_VINE) {
+        if (meta == 1) b.z0 += 0.9375f;
+        if (meta == 2) b.x1 -= 0.9375f;
+        if (meta == 4) b.z1 -= 0.9375f;
+        if (meta == 8) b.x0 += 0.9375f;
+        if (!meta && block_is_normal_cube_125(flat_get_block(x,y+1,z))) b.y0 += 0.9375f;
+    } else if (id == BLOCK_FENCE || id == BLOCK_NETHER_BRICK_FENCE) {
+        if (!fence_connects_to(id, flat_get_block(x-1,y,z))) b.x0 += 0.375f;
+        if (!fence_connects_to(id, flat_get_block(x+1,y,z))) b.x1 -= 0.375f;
+        if (!fence_connects_to(id, flat_get_block(x,y,z-1))) b.z0 += 0.375f;
+        if (!fence_connects_to(id, flat_get_block(x,y,z+1))) b.z1 -= 0.375f;
+    } else if (id == BLOCK_FENCE_GATE) {
+        if (meta & 1) { b.x0 += 0.375f; b.x1 -= 0.375f; }
+        else { b.z0 += 0.375f; b.z1 -= 0.375f; }
+    } else if (id == BLOCK_TRAPDOOR) {
+        float t = 3.0f / 16;
+        if (!(meta & 4)) b.y1 = y + t;
+        else if ((meta & 3) == 0) b.z0 = b.z1 - t;
+        else if ((meta & 3) == 1) b.z1 = b.z0 + t;
+        else if ((meta & 3) == 2) b.x0 = b.x1 - t;
+        else b.x1 = b.x0 + t;
+    } else if (id == BLOCK_SAPLING || id == BLOCK_TALL_GRASS || id == BLOCK_DEAD_BUSH ||
+               id == BLOCK_RED_ROSE || id == BLOCK_YELLOW_FLOWER || id == BLOCK_BROWN_MUSHROOM ||
+               id == BLOCK_RED_MUSHROOM || id == BLOCK_PUMPKIN_STEM || id == BLOCK_MELON_STEM || id == BLOCK_REEDS) {
+        float inset = 0.1f, height = 0.8f;
+        if (id == BLOCK_RED_ROSE || id == BLOCK_YELLOW_FLOWER) { inset = 0.3f; height = 0.6f; }
+        if (id == BLOCK_BROWN_MUSHROOM || id == BLOCK_RED_MUSHROOM) { inset = 0.3f; height = 0.4f; }
+        if (id == BLOCK_REEDS) { inset = 0.125f; height = 1; }
+        if (id == BLOCK_PUMPKIN_STEM || id == BLOCK_MELON_STEM) { inset = 0.375f; height = ((meta & 7) + 1) / 8.0f; }
+        b.x0 += inset; b.x1 -= inset; b.z0 += inset; b.z1 -= inset; b.y1 = y + height;
+    }
     else if (id == BLOCK_STONE_PRESSURE_PLATE || id == BLOCK_WOOD_PRESSURE_PLATE) {
         float e = 1.0f / 16.0f;
         b.x0 = (float)x + e; b.x1 = (float)x + 1.0f - e;
         b.z0 = (float)z + e; b.z1 = (float)z + 1.0f - e;
         b.y1 = (float)y + ((meta & 1) ? (1.0f / 32.0f) : (1.0f / 16.0f));
-    } else if (id == BLOCK_RAILS || id == BLOCK_REDSTONE_WIRE) {
-        b.y1 = (float)y + 0.10f;
+    } else if (block_is_rail_id(id)) {
+        /* Selection uses raw metadata, unlike the mesh shape. */
+        b.y1 = y + (meta >= 2 && meta <= 5 ? 0.625f : 0.125f);
     } else if (id == BLOCK_CACTUS) {
         b.x0 = (float)x + 0.0625f; b.x1 = (float)x + 0.9375f;
         b.z0 = (float)z + 0.0625f; b.z1 = (float)z + 0.9375f;
@@ -6482,25 +6563,29 @@ static BlockBounds block_bounds_for_selection(int id, int x, int y, int z) {
         else { b.x0 = (float)x + 0.5f - 3.0f/16.0f; b.x1 = (float)x + 0.5f + 3.0f/16.0f; b.z0 = (float)z + 1.0f - t; b.z1 = (float)z + 1.0f; }
     } else if (id == BLOCK_LADDER || id == BLOCK_WALL_SIGN) {
         int side = meta;
-        float e = (id == BLOCK_LADDER) ? (2.0f / 16.0f) : 0.10f;
+        float e = 0.125f;
+        if (id == BLOCK_WALL_SIGN && side >= 2 && side <= 5) { b.y0 += 0.28125f; b.y1 -= 0.21875f; }
         if (side == 2) { b.z0 = (float)z + 1.0f - e; }
         else if (side == 3) { b.z1 = (float)z + e; }
         else if (side == 4) { b.x0 = (float)x + 1.0f - e; }
         else if (side == 5) { b.x1 = (float)x + e; }
     } else if (id == BLOCK_LEVER) {
         int side = meta & 7;
-        float w = 3.0f / 16.0f;
-        float l = 0.25f;
-        float h = 3.0f / 16.0f;
-        if (side == 5) { b.x0 = (float)x + 0.5f - w; b.x1 = (float)x + 0.5f + w; b.y1 = (float)y + h; b.z0 = (float)z + 0.5f - l; b.z1 = (float)z + 0.5f + l; }
-        else if (side == 6) { b.x0 = (float)x + 0.5f - l; b.x1 = (float)x + 0.5f + l; b.y1 = (float)y + h; b.z0 = (float)z + 0.5f - w; b.z1 = (float)z + 0.5f + w; }
-        else if (side == 4) { b.x0 = (float)x + 0.5f - w; b.x1 = (float)x + 0.5f + w; b.y0 = (float)y + 0.5f - l; b.y1 = (float)y + 0.5f + l; b.z0 = (float)z + 1.0f - h; }
-        else if (side == 3) { b.x0 = (float)x + 0.5f - w; b.x1 = (float)x + 0.5f + w; b.y0 = (float)y + 0.5f - l; b.y1 = (float)y + 0.5f + l; b.z1 = (float)z + h; }
-        else if (side == 2) { b.x0 = (float)x + 1.0f - h; b.y0 = (float)y + 0.5f - l; b.y1 = (float)y + 0.5f + l; b.z0 = (float)z + 0.5f - w; b.z1 = (float)z + 0.5f + w; }
-        else { b.x1 = (float)x + h; b.y0 = (float)y + 0.5f - l; b.y1 = (float)y + 0.5f + l; b.z0 = (float)z + 0.5f - w; b.z1 = (float)z + 0.5f + w; }
+        if (side >= 1 && side <= 4) {
+            b.y0 += 0.2f; b.y1 -= 0.2f;
+            if (side <= 2) { b.z0 += 0.3125f; b.z1 -= 0.3125f; }
+            else { b.x0 += 0.3125f; b.x1 -= 0.3125f; }
+            if (side == 1) b.x1 -= 0.625f;
+            if (side == 2) b.x0 += 0.625f;
+            if (side == 3) b.z1 -= 0.625f;
+            if (side == 4) b.z0 += 0.625f;
+        } else {
+            b.x0 += 0.25f; b.x1 -= 0.25f; b.z0 += 0.25f; b.z1 -= 0.25f;
+            b.y1 = y + 0.6f;
+        }
     } else if (id == BLOCK_SIGN_POST) {
         b.x0 = (float)x + 0.25f; b.x1 = (float)x + 0.75f;
-        b.z0 = (float)z + 0.4375f; b.z1 = (float)z + 0.5625f;
+        b.z0 = (float)z + 0.25f; b.z1 = (float)z + 0.75f;
     }
     return b;
 }
@@ -7160,9 +7245,10 @@ static void unsupported_block_neighbor_cleanup(int x, int y, int z) {
             id == BLOCK_SNOW_LAYER || id == BLOCK_CROPS || id == BLOCK_SAPLING ||
             id == BLOCK_YELLOW_FLOWER || id == BLOCK_RED_ROSE ||
             id == BLOCK_BROWN_MUSHROOM || id == BLOCK_RED_MUSHROOM ||
-            block_is_pressure_plate(id) || id == BLOCK_RAILS || id == BLOCK_REDSTONE_WIRE) {
+            block_is_pressure_plate(id) || block_is_rail_id(id) || id == BLOCK_REDSTONE_WIRE) {
             int below = flat_get_block(nx, ny - 1, nz);
             int ok = below != 0 && !block_is_liquid(below);
+            if (block_is_rail_id(id)) ok = block_is_normal_cube_125(below);
             if (id == BLOCK_CROPS) ok = (below == BLOCK_FARMLAND);
             if (!ok) drop_block_no_particles(nx, ny, nz, 1);
             continue;
@@ -7478,18 +7564,15 @@ static void hit_adjacent_cell(const FlatRayHit *hit, int *px, int *py, int *pz) 
     else if (hit->face == 5) (*px)++;
 }
 
+/* Maximum damage, inclusive. The next point breaks the stack. */
 static int item_max_damage_for_gameplay(int id) {
-    if (id == ITEM_WOODEN_SHOVEL || id == ITEM_SHOVEL_GOLD) return 33;
-    if (id == ITEM_STONE_SHOVEL) return 65;
-    if (id == ITEM_SHOVEL_IRON) return 251;
-    if (id == ITEM_SHOVEL_DIAMOND) return 1562;
-    if (id == ITEM_WOODEN_PICKAXE || id == ITEM_WOODEN_AXE || id == ITEM_WOODEN_SWORD || id == ITEM_HOE_WOOD) return 60;
-    if (id == ITEM_STONE_PICKAXE || id == ITEM_STONE_AXE || id == ITEM_STONE_SWORD || id == ITEM_HOE_STONE) return 132;
-    if (id == ITEM_PICKAXE_IRON || id == ITEM_AXE_IRON || id == ITEM_SWORD_IRON || id == ITEM_HOE_IRON) return 251;
-    if (id == ITEM_PICKAXE_DIAMOND || id == ITEM_AXE_DIAMOND || id == ITEM_SWORD_DIAMOND || id == ITEM_HOE_DIAMOND) return 1562;
-    if (id == ITEM_PICKAXE_GOLD || id == ITEM_AXE_GOLD || id == ITEM_SWORD_GOLD || id == ITEM_HOE_GOLD) return 33;
-    if (id == ITEM_BOW || id == ITEM_FISHING_ROD) return 385;
-    if (id == ITEM_FLINT_AND_IRON) return 65;
+    if (id == ITEM_WOODEN_SHOVEL || id == ITEM_WOODEN_PICKAXE || id == ITEM_WOODEN_AXE || id == ITEM_WOODEN_SWORD || id == ITEM_HOE_WOOD) return 59;
+    if (id == ITEM_STONE_SHOVEL || id == ITEM_STONE_PICKAXE || id == ITEM_STONE_AXE || id == ITEM_STONE_SWORD || id == ITEM_HOE_STONE) return 131;
+    if (id == ITEM_SHOVEL_IRON || id == ITEM_PICKAXE_IRON || id == ITEM_AXE_IRON || id == ITEM_SWORD_IRON || id == ITEM_HOE_IRON) return 250;
+    if (id == ITEM_SHOVEL_DIAMOND || id == ITEM_PICKAXE_DIAMOND || id == ITEM_AXE_DIAMOND || id == ITEM_SWORD_DIAMOND || id == ITEM_HOE_DIAMOND) return 1561;
+    if (id == ITEM_SHOVEL_GOLD || id == ITEM_PICKAXE_GOLD || id == ITEM_AXE_GOLD || id == ITEM_SWORD_GOLD || id == ITEM_HOE_GOLD) return 32;
+    if (id == ITEM_BOW) return 384;
+    if (id == ITEM_FISHING_ROD || id == ITEM_FLINT_AND_IRON) return 64;
     if (id == ITEM_SHEARS) return 238;
     return armor_stack_max_damage(id);
 }
@@ -9039,10 +9122,6 @@ static int try_use_spawn_egg(ItemStack *held, const FlatRayHit *hit, int target_
 }
 
 
-static int block_is_rail_id(int id) {
-    return id == BLOCK_RAILS || id == BLOCK_POWERED_RAIL || id == BLOCK_DETECTOR_RAIL;
-}
-
 static int item_is_record_id(int id) {
     return (id >= ITEM_RECORD13 && id <= ITEM_RECORD_11) || id == ITEM_RECORD_TWOFACE;
 }
@@ -9532,8 +9611,9 @@ static void ingame_right_click_impl(void) {
 
     int place_existing = flat_get_block(px, py, pz);
     if (place_existing != 0 && !block_is_liquid(place_existing) && place_existing != BLOCK_SNOW_LAYER) return;
-    if (place_id != BLOCK_LADDER && place_id != BLOCK_SIGN_POST && place_id != BLOCK_WALL_SIGN &&
+    if (!block_is_rail_id(place_id) && place_id != BLOCK_LADDER && place_id != BLOCK_SIGN_POST && place_id != BLOCK_WALL_SIGN &&
         !block_is_torch_id(place_id) && flat_block_intersects_player(px, py, pz)) return;
+    if (block_is_rail_id(place_id) && !block_is_normal_cube_125(flat_get_block(px, py - 1, pz))) return;
     if (place_id == BLOCK_CHEST && !chest_can_place_at(px, py, pz)) return;
     if (place_id == BLOCK_LADDER && !ladder_can_attach_to_face(hit.face)) return;
     if (place_id == BLOCK_WALL_SIGN && !ladder_can_attach_to_face(hit.face)) return;

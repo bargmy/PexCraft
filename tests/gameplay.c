@@ -91,6 +91,40 @@ static void test_dropped_items(void) {
     g_player_pitch = 0;
 }
 
+static void test_selection_and_items(void) {
+    int rails[] = {BLOCK_RAILS, BLOCK_POWERED_RAIL, BLOCK_DETECTOR_RAIL};
+    for (int i = 0; i < 3; ++i) {
+        int id = rails[i];
+        flat_set_block(8, 64, 8, id);
+        for (int m = 0; m < 16; ++m) {
+            flat_set_meta_raw(8, 64, 8, m);
+            BlockBounds b = block_bounds_for_selection(id, 8, 64, 8);
+            assert(b.y1 == (m >= 2 && m <= 5 ? 64.625f : 64.125f));
+            int tile = id == BLOCK_RAILS ? (m >= 6 ? 112 : 128) :
+                       id == BLOCK_DETECTOR_RAIL ? 195 : (m >= 8 ? 179 : 163);
+            assert(block_texture_resolve(id, m, 2) == tile);
+        }
+    }
+    flat_set_block(8,64,8,0);
+    assert(block_is_normal_cube_125(BLOCK_STONE) && !block_is_normal_cube_125(BLOCK_ICE));
+    ItemStack rail = make_stack(BLOCK_POWERED_RAIL,1,0);
+    assert(item_block_tile_for_stack(&rail) == 179);
+    ItemIconLayer layers[2];
+    for (size_t i = 0; i < ARRAY_COUNT(g_creative_spawn_egg_damage_125); ++i) {
+        ItemStack egg = make_stack(ITEM_MONSTER_PLACER,1,g_creative_spawn_egg_damage_125[i]);
+        assert(item_icon_layers(&egg,layers) == 2);
+        assert(layers[0].tile == 153 && layers[1].tile == 169);
+        assert(layers[0].rgb != layers[1].rgb);
+    }
+    ItemStack potion = make_stack(ITEM_POTION,1,16384);
+    assert(item_icon_layers(&potion,layers) == 2 && layers[0].tile == 141 && layers[1].tile == 154);
+    potion.damage = 0;
+    assert(item_icon_layers(&potion,layers) == 2 && layers[1].tile == 140);
+    assert(stack_limit_for_id(ITEM_EXP_BOTTLE) == 64 && stack_limit_for_id(ITEM_FISHING_ROD) == 1);
+    assert(item_max_damage(ITEM_WOODEN_SHOVEL) == 59 && item_max_damage(ITEM_STONE_SHOVEL) == 131);
+    assert(item_max_damage(ITEM_PLATE_DIAMOND) == 528 && item_max_damage(ITEM_FISHING_ROD) == 64);
+}
+
 int main(void) {
     char dir[] = "/tmp/pex-gameplay-XXXXXX";
     assert(mkdtemp(dir) && !chdir(dir));
@@ -130,6 +164,7 @@ int main(void) {
     g_flat_world_chunk_generated[cz][cx] = 1;
     g_flat_chunk_world_cx[cz][cx] = g_flat_chunk_world_cz[cz][cx] = 0;
     assert(flat_chunk_generated_at_block(5, 5));
+    test_selection_and_items();
 
     restart_hand_swing();
     advance_hand_swing();

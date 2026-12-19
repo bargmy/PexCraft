@@ -218,6 +218,7 @@ static int java125_inventory_model_meta(int id, int damage);
 
 static int item_block_tile_for_stack(const ItemStack *st) {
     if (stack_empty(st)) return 1;
+    if (st->id == BLOCK_POWERED_RAIL) return 179; /* Lit item icon even when placed track is off. */
     /* Java flat ItemBlock icon path uses Item.getIconFromDamage(), not the GUI
        block-model top face.  Plain ItemBlock uses side 2; metadata item
        subclasses override this through getBlockTextureFromSideAndMetadata. */
@@ -239,28 +240,7 @@ static int item_is_block_id(int id) {
 }
 
 static int item_max_damage(int id) {
-    if (id == ITEM_WOODEN_SHOVEL || id == ITEM_SHOVEL_GOLD) return 33;
-    if (id == ITEM_STONE_SHOVEL) return 65;
-    if (id == ITEM_SHOVEL_IRON) return 251;
-    if (id == ITEM_SHOVEL_DIAMOND) return 1562;
-
-    if (id == ITEM_WOODEN_PICKAXE || id == ITEM_WOODEN_AXE ||
-        id == ITEM_WOODEN_SWORD || id == ITEM_HOE_WOOD) return 60;
-    if (id == ITEM_STONE_PICKAXE || id == ITEM_STONE_AXE ||
-        id == ITEM_STONE_SWORD || id == ITEM_HOE_STONE) return 132;
-    if (id == ITEM_PICKAXE_IRON || id == ITEM_AXE_IRON ||
-        id == ITEM_SWORD_IRON || id == ITEM_HOE_IRON) return 251;
-    if (id == ITEM_PICKAXE_DIAMOND || id == ITEM_AXE_DIAMOND ||
-        id == ITEM_SWORD_DIAMOND || id == ITEM_HOE_DIAMOND) return 1562;
-    if (id == ITEM_PICKAXE_GOLD || id == ITEM_AXE_GOLD ||
-        id == ITEM_SWORD_GOLD || id == ITEM_HOE_GOLD) return 33;
-
-    if (id == ITEM_BOW || id == ITEM_FISHING_ROD) return 385;
-    if (id == ITEM_FLINT_AND_IRON) return 65;
-    if (id == ITEM_SHEARS) return 238;
-
-    int armor_max = armor_stack_max_damage(id);
-    return armor_max > 0 ? armor_max : 0;
+    return item_max_damage_for_gameplay(id);
 }
 
 static int java125_block_render_type(int id) {

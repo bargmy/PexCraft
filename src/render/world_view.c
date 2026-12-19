@@ -4220,34 +4220,44 @@ static void dropped_item_set_rgb(int light, int rgb) {
               (float)(rgb & 255) / 255.0f, 1.0f, light);
 }
 
-/* RenderItem 1.2.5 supports two item passes for potion bottles and spawn eggs.
-   Keep those layers coincident, and use metadata-aware icons/tints for normal
-   items and flat block icons. */
+typedef struct ItemIconLayer { int tile, rgb; } ItemIconLayer;
+
+static int item_icon_layers(const ItemStack *st, ItemIconLayer layers[2]) {
+    if (st->id == ITEM_MONSTER_PLACER) {
+        int base = item_icon_tile(st->id);
+        layers[0] = (ItemIconLayer){base, spawn_egg_color(st->damage, 0)};
+        layers[1] = (ItemIconLayer){base + 16, spawn_egg_color(st->damage, 1)};
+        return 2;
+    }
+    if (st->id == ITEM_POTION) {
+        layers[0] = (ItemIconLayer){141, pex_potion_color_from_damage(st->damage)};
+        layers[1] = (ItemIconLayer){(st->damage & 16384) ? 154 : 140, 0xffffff};
+        return 2;
+    }
+    layers[0] = (ItemIconLayer){item_icon_tile_for_stack(st), 0xffffff};
+    return 1;
+}
+
+static void draw_stack_layers(const ItemStack *st, int light, void (*draw)(int)) {
+    ItemIconLayer layers[2];
+    int count = item_icon_layers(st, layers);
+    for (int i = 0; i < count; ++i) {
+        dropped_item_set_rgb(light, layers[i].rgb);
+        draw(layers[i].tile);
+    }
+    glColor4f(1,1,1,1);
+}
+
 static void draw_dropped_flat_stack_125(const ItemStack *st, int terrain_icon, int light) {
     if (!st || stack_empty(st)) return;
     if (terrain_icon) {
         dropped_item_set_rgb(light, java125_item_block_tint(st));
         draw_dropped_terrain_sprite(item_block_tile_for_stack(st));
         glColor4f(1,1,1,1);
-        return;
-    }
-    if (st->id == ITEM_MONSTER_PLACER) {
-        dropped_item_set_rgb(light, spawn_egg_color(st->damage, 0));
-        draw_dropped_item_sprite(item_icon_tile(st->id));
-        dropped_item_set_rgb(light, spawn_egg_color(st->damage, 1));
-        draw_dropped_item_sprite(item_icon_tile(st->id) + 16);
-    } else if (st->id == ITEM_POTION) {
-        dropped_item_set_rgb(light, pex_potion_color_from_damage(st->damage));
-        draw_dropped_item_sprite(141);
-        dropped_item_set_rgb(light, 0xffffff);
-        draw_dropped_item_sprite((st->damage & 16384) ? 154 : 140);
     } else {
-        dropped_item_set_rgb(light, 0xffffff);
-        draw_dropped_item_sprite(item_icon_tile_for_stack(st));
+        draw_stack_layers(st, light, draw_dropped_item_sprite);
     }
-    glColor4f(1,1,1,1);
 }
-
 
 static void draw_vehicle_box_tile(int tile, float x0, float y0, float z0, float x1, float y1, float z1) {
     if (!tex_terrain.id) return;
@@ -5000,8 +5010,9 @@ static int block_texture_resolve(int block_id, int meta, int face) {
         case BLOCK_BED:
             if (face == 0) return 4;
             return (meta & 8) ? 134 : 135;
-        case BLOCK_POWERED_RAIL: return ((meta & 7) >= 6) ? 163 : 179;
-        case BLOCK_DETECTOR_RAIL: return ((meta & 7) >= 6) ? 179 : 195;
+        case BLOCK_RAILS: return meta >= 6 ? 112 : 128;
+        case BLOCK_POWERED_RAIL: return (meta & 8) ? 179 : 163;
+        case BLOCK_DETECTOR_RAIL: return 195;
         case BLOCK_STICKY_PISTON:
         case BLOCK_PISTON: {
             int dir = meta & 7;
@@ -6198,6 +6209,23 @@ static void draw_connected_chest_block(int x, int y, int z) {
     float y0 = (float)y, y1 = (float)y + 14.0f / 16.0f;
     draw_connected_chest_span(x0, y0, z0, x1, y1, z1, axis_x);
 }
+static void emit_rail_quad(int id, int x, int y, int z, int meta) {
+    static const int dx[] = {1, 1, 0, 0}, dz[] = {0, 1, 1, 0};
+    int shape = id == BLOCK_RAILS ? meta : meta & 7;
+    int turn = (shape == 1 || shape == 2 || shape == 3 || shape == 7) ? 1 :
+               shape == 8 ? 2 : shape == 9 ? 3 : 0;
+    float u0, v0, u1, v1;
+    terrain_tile_uv(block_texture_resolve(id, meta, 2), &u0, &v0, &u1, &v1);
+    world_set_shade(1.0f);
+    for (int i = 0; i < 4; ++i) {
+        int corner = (i + turn) & 3;
+        int high = (shape == 2 && dx[corner]) || (shape == 3 && !dx[corner]) ||
+                   (shape == 4 && !dz[corner]) || (shape == 5 && dz[corner]);
+        world_tex_vertex(x + dx[corner], y + 0.0625f + high, z + dz[corner],
+                         i < 2 ? u1 : u0, i == 0 || i == 3 ? v0 : v1);
+    }
+}
+
 static void emit_flat_quad_tile(float x0, float y, float z0, float x1, float z1, int tile) {
     float u0, v0, u1, v1;
     terrain_tile_uv(tile, &u0, &v0, &u1, &v1);
@@ -6499,19 +6527,19 @@ static void draw_stairs_block_model(int id, int x, int y, int z) {
 static void draw_fence_block_model(int id, int x, int y, int z) {
     glBegin(GL_QUADS);
     emit_block_cuboid_faces(id, x, y, z, 0.375f, 0.0f, 0.375f, 0.625f, 1.0f, 0.625f);
-    if ((flat_get_block(x-1,y,z) == id || flat_get_block(x-1,y,z) == BLOCK_FENCE || flat_get_block(x-1,y,z) == BLOCK_NETHER_BRICK_FENCE) || block_occludes_render_face(flat_get_block(x-1,y,z))) {
+    if (fence_connects_to(id, flat_get_block(x-1,y,z))) {
         emit_cuboid_block_faces(id, x, y+0.35f, z+0.4375f, x+0.5f, y+0.55f, z+0.5625f);
         emit_cuboid_block_faces(id, x, y+0.70f, z+0.4375f, x+0.5f, y+0.90f, z+0.5625f);
     }
-    if ((flat_get_block(x+1,y,z) == id || flat_get_block(x+1,y,z) == BLOCK_FENCE || flat_get_block(x+1,y,z) == BLOCK_NETHER_BRICK_FENCE) || block_occludes_render_face(flat_get_block(x+1,y,z))) {
+    if (fence_connects_to(id, flat_get_block(x+1,y,z))) {
         emit_cuboid_block_faces(id, x+0.5f, y+0.35f, z+0.4375f, x+1.0f, y+0.55f, z+0.5625f);
         emit_cuboid_block_faces(id, x+0.5f, y+0.70f, z+0.4375f, x+1.0f, y+0.90f, z+0.5625f);
     }
-    if ((flat_get_block(x,y,z-1) == id || flat_get_block(x,y,z-1) == BLOCK_FENCE || flat_get_block(x,y,z-1) == BLOCK_NETHER_BRICK_FENCE) || block_occludes_render_face(flat_get_block(x,y,z-1))) {
+    if (fence_connects_to(id, flat_get_block(x,y,z-1))) {
         emit_cuboid_block_faces(id, x+0.4375f, y+0.35f, z, x+0.5625f, y+0.55f, z+0.5f);
         emit_cuboid_block_faces(id, x+0.4375f, y+0.70f, z, x+0.5625f, y+0.90f, z+0.5f);
     }
-    if ((flat_get_block(x,y,z+1) == id || flat_get_block(x,y,z+1) == BLOCK_FENCE || flat_get_block(x,y,z+1) == BLOCK_NETHER_BRICK_FENCE) || block_occludes_render_face(flat_get_block(x,y,z+1))) {
+    if (fence_connects_to(id, flat_get_block(x,y,z+1))) {
         emit_cuboid_block_faces(id, x+0.4375f, y+0.35f, z+0.5f, x+0.5625f, y+0.55f, z+1.0f);
         emit_cuboid_block_faces(id, x+0.4375f, y+0.70f, z+0.5f, x+0.5625f, y+0.90f, z+1.0f);
     }
@@ -6758,7 +6786,14 @@ static void draw_special_block_model(int id, int x, int y, int z) {
     if (id == BLOCK_END_PORTAL_FRAME) { draw_cuboid_model_for_block(id, (float)x, (float)y, (float)z, 0,0,0,1,13.0f/16.0f,1); return; }
     if (id == BLOCK_CACTUS) { draw_cuboid_model_for_block(id, (float)x, (float)y, (float)z, 0.0625f,0,0.0625f,0.9375f,1,0.9375f); return; }
     if (id == BLOCK_STONE_PRESSURE_PLATE || id == BLOCK_WOOD_PRESSURE_PLATE) { float h = (flat_get_meta(x,y,z) & 1) ? (1.0f/32.0f) : (1.0f/16.0f); draw_cuboid_model_for_block(id, (float)x, (float)y, (float)z, 0.0625f,0,0.0625f,0.9375f,h,0.9375f); return; }
-    if (id == BLOCK_RAILS || id == BLOCK_POWERED_RAIL || id == BLOCK_DETECTOR_RAIL || id == BLOCK_REDSTONE_WIRE) { glBegin(GL_QUADS); emit_flat_quad_tile((float)x, (float)y + 0.01f, (float)z, (float)x+1, (float)z+1, (id == BLOCK_RAILS) ? 128 : (id == BLOCK_POWERED_RAIL ? 179 : (id == BLOCK_DETECTOR_RAIL ? 195 : 84))); glEnd(); draw_better_snow_overlay_if(x, y, z, id == BLOCK_REDSTONE_WIRE ? 0.01f : 0.05f); return; }
+    if (block_is_rail_id(id) || id == BLOCK_REDSTONE_WIRE) {
+        glBegin(GL_QUADS);
+        if (id == BLOCK_REDSTONE_WIRE) emit_flat_quad_tile(x, y + 0.01f, z, x+1, z+1, 84);
+        else emit_rail_quad(id, x, y, z, flat_get_meta(x,y,z));
+        glEnd();
+        draw_better_snow_overlay_if(x, y, z, id == BLOCK_REDSTONE_WIRE ? 0.01f : 0.0625f);
+        return;
+    }
     if (id == BLOCK_SIGN_POST) { draw_better_snow_overlay_if(x, y, z, 2.0f / 16.0f); draw_cuboid_model_for_block(id, (float)x, (float)y, (float)z, 0.25f,0.55f,0.4375f,0.75f,1.0f,0.5625f); draw_cuboid_model_for_block(id, (float)x, (float)y, (float)z, 0.46875f,0.0f,0.46875f,0.53125f,0.55f,0.53125f); return; }
     if (id == BLOCK_WALL_SIGN) { draw_cuboid_model_for_block(id, (float)x, (float)y, (float)z, 0.25f,0.35f,0.02f,0.75f,0.85f,0.10f); return; }
     if (id == BLOCK_STONE_BUTTON) {
@@ -9876,6 +9911,7 @@ static void draw_biped_held_item_125(int id, int count, int damage, float light_
                                        float arm_pitch, float arm_yaw, float arm_roll, int blocking) {
     if (id <= 0 || count <= 0) return;
 
+    ItemStack stack = make_stack(id, count, damage);
     int item_light = entity_item_light_prepare(light_x, light_y, light_z);
     glPushMatrix();
     multiplayer_apply_right_arm_postrender_125(arm_pitch, arm_yaw, arm_roll);
@@ -9924,7 +9960,7 @@ static void draw_biped_held_item_125(int id, int count, int damage, float light_
         glRotatef(-90.0f, 1.0f, 0.0f, 0.0f);
         glRotatef(20.0f, 0.0f, 0.0f, 1.0f);
         glBindTexture(GL_TEXTURE_2D, tex_terrain.id);
-        draw_dropped_terrain_sprite(world_block_item_tile(id));
+        draw_dropped_flat_stack_125(&stack, 1, item_light);
     } else if (tex_items.id) {
         /* Ordinary held items remain the old flat icon transform.  Full3D tools,
            swords, stick, bone, bow, and fishing rod take the branches above. */
@@ -9935,7 +9971,7 @@ static void draw_biped_held_item_125(int id, int count, int damage, float light_
         glRotatef(-90.0f, 1.0f, 0.0f, 0.0f);
         glRotatef(20.0f, 0.0f, 0.0f, 1.0f);
         glBindTexture(GL_TEXTURE_2D, tex_items.id);
-        draw_dropped_item_sprite(item_icon_tile(id));
+        draw_dropped_flat_stack_125(&stack, 0, item_light);
     }
 
     glPopMatrix();
@@ -11057,12 +11093,13 @@ static void draw_first_person_hand(void) {
         glScalef(0.40f, 0.40f, 0.40f);
         /* Torches also use their terrain icon with a thin pixel edge.
            The angled world mesh is reserved for placed torches. */
+        dropped_item_set_rgb(item_light, java125_item_block_tint(held));
         draw_item3d_from_texture(&tex_terrain, tile);
+        glColor4f(1,1,1,1);
         glPopMatrix();
     } else if (!stack_empty(held) && tex_items.id) {
         /* Non-block first-person item branch, using uploaded source lk.java
            lines 16-118 for the actual extruded item geometry. */
-        int tile = item_icon_tile(held->id);
         glPushMatrix();
         float s = 0.8f;
         if (g_food_ticks_left && held->id == g_food_id) {
@@ -11094,7 +11131,7 @@ static void draw_first_person_hand(void) {
             glRotatef(-80.0f, 1.0f, 0.0f, 0.0f);
             glRotatef(60.0f, 0.0f, 1.0f, 0.0f);
         }
-        draw_item3d_from_atlas(tile);
+        draw_stack_layers(held, item_light, draw_item3d_from_atlas);
         glPopMatrix();
     } else {
         glBindTexture(GL_TEXTURE_2D, local_skin->id);

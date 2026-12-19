@@ -1,0 +1,125 @@
+id,block,metadata differing before,metadata differing after,Java samples unavailable
+1,stone,-,-,-
+2,grass,-,-,-
+3,dirt,-,-,-
+4,cobblestone,-,-,-
+5,planks,-,-,-
+6,sapling,0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15,-,-
+7,bedrock,-,-,-
+8,water,-,-,-
+9,still water,-,-,-
+10,lava,-,-,-
+11,still lava,-,-,-
+12,sand,-,-,-
+13,gravel,-,-,-
+14,gold ore,-,-,-
+15,iron ore,-,-,-
+16,coal ore,-,-,-
+17,log,-,-,-
+18,leaves,-,-,-
+19,sponge,-,-,-
+20,glass,-,-,-
+21,lapis ore,-,-,-
+22,lapis block,-,-,-
+23,dispenser,-,-,-
+24,sandstone,-,-,-
+25,note block,-,-,-
+26,bed,0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15,-,-
+27,powered rail,0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15,-,-
+28,detector rail,0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15,-,-
+29,sticky piston,8 9 10 11 12 13 14 15,14 15,-
+30,web,-,-,-
+31,tall grass,0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15,-,-
+32,dead bush,0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15,-,-
+33,piston,8 9 10 11 12 13 14 15,14 15,-
+34,piston extension,0 1 2 3 4 5 8 9 10 11 12 13,-,6 7 14 15
+35,wool,-,-,-
+36,piston moving,-,-,-
+37,yellow flower,0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15,-,-
+38,red rose,0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15,-,-
+39,brown mushroom,0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15,-,-
+40,red mushroom,0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15,-,-
+41,gold block,-,-,-
+42,iron block,-,-,-
+43,double slab,-,-,-
+44,slab,8 9 10 11 12 13 14 15,-,-
+45,brick,-,-,-
+46,tnt,-,-,-
+47,bookshelf,-,-,-
+48,mossy cobblestone,-,-,-
+49,obsidian,-,-,-
+50,torch,0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15,0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15,-
+51,fire,-,-,-
+52,mob spawner,-,-,-
+53,wood stairs,-,-,-
+54,chest,0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15,0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15,-
+55,redstone wire,0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15,-,-
+56,diamond ore,-,-,-
+57,diamond block,-,-,-
+58,crafting table,-,-,-
+59,crops,0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15,-,-
+60,farmland,0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15,-,-
+61,furnace,-,-,-
+62,furnace lit,-,-,-
+63,sign post,0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15,-,-
+64,wood door,-,-,-
+65,ladder,2 3 4 5,2 3 4 5,-
+66,rails,0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15,-,-
+67,cobble stairs,-,-,-
+68,wall sign,2 3 4 5,-,-
+69,lever,0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15,-,-
+70,stone pressure plate,3 5 7 9 11 13 15,3 5 7 9 11 13 15,-
+71,iron door,-,-,-
+72,wood pressure plate,3 5 7 9 11 13 15,3 5 7 9 11 13 15,-
+73,redstone ore,-,-,-
+74,redstone ore glowing,-,-,-
+75,redstone torch off,0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15,0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15,-
+76,redstone torch on,0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15,0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15,-
+77,stone button,0 8,0 8,-
+78,snow layer,1 2 3 4 5 6 7 9 10 11 12 13 14 15,-,-
+79,ice,-,-,-
+80,snow block,-,-,-
+81,cactus,0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15,0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15,-
+82,clay,-,-,-
+83,reeds,0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15,-,-
+84,jukebox,-,-,-
+85,fence,0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15,-,-
+86,pumpkin,-,-,-
+87,netherrack,-,-,-
+88,soul sand,-,-,-
+89,glowstone,-,-,-
+90,portal,0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15,0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15,-
+91,jack o lantern,-,-,-
+92,cake,0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15,6 7 8 9 10 11 12 13 14 15,-
+93,redstone repeater off,0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15,-,-
+94,redstone repeater on,0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15,-,-
+95,locked chest,-,-,-
+96,trapdoor,0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15,-,-
+97,silverfish,-,-,-
+98,stone brick,-,-,-
+99,brown mushroom cap,-,-,-
+100,red mushroom cap,-,-,-
+101,iron bars,-,-,-
+102,glass pane,-,-,-
+103,melon,-,-,-
+104,pumpkin stem,0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15,8 9 10 11 12 13 14 15,-
+105,melon stem,0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15,8 9 10 11 12 13 14 15,-
+106,vine,0 1 2 4 8,0,-
+107,fence gate,0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15,-,-
+108,brick stairs,-,-,-
+109,stone brick stairs,-,-,-
+110,mycelium,-,-,-
+111,lily pad,0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15,-,-
+112,nether brick,-,-,-
+113,nether brick fence,0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15,-,-
+114,nether brick stairs,-,-,-
+115,nether wart,0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15,-,-
+116,enchantment table,0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15,-,-
+117,brewing stand,-,-,-
+118,cauldron,-,-,-
+119,end portal,0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15,-,-
+120,end portal frame,-,-,-
+121,end stone,-,-,-
+122,dragon egg,-,-,-
+123,redstone lamp off,-,-,-
+124,redstone lamp on,-,-,-
