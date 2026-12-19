@@ -4571,17 +4571,11 @@ static int block_has_custom_collision(int id) {
 }
 
 static int flat_player_in_ladder(void) {
-    float feet = g_player_y - 1.62f;
-    float minx = g_player_x - 0.31f, maxx = g_player_x + 0.31f;
-    float miny = feet + 0.05f, maxy = feet + 1.75f;
-    float minz = g_player_z - 0.31f, maxz = g_player_z + 0.31f;
-    int x0 = (int)floorf(minx), x1 = (int)floorf(maxx);
-    int y0 = (int)floorf(miny), y1 = (int)floorf(maxy);
-    int z0 = (int)floorf(minz), z1 = (int)floorf(maxz);
-    for (int y = y0; y <= y1; y++) for (int z = z0; z <= z1; z++) for (int x = x0; x <= x1; x++) {
-        if (flat_get_block(x, y, z) == BLOCK_LADDER && ladder_thin_aabb_intersects(minx, maxx, miny, maxy, minz, maxz, x, y, z, 0.06f)) return 1;
-    }
-    return 0;
+    /* Climbing depends on the block at the feet, independent of which
+       side of the thin ladder model the player touches. */
+    int id = flat_get_block((int)floorf(g_player_x), (int)floorf(g_player_y - 1.62f),
+                            (int)floorf(g_player_z));
+    return id == BLOCK_LADDER || id == BLOCK_VINE;
 }
 
 static int flat_solid_for_spawn(int id) {

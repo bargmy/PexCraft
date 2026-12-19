@@ -324,6 +324,7 @@ static void player_die(const char *reason) {
     cancel_food_use();
     g_right_use_button_down = 0;
     g_player_dead = 1;
+    g_jump_ticks = 0;
     g_player_fire_ticks = 0;
     pex_stats_add_general(PEX_STAT_DEATHS, 1);
     g_player_death_time = 0;
@@ -581,8 +582,6 @@ static float player_ground_drag(void) {
     int below = flat_get_block((int)floorf(g_player_x), y, (int)floorf(g_player_z));
     return block_slipperiness_for_item(below) * 0.91f;
 }
-
-static int g_java47_jump_ticks = 0;
 
 typedef struct Java47AABB {
     double minx, miny, minz, maxx, maxy, maxz;
@@ -1236,13 +1235,11 @@ static void ingame_tick(void) {
         if (fabsf(g_player_motion_x) < 0.005f) g_player_motion_x = 0.0f;
         if (fabsf(g_player_motion_y) < 0.005f) g_player_motion_y = 0.0f;
         if (fabsf(g_player_motion_z) < 0.005f) g_player_motion_z = 0.0f;
-        if (g_java47_jump_ticks > 0) g_java47_jump_ticks--;
         /* EntityPlayerSP runs its four-corner pushOutOfBlocks check before
            sprint/jump travel. This is velocity-only; it never teleports or
            quantizes the player like the old PexCraft correction did. */
         java47_player_push_out_of_blocks();
     } else {
-        g_java47_jump_ticks = 0;
         /* Keep sub-float position between swim ticks, including at banks.
            Invalidate immediately on external moves or when leaving water. */
         if ((!in_water && !leaving_water) || g_player_x != (float)g_java47_precise_x ||
@@ -1339,10 +1336,9 @@ static void ingame_tick(void) {
     g_fov_modifier_hand += (player_fov_target_multiplier_125() - g_fov_modifier_hand) * 0.5f;
 
     int normal_jump = jumping && !(player_is_creative() && g_creative_flying);
-    if (g_mp_join_backend == PEX_MP_JOIN_BACKEND_JAVA_PROTOCOL_47JE && !normal_jump)
-        g_java47_jump_ticks = 0;
+    if (!normal_jump) g_jump_ticks = 0;
+    else if (g_jump_ticks > 0) --g_jump_ticks;
 
-    float raw_forward = forward;
     int swimming = in_water && !g_creative_flying;
 
     int suff_block = g_mp_connected ? 0 : flat_player_suffocation_block();
@@ -1356,16 +1352,12 @@ static void ingame_tick(void) {
         g_suffocation_damage_timer = 0;
     }
 
-    if (normal_jump && in_ladder) {
-        g_player_motion_y = 0.20f;
-        g_player_on_ground = 0;
-    } else if (normal_jump && (in_water || in_lava)) {
+    if (normal_jump && (in_water || in_lava)) {
         g_player_motion_y += 0.04f;
-    } else if (normal_jump && g_player_on_ground &&
-               (g_mp_join_backend != PEX_MP_JOIN_BACKEND_JAVA_PROTOCOL_47JE || g_java47_jump_ticks == 0)) {
+    } else if (normal_jump && g_player_on_ground && g_jump_ticks == 0) {
         pex_stats_add_general(PEX_STAT_JUMPS, 1);
         g_player_motion_y = 0.42f;
-        if (g_mp_join_backend == PEX_MP_JOIN_BACKEND_JAVA_PROTOCOL_47JE) g_java47_jump_ticks = 10;
+        g_jump_ticks = 10;
         if (player_has_potion(PEX_POTION_JUMP)) g_player_motion_y += 0.10f * (float)(player_potion_amplifier(PEX_POTION_JUMP) + 1);
         if (g_player_sprinting) {
             float yaw_rad = g_player_yaw * (float)M_PI / 180.0f;
@@ -1394,10 +1386,10 @@ static void ingame_tick(void) {
     if (input_len >= 0.01f) {
         if (input_len < 1.0f) input_len = 1.0f;
         float accel = g_creative_flying ? 0.05f : (in_water ? 0.02f : (in_lava ? 0.02f : (g_player_on_ground ? 0.1f : 0.02f)));
-        if (g_player_on_ground && !g_creative_flying && !in_water && !in_lava && !in_ladder)
+        if (g_player_on_ground && !g_creative_flying && !in_water && !in_lava)
             accel *= 0.16277136f / (ground_drag * ground_drag * ground_drag);
-        if (g_player_sprinting && !g_creative_flying && !in_water && !in_lava && !in_ladder) accel *= 1.3f;
-        if (!g_creative_flying && !in_water && !in_lava && !in_ladder) {
+        if (g_player_sprinting && !g_creative_flying && !in_water && !in_lava) accel *= 1.3f;
+        if (!g_creative_flying && !in_water && !in_lava) {
             if (g_mp_join_backend == PEX_MP_JOIN_BACKEND_JAVA_PROTOCOL_47JE) {
                 /* In 1.8.8 generic.movementSpeed and speed/slowness affect the
                    ground movement factor. Air control stays at jumpMovementFactor
@@ -1424,10 +1416,12 @@ static void ingame_tick(void) {
     }
 
     /* Preserve the full first airborne displacement when leaving water. */
-    int delayed_gravity = !g_creative_flying && !in_water && !in_lava &&
-        (!in_ladder || g_mp_join_backend == PEX_MP_JOIN_BACKEND_JAVA_PROTOCOL_47JE);
-    if (in_ladder && !g_creative_flying && g_player_motion_y < -.15f)
-        g_player_motion_y = -.15f;
+    int delayed_gravity = !g_creative_flying && !in_water && !in_lava;
+    if (in_ladder && !g_creative_flying) {
+        g_player_motion_x = fmaxf(-.15f, fminf(.15f, g_player_motion_x));
+        g_player_motion_z = fmaxf(-.15f, fminf(.15f, g_player_motion_z));
+        g_player_motion_y = fmaxf(sneaking ? 0.f : -.15f, g_player_motion_y);
+    }
 
     if (g_mp_join_backend != PEX_MP_JOIN_BACKEND_JAVA_PROTOCOL_47JE &&
         !swimming && !g_creative_flying && input_active && sneaking && g_player_on_ground) {
@@ -1449,7 +1443,6 @@ static void ingame_tick(void) {
         }
     }
 
-    int liquid_horizontal_collision = 0;
     int was_on_ground = g_player_on_ground;
     double start_feet = swimming ? java47_player_box().miny : 0;
 
@@ -1462,18 +1455,8 @@ static void ingame_tick(void) {
             g_player_motion_y *= 0.05000000074505806f;
             g_player_motion_z *= 0.25f;
         }
-        if (in_ladder) {
-            if (g_player_motion_x < -0.15f) g_player_motion_x = -0.15f;
-            if (g_player_motion_x >  0.15f) g_player_motion_x =  0.15f;
-            if (g_player_motion_z < -0.15f) g_player_motion_z = -0.15f;
-            if (g_player_motion_z >  0.15f) g_player_motion_z =  0.15f;
-            if (g_player_motion_y < -0.15f) g_player_motion_y = -0.15f;
-            if (sneaking && g_player_motion_y < 0.0f) g_player_motion_y = 0.0f;
-        }
         java47_player_move_entity(g_player_motion_x, g_player_motion_y, g_player_motion_z,
                                   input_active && sneaking, was_on_ground);
-        liquid_horizontal_collision = g_player_collided_horiz;
-        if (in_ladder && g_player_collided_horiz) g_player_motion_y = 0.20f;
         if (java47_player_intersects_block(BLOCK_SOUL_SAND)) {
             g_player_motion_x *= 0.4f;
             g_player_motion_z *= 0.4f;
@@ -1495,7 +1478,6 @@ static void ingame_tick(void) {
         } else {
             if (!flat_player_try_step_move(try_x, step_base_y, g_player_z)) {
                 g_player_motion_x = 0.0f;
-                liquid_horizontal_collision = 1;
                 player_collided_horiz_this_tick = 1;
             }
         }
@@ -1507,19 +1489,17 @@ static void ingame_tick(void) {
         } else {
             if (!flat_player_try_step_move(g_player_x, step_base_y, try_z)) {
                 g_player_motion_z = 0.0f;
-                liquid_horizontal_collision = 1;
                 player_collided_horiz_this_tick = 1;
             }
         }
 
         g_player_collided_horiz = player_collided_horiz_this_tick;
-        if (in_ladder && (liquid_horizontal_collision || (input_active && raw_forward > 0.01f))) {
-            if (g_player_motion_y < 0.20f) g_player_motion_y = 0.20f;
-            g_player_on_ground = 0;
-        }
-
         move_player_vertical_local();
     }
+
+    /* Contact starts the climb on the next tick, after gravity and drag. */
+    if (delayed_gravity && g_player_collided_horiz && flat_player_in_ladder())
+        g_player_motion_y = 0.20f;
 
     if (g_player_sprinting && g_player_collided_horiz) player_set_sprinting_125(0);
 
@@ -1569,11 +1549,6 @@ static void ingame_tick(void) {
         g_player_motion_y *= 0.60f;
         g_player_motion_x *= 0.91f;
         g_player_motion_z *= 0.91f;
-    } else if (in_ladder && g_mp_join_backend != PEX_MP_JOIN_BACKEND_JAVA_PROTOCOL_47JE) {
-        g_player_motion_x *= 0.50f;
-        g_player_motion_z *= 0.50f;
-        if (g_player_motion_y < -0.15f) g_player_motion_y = -0.15f;
-        g_player_motion_y *= 0.50f;
     } else if (in_water) {
         finish_water_travel(start_feet);
     } else if (in_lava) {

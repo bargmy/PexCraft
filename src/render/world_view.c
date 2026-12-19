@@ -3328,19 +3328,26 @@ static void spawn_block_destroy_particles(int bx, int by, int bz, int block_id) 
     }
 }
 
+static BlockBounds block_overlay_bounds(int id, int x, int y, int z, int joined);
+
+static float hit_particle_coord(float lo, float hi, float inset) {
+    float margin = fminf(inset, (hi - lo) * 0.5f);
+    return lo + margin + frand01() * (hi - lo - 2 * margin);
+}
+
 static void spawn_block_hit_particle(int bx, int by, int bz, int face, int block_id) {
-    /* Port of EffectRenderer.func_1191_a with Block min/max = full cube and
-       then EntityFX.func_407_b(0.2F).func_405_d(0.6F). */
+    /* Use the same half of a connected model as the crack overlay. */
+    BlockBounds b = block_overlay_bounds(block_id, bx, by, bz, 0);
     const float eps = 0.1f;
-    float x = (float)bx + frand01() * (1.0f - eps * 2.0f) + eps;
-    float y = (float)by + frand01() * (1.0f - eps * 2.0f) + eps;
-    float z = (float)bz + frand01() * (1.0f - eps * 2.0f) + eps;
-    if (face == 0) y = (float)by - eps;
-    if (face == 1) y = (float)by + 1.0f + eps;
-    if (face == 2) z = (float)bz - eps;
-    if (face == 3) z = (float)bz + 1.0f + eps;
-    if (face == 4) x = (float)bx - eps;
-    if (face == 5) x = (float)bx + 1.0f + eps;
+    float x = hit_particle_coord(b.x0, b.x1, eps);
+    float y = hit_particle_coord(b.y0, b.y1, eps);
+    float z = hit_particle_coord(b.z0, b.z1, eps);
+    if (face == 0) y = b.y0 - eps;
+    if (face == 1) y = b.y1 + eps;
+    if (face == 2) z = b.z0 - eps;
+    if (face == 3) z = b.z1 + eps;
+    if (face == 4) x = b.x0 - eps;
+    if (face == 5) x = b.x1 + eps;
     add_dig_particle(x, y, z, 0.0f, 0.0f, 0.0f,
                      dig_particle_tile_for_block_face(block_id, face), block_id, bx, bz,
                      0.2f, 0.6f);

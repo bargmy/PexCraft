@@ -39,6 +39,7 @@ test-gameplay: $(BUILD_INFO_HEADER)
 	$(CC) $(CFLAGS) -D_GNU_SOURCE $(SDL_CFLAGS) -include $(BUILD_INFO_HEADER) tests/gameplay.c -o build/test-gameplay $(LIBS)
 	./build/test-gameplay
 	./build/test-gameplay --swim
+	./build/test-gameplay --travel
 	./build/test-gameplay --place
 
 # Requires an OpenGL display (a hidden SDL window is used).

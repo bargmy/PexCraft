@@ -97,3 +97,9 @@ The SDL mixer now keeps active samples out of cache eviction, interpolates pitch
 Linux SDL dummy output decoded 491 installed effects. Additional checks started 12 installed records and 12 game tracks, verified record exclusion of background music and concurrent UI playback with music. The tests cover gain, orientation, cache pressure, note tuning, power transitions, and save reload. Protocol 47 handles named effects, note and piston actions, record events and block-break effects.
 
 Remaining checks include live multiplayer, in-game listening, weather and other missing world events, full mob timing, native non-SDL audio and exact waveform comparisons. The installed pack contains later assets and aliases. Decoding a file does not establish a match to an original recording.
+
+## Movement and mining feedback, 19 December
+
+Local travel now uses the ten-tick held-jump delay, with immediate reset on release. The block at the player's feet determines ladder or vine contact. Sneaking arrests descent, horizontal collision starts the climb, and gravity and drag apply after movement. A controlled local 1.2.5 travel probe measured a downward displacement capped at 0.15 blocks and an upward velocity of 0.1176000023 blocks per tick after wall contact. The probe supplied the collision flag, so it checks travel independently of world geometry.
+
+Mining chips use the bounds of the targeted half of a connected model and the actual height of partial blocks. The inset is capped at half the available width on thin faces. The Linux gameplay target runs a separate `--travel` fixture for both slab orientations, all six hit faces, joined chests, vines, ladder contact, low ceilings, double-tap sprint jumps and momentum on stone and ice. These tests cover local simulation. Live multiplayer, visual checks of every block model and complete movement parity remain unverified.

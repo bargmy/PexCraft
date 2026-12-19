@@ -1371,6 +1371,7 @@ static int g_sword_use_id = 0;
 static int g_sword_use_damage = 0;
 static int g_creative_fly_toggle_timer = 0;
 static int g_prev_jump_down = 0;
+static int g_jump_ticks = 0;
 static int g_player_sprinting = 0;
 static int g_sprint_toggle_timer = 0;
 static int g_sprinting_ticks_left = 0;

@@ -923,12 +923,119 @@ static void test_block_placement(void) {
            ARRAY_COUNT(g_creative_blocks_125));
 }
 
+static void test_travel_and_hits(void) {
+    int cx = flat_local_chunk_x(0), cz = flat_local_chunk_z(0);
+    g_flat_world_chunk_generated[cz][cx] = 1;
+    g_flat_chunk_world_cx[cz][cx] = g_flat_chunk_world_cz[cz][cx] = 0;
+    g_opts.sf_particles = 0;
+    flat_set_block(5,80,5,BLOCK_SLAB);
+    for (int upper = 0; upper <= 1; ++upper) {
+        flat_set_meta_raw(5,80,5,upper * 8);
+        for (int face = 0; face < 6; ++face) {
+            DigParticle *p = &g_dig_particles[g_next_dig_particle % MAX_DIG_PARTICLES];
+            spawn_block_hit_particle(5,80,5,face,BLOCK_SLAB);
+            float h = p->y - 80 - upper * .5f;
+            assert(p->active && p->kind == PARTICLE_DIG);
+            if (face < 2) assert(fabsf(h - (face ? .6f : -.1f)) < .00001f);
+            else assert(h >= .09999f && h <= .40001f);
+        }
+    }
+    flat_set_block(5,80,5,BLOCK_CHEST);
+    flat_set_block(6,80,5,BLOCK_CHEST);
+    DigParticle *p = &g_dig_particles[g_next_dig_particle % MAX_DIG_PARTICLES];
+    spawn_block_hit_particle(5,80,5,1,BLOCK_CHEST);
+    assert(p->x < 6 && fabsf(p->y - 80.975f) < .00001f);
+
+    g_screen = SCREEN_INGAME;
+    g_mp_connected = 1; /* keep the fixture loaded, local travel backend */
+    g_opts.keys[0] = 'W'; g_opts.keys[4] = 32; g_opts.keys[5] = 'S';
+    g_player_x = 5.5f; g_player_y = 92; g_player_z = 5.5f; g_player_yaw = 0;
+    flat_set_block(5,91,5,BLOCK_LADDER);
+    flat_set_meta_raw(5,91,5,2);
+    assert(!flat_player_in_ladder());
+    flat_set_block(5,90,5,BLOCK_VINE);
+    assert(flat_player_in_ladder());
+    g_player_on_ground = 0;
+    g_player_motion_y = -1;
+    g_player_motion_x = .4f;
+    g_gamepad_vk_state[32] = 1;
+    ingame_tick();
+    assert(fabsf(g_player_y - 91.85f) < .00001f && fabsf(g_player_x - 5.65f) < .00001f);
+    g_gamepad_vk_state[32] = 0;
+    g_gamepad_vk_state['S'] = 1;
+    ingame_tick();
+    assert(fabsf(g_player_y - 91.85f) < .00001f);
+    g_gamepad_vk_state['S'] = 0;
+    g_gamepad_vk_state['W'] = 1;
+    flat_set_block(5,90,5,BLOCK_LADDER);
+    flat_set_meta_raw(5,90,5,2);
+    g_player_motion_x = g_player_motion_y = g_player_motion_z = 0;
+    ingame_tick();
+    assert(!g_player_collided_horiz && g_player_motion_y < 0);
+    g_player_z = 5.574f;
+    ingame_tick();
+    assert(g_player_collided_horiz && fabsf(g_player_motion_y - .1176f) < .00001f);
+    float y = g_player_y;
+    ingame_tick();
+    assert(fabsf(g_player_y - y - .1176f) < .00001f);
+
+    /* A low ceiling brings the player back before the repeat timer expires. */
+    g_gamepad_vk_state['W'] = 0;
+    g_gamepad_vk_state[32] = 1;
+    flat_set_block(8,89,8,BLOCK_STONE);
+    flat_set_block(8,92,8,BLOCK_STONE);
+    g_player_x = g_player_z = 8.5f; g_player_y = 91.62f;
+    g_player_motion_x = g_player_motion_y = g_player_motion_z = 0;
+    g_player_on_ground = 1;
+    for (int i = 0; i < 10; ++i) {
+        ingame_tick();
+        assert(g_jump_ticks == 10-i);
+    }
+    assert(g_player_on_ground);
+    ingame_tick();
+    assert(g_jump_ticks == 10 && !g_player_on_ground);
+    g_gamepad_vk_state[32] = 0;
+    ingame_tick();
+    assert(!g_jump_ticks);
+    /* Forward, release, forward+jump. Ground acceleration and the sprint
+       impulse both apply before takeoff drag, including on ice. */
+    flat_set_block(8,92,8,0);
+    g_player_food_level = 20;
+    for (int ice = 0; ice <= 1; ++ice) {
+        flat_set_block(8,89,8,ice ? BLOCK_ICE : BLOCK_STONE);
+        g_player_z = 8.25f; g_player_y = 91.62f;
+        g_player_motion_x = g_player_motion_z = 0;
+        g_player_motion_y = -.0784f;
+        g_player_on_ground = 1;
+        g_gamepad_vk_state['W'] = 1;
+        ingame_tick();
+        assert(!g_player_sprinting && g_sprint_toggle_timer == 7);
+        float drag = (ice ? .98f : .6f) * .91f;
+        float accel = .098f * .16277136f / (drag * drag * drag);
+        assert(fabsf(g_player_z - 8.25f - accel) < .00001f);
+        g_gamepad_vk_state['W'] = 0;
+        ingame_tick();
+        assert(fabsf(g_player_motion_z - accel * drag * drag) < .00001f);
+        g_gamepad_vk_state['W'] = g_gamepad_vk_state[32] = 1;
+        ingame_tick();
+        float speed = accel * drag * drag + .2f + accel * 1.3f;
+        assert(g_player_sprinting && !g_player_on_ground);
+        assert(fabsf(g_player_motion_z - speed * drag) < .00001f);
+        assert(fabsf(g_player_motion_y - .3332f) < .00001f);
+        g_gamepad_vk_state['W'] = g_gamepad_vk_state[32] = 0;
+        ingame_tick();
+        assert(!g_player_sprinting);
+    }
+    puts("Travel and hit particles passed");
+}
+
 int main(int argc, char **argv) {
     char dir[] = "/tmp/pex-gameplay-XXXXXX";
     assert(mkdtemp(dir) && !chdir(dir));
     g_opts.sound = 0;
     if (argc == 2 && !strcmp(argv[1], "--place")) { test_block_placement(); return 0; }
     if (argc == 2 && !strcmp(argv[1], "--swim")) { test_swimming_and_chests(); return 0; }
+    if (argc == 2 && !strcmp(argv[1], "--travel")) { test_travel_and_hits(); return 0; }
     test_release_recipes();
     g_lang_list_loaded = 1;
     assert(pex_lang_table_set("selectWorld.gameMode", "Game Mode:"));
