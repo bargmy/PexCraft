@@ -704,6 +704,61 @@ static void test_swimming_and_chests(void) {
     puts("Water movement, air and chest checks passed");
 }
 
+/* Check the file actually submitted to SDL, including the action's pitch. */
+static void check_block_voice(const char *path_part, int pitch) {
+    for (int i = 0; i < g_sound_pitch_cache_count; ++i) {
+        PexSoundPitchChunkCache *entry = &g_sound_pitch_cache[i];
+        if (g_voices[0].chunk != &entry->chunk) continue;
+        assert(strstr(entry->path, path_part) && entry->pitch_q == pitch);
+        sound_backend_stop_all_audio();
+        memset(g_voices, 0, sizeof(g_voices));
+        return;
+    }
+    assert(0 && "missing pitched block sound");
+}
+
+static void test_block_audio(FlatRayHit floor_hit) {
+    const char *assets = getenv("PEX_TEST_ASSETS");
+    if (!assets) return;
+    snprintf(g_mc_dir, sizeof(g_mc_dir), "%s", assets);
+    SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
+    g_opts.sound = 1;
+    const struct { int id; const char *place, *destroy; int pitch; } cases[] = {
+        {BLOCK_STONE, "/dig/stone", "/dig/stone", 800},
+        {BLOCK_PLANKS, "/dig/wood", "/dig/wood", 800},
+        {BLOCK_GRASS, "/dig/grass", "/dig/grass", 800},
+        {BLOCK_DIRT, "/dig/gravel", "/dig/gravel", 800},
+        {BLOCK_SAND, "/dig/sand", "/dig/sand", 800},
+        {BLOCK_SNOW_BLOCK, "/dig/snow", "/dig/snow", 800},
+        {BLOCK_WOOL, "/dig/cloth", "/dig/cloth", 800},
+        {BLOCK_GLASS, "/dig/stone", "/random/glass", 800},
+        {BLOCK_IRON_BLOCK, "/dig/stone", "/dig/stone", 1200}
+    };
+    flat_set_block_raw(8,79,8,BLOCK_STONE);
+    for (size_t i=0; i<ARRAY_COUNT(cases); ++i) {
+        g_inventory[0] = make_stack(cases[i].id,1,0);
+        place_held_block(&g_inventory[0],floor_hit,BLOCK_STONE);
+        assert(flat_get_block(8,80,8) == cases[i].id);
+        check_block_voice(cases[i].place, cases[i].pitch);
+        g_break_x = g_break_z = 8;
+        g_break_y = 80;
+        break_target_block();
+        assert(!flat_get_block(8,80,8));
+        check_block_voice(cases[i].destroy, cases[i].pitch);
+    }
+    g_game_mode = 0;
+    flat_set_block_raw(8,80,8,BLOCK_STONE);
+    FlatRayHit hit = {.hit=1,.bx=8,.by=80,.bz=8,.face=1};
+    mine_target(hit,1);
+    mine_target(hit,0);
+    check_block_voice("/step/stone", 500);
+    reset_breaking_state();
+    flat_set_block_raw(8,80,8,0);
+    g_game_mode = 1;
+    g_opts.sound = 0;
+    puts("Verified SDL samples for nine placement/break pairs and a mining tap");
+}
+
 static void test_block_placement(void) {
     int cx = flat_local_chunk_x(0), cz = flat_local_chunk_z(0);
     g_flat_world_chunk_generated[cz][cx] = 1;
@@ -731,6 +786,7 @@ static void test_block_placement(void) {
     assert(!g_note_count);
     ItemStack *held = &g_inventory[0];
     FlatRayHit floor_hit = {.hit=1,.bx=8,.by=79,.bz=8,.face=1};
+    test_block_audio(floor_hit);
     FlatRayHit wall_hit = {.hit=1,.bx=8,.by=80,.bz=9,.face=2};
     FlatRayHit ceiling = {.hit=1,.bx=8,.by=81,.bz=8,.face=0};
     for (size_t i=0; i<ARRAY_COUNT(g_creative_blocks_125); ++i) {
@@ -1099,12 +1155,12 @@ int main(int argc, char **argv) {
     assert(pex_sound_gain(1,16) == 0 && pex_sound_gain(4,32) == 0.5f);
     assert(pex_sound_gain(0.5f,8) == 0.25f && pex_sound_gain(4,0) == 1);
     assert(pex_splash_volume(0,-2,0) == 0.4f && pex_splash_volume(0,-8,0) == 1);
-    assert(!strcmp(pex_block_step_sound_125(BLOCK_SAND).break_key, "step.gravel"));
-    assert(!strcmp(pex_block_step_sound_125(BLOCK_SAND).place_key, "step.sand"));
-    assert(!strcmp(pex_block_step_sound_125(BLOCK_SNOW_LAYER).step_key, "step.cloth"));
+    assert(!strcmp(pex_block_step_sound_125(BLOCK_SAND).break_key, "dig.sand"));
+    assert(!strcmp(pex_block_step_sound_125(BLOCK_SAND).place_key, "dig.sand"));
+    assert(!strcmp(pex_block_step_sound_125(BLOCK_SNOW_LAYER).step_key, "step.snow"));
     assert(!strcmp(pex_block_step_sound_125(BLOCK_GLASS).break_key, "random.glass"));
-    assert(!strcmp(pex_block_step_sound_125(BLOCK_GLASS).place_key, "step.stone"));
-    assert(!strcmp(pex_block_step_sound_125(BLOCK_PLANKS).break_key, "step.wood"));
+    assert(!strcmp(pex_block_step_sound_125(BLOCK_GLASS).place_key, "dig.stone"));
+    assert(!strcmp(pex_block_step_sound_125(BLOCK_PLANKS).break_key, "dig.wood"));
     test_dropped_items();
     ItemStack shrub = make_stack(BLOCK_TALL_GRASS, 1, 0);
     assert(!strcmp(item_stack_display_name(&shrub), "Shrub"));
@@ -1353,6 +1409,11 @@ int main(int argc, char **argv) {
                 return 1;
             }
         }
+        assert(strstr(pex_sound_find_file("dig.glass"), "/random/glass"));
+        assert(strstr(pex_sound_find_file("game.player.hurt"), "/damage/hit"));
+        assert(strstr(pex_sound_find_file("game.neutral.swim"), "/liquid/swim"));
+        assert(strstr(pex_sound_find_file("game.hostile.hurt.fall.big"), "/damage/fallbig"));
+        assert(strstr(pex_sound_find_file("gui.button.press"), "/random/click"));
         sound_backend_stop_all_audio();
         g_opts.sound = 1;
         pex_sound_play("random.click", 1, 1);

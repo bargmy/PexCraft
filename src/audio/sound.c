@@ -134,6 +134,19 @@ static void pex_sound_rescan(void) {
 
 static const char *pex_sound_alias(const char *key) {
     if (!key) return "";
+    /* Protocol event names that differ from the installed Ogg paths. */
+    if (!strcmp(key, "dig.glass") || !strcmp(key, "game.potion.smash")) return "random.glass";
+    if (!strcmp(key, "gui.button.press")) return "random.click";
+    if (!strcmp(key, "game.tnt.primed") || !strcmp(key, "creeper.primed")) return "random.fuse";
+    if (!strncmp(key, "game.player.", 12) || !strncmp(key, "game.neutral.", 13) ||
+        !strncmp(key, "game.hostile.", 13)) {
+        const char *event = strchr(key + 5, '.') + 1;
+        if (!strcmp(event, "hurt") || !strcmp(event, "die")) return "damage.hit";
+        if (!strcmp(event, "hurt.fall.big")) return "damage.fallbig";
+        if (!strcmp(event, "hurt.fall.small")) return "damage.fallsmall";
+        if (!strcmp(event, "swim.splash")) return "liquid.splash";
+        if (!strcmp(event, "swim")) return "liquid.swim";
+    }
     if (!strcmp(key, "mob.chicken")) return "mob.chicken.say";
     if (!strcmp(key, "mob.chickenhurt")) return "mob.chicken.hurt";
     if (!strcmp(key, "mob.chickenplop")) return "mob.chicken.plop";
@@ -1207,24 +1220,25 @@ typedef struct PexBlockStepSound125 {
 } PexBlockStepSound125;
 
 static PexBlockStepSound125 pex_block_step_sound_125(int id) {
-    /* Block.java 1.2.5 StepSound assignments.  Unlisted blocks inherit
-       soundPowderFootstep (stone, volume 1, pitch 1). */
-    PexBlockStepSound125 out = {"step.stone", "step.stone", "step.stone", 1.0f, 1.0f};
+    /* The installed release pack separates full block impacts (dig) from
+       walking and mining taps (step). Old step-only packs fall back above. */
+    PexBlockStepSound125 out = {"step.stone", "dig.stone", "dig.stone", 1.0f, 1.0f};
     switch (id) {
         case BLOCK_GRASS: case BLOCK_SAPLING: case BLOCK_LEAVES: case BLOCK_SPONGE:
         case BLOCK_TALL_GRASS: case BLOCK_DEAD_BUSH: case BLOCK_YELLOW_FLOWER:
         case BLOCK_RED_ROSE: case BLOCK_BROWN_MUSHROOM: case BLOCK_RED_MUSHROOM:
         case BLOCK_TNT: case BLOCK_CROPS: case BLOCK_REEDS: case BLOCK_VINE:
         case BLOCK_MYCELIUM: case BLOCK_LILY_PAD:
-            out.step_key = "step.grass"; out.break_key = out.place_key = "step.grass"; break;
+            out.step_key = "step.grass"; out.break_key = out.place_key = "dig.grass"; break;
         case BLOCK_DIRT: case BLOCK_GRAVEL: case BLOCK_FARMLAND: case BLOCK_CLAY:
-            out.step_key = "step.gravel"; out.break_key = out.place_key = "step.gravel"; break;
+            out.step_key = "step.gravel"; out.break_key = out.place_key = "dig.gravel"; break;
         case BLOCK_SAND: case BLOCK_SOUL_SAND:
-            out.step_key = "step.sand"; out.break_key = "step.gravel"; out.place_key = "step.sand"; break;
+            out.step_key = "step.sand"; out.break_key = out.place_key = "dig.sand"; break;
         case BLOCK_SNOW_LAYER: case BLOCK_SNOW_BLOCK:
+            out.step_key = "step.snow"; out.break_key = out.place_key = "dig.snow"; break;
         case BLOCK_WOOL:
         case BLOCK_CACTUS: case BLOCK_CAKE:
-            out.step_key = "step.cloth"; out.break_key = out.place_key = "step.cloth"; break;
+            out.step_key = "step.cloth"; out.break_key = out.place_key = "dig.cloth"; break;
         case BLOCK_PLANKS: case BLOCK_LOG: case BLOCK_BOOKSHELF: case BLOCK_TORCH:
         case BLOCK_FIRE: case BLOCK_WOOD_STAIRS: case BLOCK_CHEST:
         case BLOCK_CRAFTING_TABLE: case BLOCK_SIGN_POST: case BLOCK_WOOD_DOOR:
@@ -1236,7 +1250,7 @@ static PexBlockStepSound125 pex_block_step_sound_125(int id) {
         case BLOCK_TRAPDOOR: case BLOCK_BROWN_MUSHROOM_CAP:
         case BLOCK_RED_MUSHROOM_CAP: case BLOCK_MELON: case BLOCK_PUMPKIN_STEM:
         case BLOCK_MELON_STEM: case BLOCK_FENCE_GATE:
-            out.step_key = "step.wood"; out.break_key = out.place_key = "step.wood"; break;
+            out.step_key = "step.wood"; out.break_key = out.place_key = "dig.wood"; break;
         case BLOCK_POWERED_RAIL: case BLOCK_DETECTOR_RAIL: case BLOCK_GOLD_BLOCK:
         case BLOCK_IRON_BLOCK: case BLOCK_MOB_SPAWNER: case BLOCK_DIAMOND_BLOCK:
         case BLOCK_RAILS: case BLOCK_IRON_DOOR: case BLOCK_IRON_BARS:
