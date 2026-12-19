@@ -8490,21 +8490,15 @@ static void hatch_thrown_egg(float x, float y, float z);
 
 static void land_ender_pearl(const FlatProjectile *p) {
     if (g_player_dead || g_mp_connected) return;
-    /* The projectile can enter a gap narrower than the player. Its previous
-       position may already overlap the wall by a player radius. Try nearby
-       clearances on the approach side, including corners and low ceilings. */
-    float dx = p->prev_x - p->x, dy = p->prev_y - p->y, dz = p->prev_z - p->z;
-    float best = 1e9f, bx = 0, by = 0, bz = 0;
-    for (int i = 0; i <= 16; ++i) {
-        float t = i / 16.f;
-        float x = p->x + t * dx, y = p->y + t * dy, z = p->z + t * dz;
-        if (!flat_in_bounds((int)floorf(x),(int)floorf(y),(int)floorf(z))) continue;
-        if (flat_player_aabb_collides(x,y+1.62f,z)) continue;
-        bx = x; by = y; bz = z;
-        best = 0;
-        break;
-    }
-    if (best > 0) {
+    /* The thrower's destination is the projectile position before the
+       impact tick advances it. Never discard a hit just because the player
+       is wider than the projectile. Resolve nearby overlaps when possible. */
+    float bx = p->prev_x, by = p->prev_y, bz = p->prev_z;
+    int x = (int)floorf(bx), z = (int)floorf(bz);
+    if (!flat_in_bounds(x,(int)floorf(by),z) || !flat_chunk_generated_at_block(x,z)) return;
+    if (flat_player_aabb_collides(bx,by+1.62f,bz)) {
+        float dx = bx - p->x, dy = by - p->y, dz = bz - p->z;
+        float best = 1e9f;
         float xs[] = {p->x, floorf(p->x)-0.301f, floorf(p->x)+1.301f};
         float zs[] = {p->z, floorf(p->z)-0.301f, floorf(p->z)+1.301f};
         float ys[] = {p->y, floorf(p->y)+1.f, floorf(p->y)-1.801f};
@@ -8519,7 +8513,6 @@ static void land_ender_pearl(const FlatProjectile *p) {
             best=dist; bx=x; by=y; bz=z;
         }
     }
-    if (best == 1e9f) return;
     g_player_x = g_player_prev_x = bx;
     g_player_y = g_player_prev_y = by + 1.62f;
     g_player_z = g_player_prev_z = bz;

@@ -677,12 +677,24 @@ int main(void) {
     g_projectiles[0] = (FlatProjectile){.active=1,.type=FLAT_PROJECTILE_PEARL,
         .x=10.5f,.y=86.4f,.z=8.5f,.my=-0.8f};
     update_projectiles();
-    assert(!g_projectiles[0].active && fabsf(g_player_y-87.62f)<0.05f);
+    assert(!g_projectiles[0].active && fabsf(g_player_y-88.02f)<0.001f);
     g_projectiles[0] = (FlatProjectile){.active=1,.type=FLAT_PROJECTILE_PEARL,
         .x=10.5f,.y=84.95f,.z=8.5f,.my=0.8f};
     update_projectiles();
     assert(!g_projectiles[0].active && fabsf(g_player_y-84.82f)<0.05f);
     assert(!flat_player_aabb_collides(g_player_x,g_player_y,g_player_z));
+    /* A one-block tunnel cannot fit a standing player. The pearl must
+       still move the thrower instead of disappearing at the end wall. */
+    flat_set_block(9,86,8,BLOCK_STONE);
+    flat_set_block(10,86,8,BLOCK_STONE);
+    g_projectiles[0] = (FlatProjectile){.active=1,.type=FLAT_PROJECTILE_PEARL,
+        .x=9.6f,.y=85.25f,.z=8.5f,.mx=0.8f};
+    g_player_fall_distance = 12.f;
+    update_projectiles();
+    assert(!g_projectiles[0].active && fabsf(g_player_x-9.6f)<0.001f);
+    assert(fabsf(g_player_y-86.87f)<0.001f && g_player_fall_distance==0.f);
+    flat_set_block(9,86,8,0);
+    flat_set_block(10,86,8,0);
     flat_set_block(10,85,8,0);
     assert(g_current_dimension == PEX_DIM_OVERWORLD);
     g_passive_mobs[0] = (PassiveMob){.active=1,.type=PASSIVE_MOB_ENDER_DRAGON};
