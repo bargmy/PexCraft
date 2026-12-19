@@ -792,11 +792,17 @@ static void draw_hud(void) {
 }
 
 static void draw_ingame_screen(void) {
-    draw_ingame_world_view(!g_sleep_ticks);
-    if (g_sleep_ticks) {
-        unsigned alpha = (unsigned)(g_sleep_ticks * 220 / 100);
+    int sleeping = g_sleep_ticks;
+    if (sleeping) {
+        BedPosition bed = g_sleep_bed;
+        bed_camera_pose(&g_player_render_frame,bed,flat_get_meta(bed.x,bed.y,bed.z) & 3);
+    }
+    draw_ingame_world_view(!sleeping);
+    if (sleeping) {
+        unsigned alpha = (unsigned)(sleeping * 220 / 100);
         draw_rect(0,0,g_gui_w,g_gui_h,(alpha << 24) | 0x101020);
-        draw_centered_text("Esc - Leave Bed",g_gui_w/2,g_gui_h-38,0xffffff);
+        Button leave = leave_bed_button();
+        draw_button(&leave);
         return;
     }
     double prof_gui = profile_begin();

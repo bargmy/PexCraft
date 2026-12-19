@@ -333,7 +333,7 @@ static void apply_sky_camera_rotation(float partial) {
     while (dyaw >= 180.0f) dyaw -= 360.0f;
     float yaw = pr->prev_yaw + dyaw * partial;
     float pitch = pr->prev_pitch + (pr->pitch - pr->prev_pitch) * partial;
-    if (g_third_person_view == 2) {
+    if (!g_sleep_ticks && g_third_person_view == 2) {
         yaw += 180.0f;
         pitch = -pitch;
     }
@@ -1062,13 +1062,16 @@ static void apply_player_camera(float partial) {
     float pitch = pr->prev_pitch + (pr->pitch - pr->prev_pitch) * partial;
 
     /* Sneaking lowers the player camera/eye a bit, like the earlier patch. */
-    if (g_screen == SCREEN_INGAME && key_down_vk(g_opts.keys[5])) y -= 0.18f;
+    if (!g_sleep_ticks && g_screen == SCREEN_INGAME && key_down_vk(g_opts.keys[5])) y -= 0.18f;
 
     apply_hurt_camera_effect(partial);
     apply_view_bobbing(partial);
     apply_portal_camera_effect(partial);
 
-    if (g_third_person_view) {
+    if (g_sleep_ticks) {
+        glRotatef(yaw + 180.f, 0, 1, 0);
+        glTranslatef(-x, -y, -z);
+    } else if (g_third_person_view) {
         /* Java 1.2.5 EntityRenderer.orientCamera semantics:
            0 = first person, 1 = camera behind player, 2 = camera in front
            facing back at the player.  Both third-person modes use a 4 block
@@ -4816,6 +4819,7 @@ static void draw_pickup_fx_items(void) {
 }
 
 static void draw_block_selection_border(void) {
+    if (g_sleep_ticks) return;
     FlatRayHit hit = flat_raycast();
     int id = flat_get_block(hit.bx, hit.by, hit.bz);
     if (!hit.hit || id == 0) return;
@@ -6058,7 +6062,7 @@ static void terrain_tile_uv_subrect(int tile, float su0, float sv0, float su1, f
     *v1 = tv0 + (tv1 - tv0) * sv1;
 }
 
-static int g_render_flip_texture_once = 0;
+static PEX_THREAD_LOCAL int g_render_flip_texture_once = 0;
 
 static void emit_cuboid_face_tile(float x0, float y0, float z0, float x1, float y1, float z1,
                                   float lx0, float ly0, float lz0, float lx1, float ly1, float lz1,
@@ -7007,8 +7011,13 @@ static void draw_placed_bed(int x, int y, int z) {
                                  (uv==1 || uv==2) ? u1 : u0,uv>=2 ? v1 : v0);
             }
         } else {
+            /* Both long panels run from foot to pillow in the atlas.
+               The cuboid emitter reverses U on opposite faces. */
+            static const int reversed_side[4] = {5,3,4,2};
+            g_render_flip_texture_once = face == reversed_side[dir];
             float bottom = face == 0 ? 3.f/16 : 0;
             emit_cuboid_face_tile(x,y+bottom,z,x+1,y+9.f/16,z+1,0,bottom,0,1,9.f/16,1,face,tile);
+            g_render_flip_texture_once = 0;
         }
     }
     glEnd();
@@ -10129,7 +10138,7 @@ static void draw_local_player_held_item_125(float x, float eye_y, float z,
 
 static void draw_third_person_player(void) {
     Texture *local_skin = pex_java47_local_skin_texture();
-    if (!g_third_person_view || !local_skin || !local_skin->id) return;
+    if (g_sleep_ticks || !g_third_person_view || !local_skin || !local_skin->id) return;
 
     const PexPlayerRenderState *pr = &g_player_render_frame;
     float x = pr->prev_x + (pr->x - pr->prev_x) * g_frame_partial;

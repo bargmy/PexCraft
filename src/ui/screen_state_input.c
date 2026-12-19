@@ -1825,7 +1825,14 @@ static void texpack_mouse_drag(int my) {
     }
 }
 
+static Button leave_bed_button(void) {
+    Button b = {.x=g_gui_w/2-100, .y=g_gui_h-40, .w=200, .h=20, .visible=1, .enabled=1};
+    snprintf(b.label,sizeof(b.label),"%s",tr_key_default("multiplayer.stopSleeping","Leave Bed"));
+    return b;
+}
+
 static void mouse_right_down(int mx, int my) {
+    if (g_sleep_ticks) return;
     if (g_screen == SCREEN_DEATH) return;
 
     if (g_screen == SCREEN_CREATIVE) { creative_mouse_click(mx, my, 1); return; }
@@ -1893,7 +1900,14 @@ static int pex_title_build_info_click(int mx, int my) {
 }
 
 static void mouse_down(int mx, int my) {
-    if (g_screen == SCREEN_INGAME && g_sleep_ticks) { bed_wake(0); return; }
+    if (g_screen == SCREEN_INGAME && g_sleep_ticks) {
+        Button leave = leave_bed_button();
+        if (button_hover(&leave,mx,my)) {
+            pex_sound_play("random.click",1.f,1.f);
+            bed_wake(0);
+        }
+        return;
+    }
     g_mouse_down = 1;
     if (g_screen == SCREEN_TITLE && g_boot_sequence_done) {
         int version_x = 2;

@@ -148,7 +148,8 @@ static void test_placement_pixels(void) {
         {BLOCK_STONE,0}, {BLOCK_PLANKS,BLOCK_META_WOOD_BIRCH}, {BLOCK_GRASS,0}, {BLOCK_GLASS,0},
         {BLOCK_SLAB,11}, {BLOCK_DOUBLE_SLAB,3}, {BLOCK_WOOD_STAIRS,5}, {BLOCK_JACK_O_LANTERN,0},
         {BLOCK_DISPENSER,3}, {BLOCK_PISTON,3}, {BLOCK_SIGN_POST,2}, {BLOCK_WALL_SIGN,4},
-        {BLOCK_BED,1}, {BLOCK_BED,9}
+        {BLOCK_BED,0}, {BLOCK_BED,8}, {BLOCK_BED,1}, {BLOCK_BED,9},
+        {BLOCK_BED,2}, {BLOCK_BED,10}, {BLOCK_BED,3}, {BLOCK_BED,11}
     };
     for (int j = 0; j < ARRAY_COUNT(states); ++j) {
         int id = states[j][0];
@@ -171,7 +172,26 @@ static void test_placement_pixels(void) {
             assert(mesh.vcount == 48);
             for (unsigned k=0; k<24; ++k) assert(mesh.v[k].y >= 64.5f);
         }
-        if (id == BLOCK_BED) assert(mesh.vcount == 20);
+        if (id == BLOCK_BED) {
+            assert(mesh.vcount == 20);
+            int dir=states[j][1]&3, panels=0;
+            for (unsigned k=4; k<mesh.vcount; k+=4) {
+                float lo=1, hi=-1;
+                for (unsigned i=k;i<k+4;++i) {
+                    float d=mesh.v[i].x*bed_dx[dir]+mesh.v[i].z*bed_dz[dir];
+                    if (d<lo) lo=d;
+                    if (d>hi) hi=d;
+                }
+                if (hi==lo) continue;
+                ++panels;
+                for (unsigned i=k;i<k+4;++i) for (unsigned n=k;n<k+4;++n) {
+                    float along=(mesh.v[i].x-mesh.v[n].x)*bed_dx[dir]+
+                                (mesh.v[i].z-mesh.v[n].z)*bed_dz[dir];
+                    if (along>0) assert(mesh.v[i].u>mesh.v[n].u);
+                }
+            }
+            assert(panels==3);
+        }
         flat_direct_end();
         if (id == BLOCK_GLASS) mesh.glass_icount = mesh.icount;
         assert(flat_gl_cpu_mesh_install(4,cz,cx,0,&mesh,0,1,g_flat_world_origin_x,g_flat_world_origin_z));

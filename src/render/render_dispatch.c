@@ -123,6 +123,16 @@ static void draw_current_screen(float partial) {
 
 static void render(float partial) {
     if (g_dimension_request) dimension_begin_loading();
+    /* The simulation can finish sleeping off-thread. Change capture only
+       on the window thread and leave other screens in control of focus. */
+    static int sleep_cursor;
+    if (g_screen == SCREEN_INGAME && g_sleep_ticks) {
+        if (!sleep_cursor || g_mouse_grabbed) set_mouse_grabbed(0);
+        sleep_cursor = 1;
+    } else if (sleep_cursor) {
+        if (g_screen == SCREEN_INGAME) set_mouse_grabbed(1);
+        sleep_cursor = 0;
+    }
     double render_profile_time = profile_begin();
     double render_entry_time = now_seconds();
     static int last_debug_menu_shown = 0;

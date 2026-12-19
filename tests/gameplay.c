@@ -1155,6 +1155,22 @@ static void test_sleep_and_portals(void) {
     g_world_time=18000;
     ingame_right_click();
     assert(g_sleep_ticks==1 && g_sleep_bed.z==9);
+    for (int dir=0; dir<4; ++dir) {
+        PexPlayerRenderState view = {0};
+        bed_camera_pose(&view,g_sleep_bed,dir);
+        assert(fabsf(view.y-80.9375f)<.001f);
+        assert(fabsf(view.x-8.5f-.4f*bed_dx[dir])<.001f);
+        assert(fabsf(view.z-9.5f-.4f*bed_dz[dir])<.001f);
+        float angle=view.yaw*(float)M_PI/180;
+        assert(sinf(angle)*bed_dx[dir]-cosf(angle)*bed_dz[dir]>.99f);
+    }
+    Button leave=leave_bed_button();
+    mouse_down(leave.x-1,leave.y);
+    assert(g_sleep_ticks);
+    mouse_down(leave.x+1,leave.y+1);
+    assert(!g_sleep_ticks && !g_home_bed.valid);
+    use_local_bed(8,80,9);
+    assert(g_sleep_ticks);
     handle_keydown(VK_ESCAPE);
     assert(!g_sleep_ticks && !g_home_bed.valid);
     g_passive_mobs[0]=(PassiveMob){.active=1,.type=PASSIVE_MOB_ZOMBIE,.x=8,.y=80,.z=6};

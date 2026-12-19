@@ -9916,6 +9916,16 @@ static void place_held_block(ItemStack *held, FlatRayHit hit, int target_id) {
     restart_hand_swing();
 }
 
+static void bed_camera_pose(PexPlayerRenderState *view, BedPosition bed, int dir) {
+    view->prev_x = view->x = bed.x + .5f + .4f * bed_dx[dir];
+    view->prev_z = view->z = bed.z + .5f + .4f * bed_dz[dir];
+    view->prev_y = view->y = bed.y + .9375f;
+    view->prev_yaw = view->yaw = ((dir + 2) & 3) * 90.f;
+    view->prev_pitch = view->pitch = 0;
+    view->prev_camera_yaw = view->camera_yaw = 0;
+    view->prev_camera_pitch = view->camera_pitch = 0;
+}
+
 static int bed_is_intact(BedPosition bed) {
     if (!bed.valid || flat_get_block(bed.x,bed.y,bed.z) != BLOCK_BED) return 0;
     int meta = flat_get_meta(bed.x,bed.y,bed.z), dir = meta & 3;

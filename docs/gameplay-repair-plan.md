@@ -133,3 +133,9 @@ Dimension requests move from simulation to the loading screen before saving and 
 Slider labels update while dragging. Saving, frame limits, resolution changes and lighting rebuilds wait for release. The regression test sends 1,000 gamma changes and checks that no options file appears during the drag. This checks work performed, without measuring frame times on a particular GPU.
 
 At the reported cave corner, a copied-world probe tried 1,440 headings with up to 32 diagonal jump ticks each. Collision failures dropped from 61 to zero. Section snapshots now include a second border cell for indirect brightness samples. Flower generation checks nearby light with a bounded search. Existing flowers in saves stay untouched. Ice now renders its entire submerged side. Linux OpenGL tests cover Fast and Fancy graphics with smooth lighting on and off. Native Windows appearance still needs a playtest.
+
+## Bed orientation and sleeping view
+
+The cuboid renderer reverses horizontal texture coordinates on opposite faces. Both long bed panels now run from the foot toward the pillow. The mesh checks cover both halves in each compass direction and compare the temporary placement drawing with the installed mesh.
+
+The local sleeping camera uses the pillow position and looks toward the foot. This changes the rendered view while keeping the player's saved standing position separate. Sleep releases mouse capture and hides the hand, third-person player and selection outline. Escape or the Leave Bed button cancels sleep. Clicking outside the button leaves the player asleep.
