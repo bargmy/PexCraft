@@ -43,3 +43,10 @@ The measurements above do not establish full gameplay equivalence. In particular
 - Crop placement and harvest need a full growth and hydration pass. Loot still needs checks for enchantments, support loss, leaf drops, randomness and entity splitting.
 - The bow has draw icons but needs pose work. Gate, cauldron, brewing stand and repeater geometry is approximate. Projectile launch offsets, scatter, particles and impacts need visual and trajectory tests. The pearl collision guard may reject a destination in tight spaces.
 - Automated checks do not cover every interaction in a running world, other platforms or server authority. Test those separately before changing the version baseline.
+
+## Follow-up checks
+
+- [Command reference and server boundaries](commands.md)
+- Placing or removing track updates nearby straight sections, simple slopes and ordinary corners. Isolated track still defaults to north–south. Existing lines need a nearby edit to refresh. Junction selection, power propagation, detector output and cart simulation need further work.
+- The End uses a separate ambient light calculation, a textured sky and no Overworld clouds. Filled frames render an Eye. The portal surface is opaque and lacks the full layered effect. New crystal placement checks generated spike caps within 96 blocks of the origin when first seeded. Late-loaded spikes and legacy crystal positions need more testing.
+- Bottle impacts use fragments and colored particles. In release 1.2.5 the pearl use handler exits early for Creative players and mounted players. The gameplay test checks the Creative restriction and a Survival throw.

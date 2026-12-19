@@ -330,7 +330,7 @@ static void pex_virtual_keyboard_done(void) {
             else if (!handle_local_chat_command(g_chat_input)) { char line[180]; snprintf(line, sizeof(line), "<Player> %s", g_chat_input); hud_add_chat(line); }
         }
         g_chat_input[0] = 0;
-        set_screen(SCREEN_INGAME);
+        if (g_screen == SCREEN_CHAT) set_screen(SCREEN_INGAME);
     }
 }
 
@@ -2270,6 +2270,89 @@ static int handle_setblock_command(int argc, char *argv[]) {
     return 1;
 }
 
+static int local_command_player(const char *name) {
+    return pex_chat_word_equals_ci(name,"Player") || pex_chat_word_equals_ci(name,g_multiplayer_username)
+        || pex_chat_word_equals_ci(name,"@s");
+}
+
+static int local_player_commands(int argc, char **argv, const char *text) {
+    const char *cmd = argv[0];
+    char msg[256];
+    if (pex_chat_word_equals_ci(cmd,"help") || !strcmp(cmd,"?")) {
+        hud_add_chat("/give [player] id [count] [damage]   /xp [player] points");
+        hud_add_chat("/gamemode [player] 0|1   /time set|add ticks   /toggledownfall");
+        hud_add_chat("/tp [player] x y z   /kill   /list   /me   /say   /tell");
+        hud_add_chat("/save-all   /save-off   /save-on   /stop   /setblock   /traceplace");
+    } else if (pex_chat_word_equals_ci(cmd,"list")) {
+        snprintf(msg,sizeof(msg),"Connected players: %s",g_multiplayer_username);
+        hud_add_chat(msg);
+    } else if (pex_chat_word_equals_ci(cmd,"kill")) {
+        if (argc != 1) hud_add_chat("Usage: /kill");
+        else player_die("Player died.");
+    } else if (pex_chat_word_equals_ci(cmd,"stop")) {
+        if (argc == 1) leave_world_to_title();
+        else hud_add_chat("Usage: /stop");
+    } else if (pex_chat_word_equals_ci(cmd,"save-all")) {
+        if (!g_loaded_world_dir[0]) hud_add_chat("No local world loaded.");
+        else { save_current_world_state(); hud_add_chat("Save requested."); }
+    } else if (pex_chat_word_equals_ci(cmd,"save-on") || pex_chat_word_equals_ci(cmd,"save-off")) {
+        g_local_autosave_paused = pex_chat_word_equals_ci(cmd,"save-off");
+        hud_add_chat(g_local_autosave_paused ? "Autosave paused. Quitting still saves." : "Autosave enabled.");
+    } else if (pex_chat_word_equals_ci(cmd,"toggledownfall")) {
+        g_local_downfall ^= 1;
+        hud_add_chat(g_local_downfall ? "Downfall enabled." : "Downfall disabled.");
+    } else if (pex_chat_word_equals_ci(cmd,"tp")) {
+        int x,y,z, i = argc == 5 ? 2 : 1;
+        if (argc == 3 && local_command_player(argv[1]) && local_command_player(argv[2])) hud_add_chat("Already there.");
+        else if (argc != i+3 || (i == 2 && !local_command_player(argv[1])) ||
+                 !pex_chat_parse_int(argv[i],&x) || !pex_chat_parse_int(argv[i+1],&y) ||
+                 !pex_chat_parse_int(argv[i+2],&z)) hud_add_chat("Usage: /tp [player] x y z");
+        else if (!flat_in_bounds(x,y,z) || !flat_in_bounds(x,y+1,z)) hud_add_chat("Destination outside the loaded world.");
+        else { traceplace_commit_teleport(x,y,z); hud_add_chat("Teleported."); }
+    } else if (pex_chat_word_equals_ci(cmd,"give") || pex_chat_word_equals_ci(cmd,"xp")) {
+        int value, count = 1, damage = 0, i = 1;
+        if (argc > 1 && !pex_chat_parse_int(argv[1],&value)) {
+            if (!local_command_player(argv[1])) { hud_add_chat("Player not found."); return 1; }
+            ++i;
+        }
+        if (pex_chat_word_equals_ci(cmd,"xp")) {
+            if (argc != i+1 || !pex_chat_parse_int(argv[i],&value) || value < 0 || value > 5000)
+                hud_add_chat("Usage: /xp [player] <0-5000>");
+            else { player_add_experience(value); g_save_dirty = 1; hud_add_chat("Experience added."); }
+        } else if (argc <= i || argc > i+3 || !pex_chat_parse_int(argv[i],&value) ||
+                   !((value >= 1 && value <= 124) || (value >= 256 && value <= 385) ||
+                     (value >= 2256 && value <= 2266)) ||
+                   (argc > i+1 && !pex_chat_parse_int(argv[i+1],&count)) ||
+                   (argc > i+2 && !pex_chat_parse_int(argv[i+2],&damage)) || damage < 0 || damage > 32767)
+            hud_add_chat("Usage: /give [player] id [count] [damage]");
+        else {
+            if (count < 1) count = 1;
+            if (count > 64) count = 64;
+            ItemStack st = make_stack(value,count,damage);
+            if (spawn_item_stack(g_player_x,g_player_y-0.3f,g_player_z,st,0)) {
+                g_save_dirty = 1;
+                hud_add_chat("Dropped items for pickup.");
+            } else hud_add_chat("No room for dropped items.");
+        }
+    } else if (pex_chat_word_equals_ci(cmd,"me") || pex_chat_word_equals_ci(cmd,"say") || pex_chat_word_equals_ci(cmd,"tell")) {
+        int tell = pex_chat_word_equals_ci(cmd,"tell");
+        if (argc <= 1+tell) hud_add_chat("Message required.");
+        else if (tell && !local_command_player(argv[1])) hud_add_chat("Player not found.");
+        else {
+            const char *body = text + 1 + (argv[1+tell]-argv[0]);
+            snprintf(msg,sizeof(msg),"%s%s %s",tell ? "Whisper from " : pex_chat_word_equals_ci(cmd,"me") ? "* " : "[Server]",
+                     pex_chat_word_equals_ci(cmd,"say") ? "" : g_multiplayer_username,body);
+            hud_add_chat(msg);
+        }
+    } else {
+        static const char *admin[] = {"kick","ban","ban-ip","pardon","pardon-ip","op","deop","banlist","whitelist"};
+        for (size_t n = 0; n < sizeof(admin)/sizeof(*admin); ++n)
+            if (pex_chat_word_equals_ci(cmd,admin[n])) { hud_add_chat("This command requires a multiplayer server."); return 1; }
+        return 0;
+    }
+    return 1;
+}
+
 static int handle_local_chat_command(const char *text) {
     if (dear_memories_try_trigger(text)) return 1;
     if (!text || text[0] != '/') return 0;
@@ -2288,9 +2371,15 @@ static int handle_local_chat_command(const char *text) {
         while (*p && *p != ' ') ++p;
         if (*p) *p++ = 0;
     }
+    while (text[1] == ' ') ++text;
+    if (argc && local_player_commands(argc,argv,text)) return 1;
     if (argc >= 1 && pex_chat_word_equals_ci(argv[0], "traceplace")) return handle_traceplace_command(argc, argv);
     if (argc >= 1 && pex_chat_word_equals_ci(argv[0], "setblock")) return handle_setblock_command(argc, argv);
     if (argc >= 1 && (pex_chat_word_equals_ci(argv[0], "gamemode") || pex_chat_word_equals_ci(argv[0], "gm"))) {
+        if (argc == 3) {
+            if (!local_command_player(argv[1])) { hud_add_chat("Player not found."); return 1; }
+            argv[1] = argv[2];
+        }
         if (argc < 2) {
             hud_add_chat(g_game_mode ? "Game mode is Creative." : "Game mode is Survival.");
             return 1;
@@ -2324,7 +2413,19 @@ static int handle_local_chat_command(const char *text) {
             hud_add_chat(msg);
             return 1;
         }
-        if (argc >= 3 && pex_chat_word_equals_ci(argv[1], "set")) {
+        if (argc == 3 && pex_chat_word_equals_ci(argv[1], "add")) {
+            int amount;
+            if (!pex_chat_parse_int(argv[2],&amount) || amount < 0 || g_world_time > 0x7fffffffffffffffLL-amount)
+                hud_add_chat("Usage: /time add <ticks>");
+            else {
+                g_world_time += amount;
+                g_prof_skylight_subtracted_last = flat_skylight_subtracted();
+                g_save_dirty = 1;
+                hud_add_chat("Time advanced.");
+            }
+            return 1;
+        }
+        if (argc == 3 && pex_chat_word_equals_ci(argv[1], "set")) {
             long long t = 0;
             int parsed_time = 1;
             if (pex_chat_word_equals_ci(argv[2], "day")) t = 1000;
@@ -2334,13 +2435,9 @@ static int handle_local_chat_command(const char *text) {
             else if (pex_chat_word_equals_ci(argv[2], "sunrise")) t = 23000;
             else if (pex_chat_word_equals_ci(argv[2], "sunset")) t = 12000;
             else {
-                char *endp = argv[2];
-                long long v = 0;
-                int neg = 0;
-                parsed_time = 0;
-                if (*endp == '-') { neg = 1; ++endp; }
-                while (*endp >= '0' && *endp <= '9') { v = v * 10 + (long long)(*endp - '0'); ++endp; }
-                if (*endp == 0 && endp != argv[2] + neg) { t = neg ? -v : v; parsed_time = 1; }
+                int ticks = 0;
+                parsed_time = pex_chat_parse_int(argv[2],&ticks);
+                t = ticks;
             }
             if (parsed_time) {
                 pex_set_world_time_to_day_tick(t);
@@ -2390,7 +2487,7 @@ static void handle_keydown(WPARAM vk) {
                 }
             }
             g_chat_input[0] = 0;
-            set_screen(SCREEN_INGAME);
+            if (g_screen == SCREEN_CHAT) set_screen(SCREEN_INGAME);
             return;
         }
         if (vk == VK_BACK) {

@@ -996,6 +996,7 @@ static float flat_light_sun_brightness(float partial) {
     if (v < 0.0f) v = 0.0f;
     if (v > 1.0f) v = 1.0f;
     v = 1.0f - v;
+    if (g_local_downfall && g_current_dimension == 0) v *= 11.f/16;
     return v * 0.8f + 0.2f;
 }
 
@@ -1018,7 +1019,7 @@ static unsigned int flat_current_lightmap_version(void) {
     if (sun > 32) sun = 32;
     if (gamma < 0) gamma = 0;
     if (gamma > 255) gamma = 255;
-    return (unsigned int)(1 + sun + gamma * 33);
+    return (unsigned int)(1 + sun + gamma * 33 + (g_current_dimension + 1) * 8448);
 }
 
 static void flat_lightmap_color(int packed, float *r, float *g, float *b) {
@@ -1042,6 +1043,11 @@ static void flat_lightmap_color(int packed, float *r, float *g, float *b) {
     rr = rr * 0.96f + 0.03f;
     gg = gg * 0.96f + 0.03f;
     bb = bb * 0.96f + 0.03f;
+    if (g_current_dimension == 1) {
+        rr = 0.22f + light_block * 0.75f;
+        gg = 0.28f + torch_g * 0.75f;
+        bb = 0.25f + torch_b * 0.75f;
+    }
     if (rr > 1.0f) rr = 1.0f; if (gg > 1.0f) gg = 1.0f; if (bb > 1.0f) bb = 1.0f;
     {
         float gamma = g_opts.sf_gamma;
@@ -3328,10 +3334,46 @@ static void flat_place_fluid_source(int x, int y, int z, int id) {
     wake_neighbor_liquids(x, y, z);
 }
 
+static int block_is_rail_id(int id);
+
+/* Shape bits describe the track axis, independently of the power flag. */
+static void rail_refresh_shape(int x, int y, int z) {
+    int id = flat_get_block(x,y,z);
+    if (!block_is_rail_id(id)) return;
+    static const int dx[] = {0,0,-1,1}, dz[] = {-1,1,0,0};
+    int links = 0, up = 0;
+    for (int i = 0; i < 4; ++i) {
+        int nx = x + dx[i], nz = z + dz[i];
+        if (block_is_rail_id(flat_get_block(nx,y+1,nz))) up |= 1 << i;
+        if ((up & (1 << i)) || block_is_rail_id(flat_get_block(nx,y,nz)) ||
+            block_is_rail_id(flat_get_block(nx,y-1,nz))) links |= 1 << i;
+    }
+    int old = flat_get_meta(x,y,z);
+    int shape = (links & 12) ? 1 : 0;
+    if (id == BLOCK_RAILS) {
+        if (links == 10) shape = 6;
+        if (links == 6) shape = 7;
+        if (links == 5) shape = 8;
+        if (links == 9) shape = 9;
+    }
+    if (shape == 0 && (up & 3)) shape = (up & 2) ? 5 : 4;
+    if (shape == 1 && (up & 12)) shape = (up & 4) ? 3 : 2;
+    flat_set_meta_raw(x,y,z,shape | (id == BLOCK_RAILS ? 0 : old & 8));
+}
+
 static void flat_set_block(int x, int y, int z, int id) {
     if (!flat_in_bounds(x, y, z)) return;
 
+    int rail_edit = block_is_rail_id(id) || block_is_rail_id(flat_get_block(x,y,z));
     flat_set_block_raw(x, y, z, id);
+    if (rail_edit && !g_mp_connected) {
+        rail_refresh_shape(x,y,z);
+        for (int h = y-1; h <= y+1; ++h) {
+            rail_refresh_shape(x-1,h,z); rail_refresh_shape(x+1,h,z);
+            rail_refresh_shape(x,h,z-1); rail_refresh_shape(x,h,z+1);
+        }
+    }
+
 
     /* Beta snow is a dependent layer.  If the supporting block is removed or
        replaced by something snow cannot sit on, neighbor update deletes the
@@ -8332,12 +8374,27 @@ static void pex_projectile_break_effect(float x, float y, float z, int potion_da
     float r = (float)((color >> 16) & 255) / 255.0f;
     float g = (float)((color >> 8) & 255) / 255.0f;
     float b = (float)(color & 255) / 255.0f;
-    (void)r; (void)g; (void)b;
-    for (int i = 0; i < 16; ++i) {
-        float mx = (pex_rand_float01() - 0.5f) * 0.20f;
-        float my = pex_rand_float01() * 0.20f;
-        float mz = (pex_rand_float01() - 0.5f) * 0.20f;
-        add_splash_particle(x, y, z, mx, my, mz);
+    for (int i = 0; i < 108; ++i) {
+        int shard = i < 8;
+        float angle = pex_rand_float01() * 6.2831853f;
+        float radius = pex_rand_float01() * (shard ? 0.1f : 0.5f);
+        float dx = cosf(angle)*radius, dz = sinf(angle)*radius;
+        DigParticle *p = alloc_effect_particle(shard ? PARTICLE_FOOD : PARTICLE_SPELL,
+                                               x+dx,y+0.05f,z+dz);
+        if (!p) break;
+        p->mx = dx; p->mz = dz; p->my = pex_rand_float01()*0.2f;
+        p->scale = 0.5f + pex_rand_float01()*0.5f;
+        p->max_age = 8 + rand()%12;
+        if (shard) {
+            p->tile = item_icon_tile(ITEM_POTION);
+            p->gravity = 1;
+            p->tex_u_jitter = pex_rand_float01()*3;
+            p->tex_v_jitter = pex_rand_float01()*3;
+        } else {
+            float tint = 0.75f + pex_rand_float01()*0.25f;
+            p->tile = 135;
+            p->r = tint*r; p->g = tint*g; p->b = tint*b;
+        }
     }
 }
 
@@ -8464,7 +8521,7 @@ static void pex_projectile_impact(FlatProjectile *p) {
         pex_apply_potion_to_passive_mobs(p->x, p->y, p->z, p->item_damage);
     } else if (p->type == FLAT_PROJECTILE_XP_BOTTLE) {
         pex_sound_play_at("random.glass", p->x, p->y, p->z, 1.0f, 1.0f);
-        for (int i = 0; i < 8; ++i) add_splash_particle(p->x, p->y, p->z, (pex_rand_float01()-0.5f)*0.25f, pex_rand_float01()*0.25f, (pex_rand_float01()-0.5f)*0.25f);
+        pex_projectile_break_effect(p->x,p->y,p->z,0);
         int total = 3 + rand() % 5 + rand() % 5;
         while (total > 0) {
             int v = pex_xp_orb_split_value(total);

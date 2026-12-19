@@ -1047,7 +1047,7 @@ static void ingame_tick(void) {
 
     if (g_player_dead) {
         g_player_death_time++;
-        if (g_loaded_world_dir[0] && g_save_dirty &&
+        if (!g_local_autosave_paused && g_loaded_world_dir[0] && g_save_dirty &&
             (g_ingame_ticks - g_last_autosave_tick) >= AUTOSAVE_INTERVAL_TICKS) {
             if (!g_mp_connected) save_current_world_state();
         }
@@ -1599,7 +1599,7 @@ static void ingame_tick(void) {
 
     if (!g_player_dead && !g_mp_connected && !player_is_creative()) player_foodstats_update();
 
-    if (g_loaded_world_dir[0] && g_save_dirty &&
+    if (!g_local_autosave_paused && g_loaded_world_dir[0] && g_save_dirty &&
         (g_ingame_ticks - g_last_autosave_tick) >= AUTOSAVE_INTERVAL_TICKS) {
         if (!g_mp_connected) save_current_world_state();
     }

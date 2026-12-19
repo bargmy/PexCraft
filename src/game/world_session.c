@@ -1722,6 +1722,7 @@ static void world_quit_clear_session_state(void) {
     passive_mobs_reset();
 
     memset(&g_worldgen, 0, sizeof(g_worldgen));
+    g_local_autosave_paused = g_local_downfall = 0;
     g_loaded_world_dir[0] = 0;
     g_loaded_world_name[0] = 0;
     g_chat_input[0] = 0;

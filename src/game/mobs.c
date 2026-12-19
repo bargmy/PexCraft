@@ -4821,36 +4821,26 @@ static int passive_dragon_find_index_125(const PassiveMob *dragon) {
     return (idx >= 0 && idx < MAX_PASSIVE_MOBS) ? (int)idx : -1;
 }
 
-static int passive_dragon_crystal_top_y_125(int x, int z) {
-    int best = 76;
-    for (int y = FLAT_WORLD_Y_MAX - 2; y >= FLAT_WORLD_Y_MIN + 1; --y) {
-        if (flat_get_block(x, y, z) == BLOCK_OBSIDIAN) { best = y + 1; break; }
-    }
-    if (best < FLAT_WORLD_Y_MIN + 2) best = FLAT_WORLD_Y_MIN + 2;
-    if (best > FLAT_WORLD_Y_MAX - 2) best = FLAT_WORLD_Y_MAX - 2;
-    return best;
-}
-
 static void passive_dragon_crystals_seed_125(void) {
     if (g_dragon_crystals_seeded_125 || g_current_dimension != PEX_DIM_END || g_passive_dragon_killed_125) return;
-    static const int pos[10][2] = {
-        { 43,  0}, { 30,  30}, {  0,  43}, {-30,  30}, {-43,   0},
-        {-30, -30}, {  0, -43}, { 30, -30}, { 18,  54}, {-54, -18}
-    };
-    memset(g_dragon_crystals_125, 0, sizeof(g_dragon_crystals_125));
-    for (int i = 0; i < 10 && i < PEX_DRAGON_CRYSTAL_MAX_125; ++i) {
-        PexDragonCrystalRuntime125 *c = &g_dragon_crystals_125[i];
-        c->active = 1;
-        c->x = pos[i][0];
-        c->z = pos[i][1];
-        c->y = passive_dragon_crystal_top_y_125(c->x, c->z);
-        c->px = (float)c->x + 0.5f;
-        c->py = (float)c->y;
-        c->pz = (float)c->z + 0.5f;
-        c->health = 5;
-        c->inner_rotation = rand() % 100000;
-        c->beam_dragon_index = -1;
-        if (flat_get_block(c->x, c->y, c->z) == 0) flat_set_block(c->x, c->y, c->z, BLOCK_FIRE);
+    /* End decoration only attempts spikes in the upper half of each chunk
+       on both axes. Scan those columns once for actual bedrock caps. */
+    int count = 0;
+    for (int x = -96; x <= 96 && count < PEX_DRAGON_CRYSTAL_MAX_125; ++x)
+    for (int z = -96; z <= 96 && count < PEX_DRAGON_CRYSTAL_MAX_125; ++z) {
+        if ((x&15)<8 || (z&15)<8 || !flat_chunk_has_render_data_at_block(x,z)) continue;
+        for (int y = 127; y >= 7; --y) {
+            if (flat_get_block(x,y,z) != BLOCK_BEDROCK || flat_get_block(x,y-1,z) != BLOCK_OBSIDIAN) continue;
+            PexDragonCrystalRuntime125 *c = &g_dragon_crystals_125[count++];
+            memset(c,0,sizeof(*c));
+            c->active = 1;
+            c->x = x; c->y = y+1; c->z = z;
+            c->px = x+0.5f; c->py = y+1; c->pz = z+0.5f;
+            c->health = 5;
+            c->inner_rotation = rand()%100000;
+            c->beam_dragon_index = -1;
+            break;
+        }
     }
     g_dragon_crystals_seeded_125 = 1;
     g_save_dirty = 1;
@@ -4942,16 +4932,25 @@ static void passive_dragon_crystal_destroy_125(PexDragonCrystalRuntime125 *c, Pa
 }
 
 static void passive_dragon_crystals_tick_125(PassiveMob *dragon) {
+    if (g_current_dimension != PEX_DIM_END) return;
     passive_dragon_crystals_seed_125();
     if (!dragon || dragon->death_time > 0) return;
     int dragon_index = passive_dragon_find_index_125(dragon);
     for (int i = 0; i < PEX_DRAGON_CRYSTAL_MAX_125; ++i) {
         PexDragonCrystalRuntime125 *c = &g_dragon_crystals_125[i];
         if (!c->active) continue;
+        if (!flat_chunk_has_render_data_at_block(c->x,c->z)) continue;
+        /* Older saves used y=76 even when no spike existed. */
+        if (c->y == 76 && flat_get_block(c->x,75,c->z) == 0) {
+            if (flat_get_block(c->x,76,c->z) == BLOCK_FIRE) flat_set_block(c->x,76,c->z,0);
+            c->active = 0;
+            g_save_dirty = 1;
+            continue;
+        }
         ++c->inner_rotation;
         c->beam_dragon_index = -1;
         if (flat_get_block(c->x, c->y, c->z) != BLOCK_FIRE && flat_get_block(c->x, c->y, c->z) == 0) flat_set_block(c->x, c->y, c->z, BLOCK_FIRE);
-        if ((g_ingame_ticks & 7) == 0) add_splash_particle(c->px, c->py + 0.6f, c->pz, 0.0f, 0.04f, 0.0f);
+
         (void)dragon_index;
     }
     PexDragonCrystalRuntime125 *heal = passive_dragon_nearest_crystal_125(dragon, 32.0f);
@@ -5015,38 +5014,6 @@ static int passive_dragon_crystal_player_attack_125(float max_dist, float mob_t)
     restart_hand_swing();
     passive_dragon_crystal_destroy_125(c, dragon);
     return 1;
-}
-
-static void passive_dragon_crystals_draw_125(float partial) {
-    (void)partial;
-    if (g_current_dimension != PEX_DIM_END || !tex_terrain.id) return;
-    for (int i = 0; i < PEX_DRAGON_CRYSTAL_MAX_125; ++i) {
-        PexDragonCrystalRuntime125 *c = &g_dragon_crystals_125[i];
-        if (!c->active) continue;
-        float dx = c->px - g_player_x, dy = c->py - g_player_y, dz = c->pz - g_player_z;
-        if (dx*dx + dy*dy + dz*dz > PEX_PASSIVE_RENDER_DIST * PEX_PASSIVE_RENDER_DIST) continue;
-        glPushMatrix();
-        glTranslatef(c->px, c->py + 1.0f, c->pz);
-        glRotatef((float)(c->inner_rotation & 1023) * (360.0f / 1024.0f), 0.0f, 1.0f, 0.0f);
-        glScalef(0.75f, 0.75f, 0.75f);
-        draw_block_item_model(BLOCK_GLASS, 0.0f, 0.0f, 0.0f);
-        glScalef(0.65f, 0.65f, 0.65f);
-        glRotatef(60.0f, 1.0f, 0.0f, 0.0f);
-        draw_block_item_model(BLOCK_GLASS, 0.0f, 0.0f, 0.0f);
-        glPopMatrix();
-        if (c->beam_dragon_index >= 0 && c->beam_dragon_index < MAX_PASSIVE_MOBS) {
-            PassiveMob *d = &g_passive_mobs[c->beam_dragon_index];
-            if (d->active && d->type == PASSIVE_MOB_ENDER_DRAGON) {
-                for (int k = 0; k < 3; ++k) {
-                    float t = (float)(k + 1) / 4.0f;
-                    add_splash_particle(c->px + (d->x - c->px) * t,
-                                        c->py + 1.0f + ((d->y + d->height * 0.5f) - (c->py + 1.0f)) * t,
-                                        c->pz + (d->z - c->pz) * t,
-                                        0.0f, 0.02f, 0.0f);
-                }
-            }
-        }
-    }
 }
 
 static void passive_dragon_crystal_state_write_binary_125(FILE *f) {
@@ -9410,6 +9377,35 @@ static void passive_render_entity_on_fire_125(const PassiveMobRenderEntry *e) {
     glColor4f(1,1,1,1);
 }
 
+static void passive_dragon_crystals_draw_125(float partial) {
+    if (g_current_dimension != PEX_DIM_END || !tex_end_crystal.id) return;
+    glBindTexture(GL_TEXTURE_2D,tex_end_crystal.id);
+    passive_fast_set_texture_dims(&tex_end_crystal);
+    passive_fast_set_tint(1,1,1);
+    for (int i = 0; i < PEX_DRAGON_CRYSTAL_MAX_125; ++i) {
+        PexDragonCrystalRuntime125 *c = &g_dragon_crystals_125[i];
+        if (!c->active) continue;
+        float age = c->inner_rotation + partial;
+        float bob = 0.5f + 0.5f*sinf(age*0.2f);
+        glPushMatrix();
+        glTranslatef(c->px,c->py,c->pz);
+        glScalef(2,-2,2);
+        glBegin(GL_QUADS);
+        passive_fast_box(0,16,-6,-2,-6,12,4,12,0,0,0,0,0,0,0,0);
+        glEnd();
+        glTranslatef(0,-0.5f-0.1f*(bob+bob*bob),0);
+        for (int n = 0; n < 3; ++n) {
+            glRotatef(age*3,0,1,0);
+            glRotatef(60,0.7071f,0,0.7071f);
+            glBegin(GL_QUADS);
+            passive_fast_box(n == 2 ? 32 : 0,0,-4,-4,-4,8,8,8,0,0,0,0,0,0,0,0);
+            glEnd();
+            glScalef(0.875f,0.875f,0.875f);
+        }
+        glPopMatrix();
+    }
+}
+
 static void draw_passive_mobs(float partial) {
     /* Local mob AI/spawning remains disabled in multiplayer, but protocol_47je
        now supplies authoritative spawn/move/despawn state in g_passive_mobs.
@@ -9419,7 +9415,7 @@ static void draw_passive_mobs(float partial) {
     PassiveMobRenderEntry entries[PEX_PASSIVE_RENDER_LIMIT];
     int entry_count = passive_mobs_fetch_render_list(entries, PEX_PASSIVE_RENDER_LIMIT);
     if (g_loggy_enabled) g_loggy_entity_passive_entries = entry_count;
-    if (entry_count <= 0) return;
+    if (entry_count <= 0 && g_current_dimension != PEX_DIM_END) return;
 
     glPushMatrix();
     glEnable(GL_TEXTURE_2D);

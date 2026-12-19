@@ -1736,6 +1736,10 @@ static int load_release_textures_from_pack(void) {
     try_release_texture(&tex_mob_blaze, "mob\\fire.png", 0);
     try_release_texture(&tex_mob_lava, "mob\\lava.png", 0);
     try_release_texture(&tex_mob_enderdragon, "mob\\enderdragon\\ender.png", 0);
+    try_release_texture(&tex_end_crystal, "mob\\enderdragon\\crystal.png", 0);
+    try_release_texture(&tex_end_sky, "misc\\tunnel.png", 1);
+    try_release_texture(&tex_rain_local, "environment\\rain.png", 1);
+    try_release_texture(&tex_snow_local, "environment\\snow.png", 1);
     try_release_texture(&tex_mob_squid, "mob\\squid.png", 0);
     try_release_texture(&tex_mob_wolf, "mob\\wolf.png", 0);
     try_release_texture(&tex_mob_wolf_tame, "mob\\wolf_tame.png", 0);
@@ -2227,6 +2231,10 @@ static void apply_texture_pack_index(int index) {
         try_pack_texture(e, &tex_mob_blaze, "mob\\fire.png", 0);
         try_pack_texture(e, &tex_mob_lava, "mob\\lava.png", 0);
         try_pack_texture(e, &tex_mob_enderdragon, "mob\\enderdragon\\ender.png", 0);
+        try_pack_texture(e, &tex_end_crystal, "mob\\enderdragon\\crystal.png", 0);
+        try_pack_texture(e, &tex_end_sky, "misc\\tunnel.png", 1);
+        try_pack_texture(e, &tex_rain_local, "environment\\rain.png", 1);
+        try_pack_texture(e, &tex_snow_local, "environment\\snow.png", 1);
         try_pack_texture(e, &tex_mob_squid, "mob\\squid.png", 0);
         try_pack_texture(e, &tex_mob_wolf, "mob\\wolf.png", 0);
         try_pack_texture(e, &tex_mob_wolf_tame, "mob\\wolf_tame.png", 0);

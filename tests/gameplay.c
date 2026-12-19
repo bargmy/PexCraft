@@ -264,6 +264,77 @@ static void test_use_actions(void) {
     }
 }
 
+static void test_end_rails_commands(void) {
+    g_mp_connected = 0;
+    for (int i = 8; i <= 10; ++i) flat_set_block(i,90,8,BLOCK_POWERED_RAIL);
+    for (int i = 8; i <= 10; ++i) assert(flat_get_meta(i,90,8)==1);
+    flat_set_meta_raw(9,90,8,9);
+    flat_set_block(10,90,8,0);
+    assert(flat_get_meta(9,90,8)==9);
+    flat_set_block(10,91,8,BLOCK_DETECTOR_RAIL);
+    assert(flat_get_meta(9,90,8)==10);
+    flat_set_block(9,90,11,BLOCK_RAILS);
+    flat_set_block(10,90,11,BLOCK_RAILS);
+    flat_set_block(9,90,12,BLOCK_RAILS);
+    assert(flat_get_meta(9,90,11)==6);
+    flat_set_block(9,90,12,0);
+    assert(flat_get_meta(9,90,11)==1);
+
+    FlatDirectMeshBuilder mesh;
+    flat_set_block(8,92,8,BLOCK_END_PORTAL_FRAME);
+    for (int eye = 0; eye <= 1; ++eye) {
+        flat_set_meta_raw(8,92,8,eye*4);
+        flat_direct_begin(&mesh);
+        draw_special_block_model(BLOCK_END_PORTAL_FRAME,8,92,8);
+        flat_direct_end();
+        assert(mesh.vcount == (eye ? 48 : 24));
+        flat_direct_free_builder(&mesh);
+    }
+    g_opts.sf_gamma = 0;
+    unsigned int normal = flat_current_lightmap_version();
+    g_current_dimension = PEX_DIM_END;
+    assert(normal != flat_current_lightmap_version());
+    float r,g,b;
+    flat_lightmap_color(0,&r,&g,&b);
+    assert(fabsf(r-0.2412f)<0.0001f && fabsf(g-0.2988f)<0.0001f && fabsf(b-0.27f)<0.0001f);
+    flat_lightmap_color(14<<4,&r,&g,&b);
+    assert(r>0.9f && g>0.8f);
+    flat_set_block(8,94,8,BLOCK_OBSIDIAN);
+    flat_set_block(8,95,8,BLOCK_BEDROCK);
+    passive_dragon_crystals_seed_125();
+    assert(passive_dragon_crystal_count_active_125()==1 && g_dragon_crystals_125[0].y==96);
+    g_current_dimension = 0;
+
+    g_opts.sf_particles = 0;
+    g_next_dig_particle = 0;
+    FlatProjectile bottle = {0};
+    bottle.active = 1; bottle.type = FLAT_PROJECTILE_XP_BOTTLE;
+    pex_projectile_impact(&bottle);
+    assert(!bottle.active && g_next_dig_particle == 108);
+    for (int n=0; n<108; ++n)
+        assert(g_dig_particles[n].kind == (n<8 ? PARTICLE_FOOD : PARTICLE_SPELL));
+
+    memset(g_drops,0,sizeof(g_drops));
+    assert(handle_local_chat_command("/give Player 35 3 14"));
+    assert(g_drops[0].active && g_drops[0].stack.damage==14 && g_drops[0].stack.count==3);
+    assert(handle_local_chat_command("/give other 1") && !g_drops[1].active);
+    player_xp_reset();
+    assert(handle_local_chat_command("/xp Player 15") && g_player_xp_total==15);
+    assert(handle_local_chat_command("/xp 5001") && g_player_xp_total==15);
+    assert(handle_local_chat_command("/gamemode Player 1") && g_game_mode==1);
+    assert(handle_local_chat_command("/gamemode Player 0") && g_game_mode==0);
+    assert(handle_local_chat_command("/save-off") && g_local_autosave_paused);
+    assert(handle_local_chat_command("/save-on") && !g_local_autosave_paused);
+    assert(handle_local_chat_command("/toggledownfall") && g_local_downfall);
+    assert(handle_local_chat_command("/toggledownfall") && !g_local_downfall);
+    g_world_time = 23999;
+    assert(handle_local_chat_command("/time add 2") && g_world_time==24001);
+    assert(handle_local_chat_command("/time set 9999999999999999999999") && g_world_time==24001);
+    g_mp_connected = 1;
+    assert(!handle_local_chat_command("/xp 1") && g_player_xp_total==15);
+    g_mp_connected = 0;
+}
+
 int main(void) {
     char dir[] = "/tmp/pex-gameplay-XXXXXX";
     assert(mkdtemp(dir) && !chdir(dir));
@@ -658,6 +729,7 @@ int main(void) {
     g_player_x = 5.2f;
     assert(flat_raycast().bz == 6);
 
+    test_end_rails_commands();
     const char *assets = getenv("PEX_TEST_ASSETS");
     if (assets) {
         snprintf(g_mc_dir, sizeof(g_mc_dir), "%s", assets);

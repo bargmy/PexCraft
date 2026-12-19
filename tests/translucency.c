@@ -84,6 +84,34 @@ int main(void) {
         fprintf(stderr, "Glass from %s, front %d, back %d\n", below ? "below" : "above", front, back);
         assert(front > 0 && back == 0);
     }
+    const char *assets = getenv("PEX_TEST_ASSETS");
+    if (assets) {
+        snprintf(g_mc_dir, sizeof(g_mc_dir), "%s", assets);
+        snprintf(g_texpack_dir, sizeof(g_texpack_dir), "%s/texturepacks", assets);
+        assert(try_release_texture(&tex_end_sky,"misc/tunnel.png",1));
+        assert(try_release_texture(&tex_end_crystal,"mob/enderdragon/crystal.png",0));
+        assert(try_release_texture(&tex_terrain,"terrain.png",1));
+        g_current_dimension = PEX_DIM_END;
+        g_render_w = g_render_h = 32;
+        g_opts.fov = 70;
+        glClearColor(1,0,0,1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        draw_sky_only();
+        draw_source_clouds();
+        unsigned char sky[32*32*4];
+        glReadPixels(0,0,32,32,GL_RGBA,GL_UNSIGNED_BYTE,sky);
+        for (int i=0;i<32*32;++i) assert(sky[i*4]<30 && sky[i*4+1]<30 && sky[i*4+2]<30);
+        update_liquid_texture_animation();
+        for (int tile=31; tile<=47; tile+=16) {
+            int visible=0;
+            for (int y=0;y<16;++y) for (int x=0;x<16;++x) {
+                unsigned char *pixel = tex_terrain.rgba + 4*((tile/16*16+y)*256+240+x);
+                if (pixel[3]) { assert(pixel[1]>0); ++visible; }
+            }
+            assert(visible>0 && visible<256);
+        }
+        puts("End sky and animated fire checks passed");
+    }
     SDL_GL_DeleteContext(context);
     SDL_DestroyWindow(window);
     SDL_Quit();

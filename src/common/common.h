@@ -2436,6 +2436,7 @@ static int g_psp_spawn_surface_ground_y = 0;
 #define AUTOSAVE_INTERVAL_TICKS 600
 #define SAVE_MESSAGE_TICKS 40
 static int g_save_dirty = 0;
+static int g_local_autosave_paused, g_local_downfall;
 static volatile LONG g_save_failed = 0;
 static int g_last_autosave_tick = 0;
 static int g_save_message_ticks = 0;
@@ -2551,7 +2552,7 @@ static CRITICAL_SECTION g_save_cs;
 #else
 #define MAX_DIG_PARTICLES 384
 #endif
-typedef enum ParticleKind { PARTICLE_DIG = 0, PARTICLE_BUBBLE = 1, PARTICLE_SPLASH = 2, PARTICLE_PORTAL = 3, PARTICLE_CRIT = 4, PARTICLE_SMOKE = 5, PARTICLE_FLAME = 6, PARTICLE_EXPLODE = 7, PARTICLE_FOOD = 8 } ParticleKind;
+typedef enum ParticleKind { PARTICLE_DIG = 0, PARTICLE_BUBBLE = 1, PARTICLE_SPLASH = 2, PARTICLE_PORTAL = 3, PARTICLE_CRIT = 4, PARTICLE_SMOKE = 5, PARTICLE_FLAME = 6, PARTICLE_EXPLODE = 7, PARTICLE_FOOD = 8, PARTICLE_SPELL = 9 } ParticleKind;
 
 typedef struct DigParticle {
     int active;
@@ -2981,7 +2982,7 @@ static Texture tex_mob_silverfish, tex_mob_blaze, tex_mob_lava, tex_mob_enderdra
 static Texture tex_mob_squid, tex_mob_wolf, tex_mob_wolf_tame, tex_mob_wolf_angry, tex_mob_mooshroom;
 static Texture tex_mob_snowman, tex_mob_ocelot, tex_mob_cat_black, tex_mob_cat_red, tex_mob_cat_siamese;
 static Texture tex_mob_villager_golem, tex_mob_villager, tex_mob_villager_farmer, tex_mob_villager_librarian, tex_mob_villager_priest, tex_mob_villager_smith, tex_mob_villager_butcher;
-static Texture tex_chest_entity, tex_large_chest_entity, tex_clouds;
+static Texture tex_chest_entity, tex_large_chest_entity, tex_clouds, tex_rain_local, tex_snow_local, tex_end_sky, tex_end_crystal;
 static Texture tex_sun, tex_moon, tex_moon_phases;
 static Texture tex_water_overlay, tex_shadow, tex_xporb, tex_arrows;
 static Texture tex_grasscolor, tex_foliagecolor, tex_watercolor;
@@ -3324,6 +3325,7 @@ static int java125_render_item_in_3d(int render_type);
 static void passive_mobs_read_from_file(FILE *f, int version);
 static void passive_mobs_write_to_file(FILE *f, const PassiveMob *mobs);
 static void add_bubble_particle(float x, float y, float z, float mx, float my, float mz);
+static DigParticle *alloc_effect_particle(int kind, float x, float y, float z);
 static void add_splash_particle(float x, float y, float z, float mx, float my, float mz);
 static void update_liquids(void);
 static void update_infinite_world_streaming(void);

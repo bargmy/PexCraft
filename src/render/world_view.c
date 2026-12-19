@@ -372,25 +372,30 @@ static void draw_sky_only(void) {
         glMatrixMode(GL_MODELVIEW);
         glLoadIdentity();
         apply_sky_camera_rotation(g_frame_partial);
-        glColor4f(0.032f, 0.032f, 0.032f, 1.0f);
-        draw_sky_plane(16.0f);
-        glColor4f(0.015f, 0.015f, 0.015f, 1.0f);
-        draw_lower_sky_plane(-16.0f);
-        if (g_opts.sf_stars) {
-            sky_generate_stars_once();
-            glDisable(GL_FOG);
-            glEnable(GL_BLEND);
-            glBlendFunc(GL_SRC_ALPHA, GL_ONE);
-            glColor4f(0.5f, 0.5f, 0.8f, 0.7f);
+        glDisable(GL_FOG);
+        glDisable(GL_BLEND);
+        glDisable(GL_CULL_FACE);
+        if (tex_end_sky.id) {
+#if (defined(_WIN32) && !defined(PEX_PLATFORM_XBOX_UWP)) || defined(PEX_PLATFORM_LINUX_SDL2)
+            if (pex_shaders_active()) pex_shaders_bind_sky_textured();
+#endif
+            glEnable(GL_TEXTURE_2D);
+            glBindTexture(GL_TEXTURE_2D, tex_end_sky.id);
+            glColor4f(24/255.f,24/255.f,24/255.f,1);
+        } else glColor4f(0.07f,0.05f,0.09f,1);
+        for (int face = 0; face < 6; ++face) {
+            glPushMatrix();
+            if (face < 4) glRotatef(90.f*face,1,0,0);
+            else glRotatef(face == 4 ? 90.f : -90.f,0,0,1);
             glBegin(GL_QUADS);
-            for (int i = 0; i < g_sky_star_count; ++i) {
-                for (int v = 0; v < 4; ++v) {
-                    glVertex3f(g_sky_stars[i].v[v][0], g_sky_stars[i].v[v][1], g_sky_stars[i].v[v][2]);
-                }
-            }
+            glTexCoord2f(0,0); glVertex3f(-32,-32,-32);
+            glTexCoord2f(0,16); glVertex3f(-32,-32,32);
+            glTexCoord2f(16,16); glVertex3f(32,-32,32);
+            glTexCoord2f(16,0); glVertex3f(32,-32,-32);
             glEnd();
-            glDisable(GL_BLEND);
+            glPopMatrix();
         }
+        glColor4f(1,1,1,1);
         glEnable(GL_TEXTURE_2D);
         glDepthMask(GL_TRUE);
         return;
@@ -430,7 +435,7 @@ static void draw_sky_only(void) {
     glBlendFunc(GL_SRC_ALPHA, GL_ONE);
     glPushMatrix();
     {
-        float rain_alpha = 1.0f;
+        float rain_alpha = g_local_downfall ? 0.2f : 1.0f;
         glColor4f(1.0f, 1.0f, 1.0f, rain_alpha);
         glTranslatef(0.0f, 0.0f, 0.0f);
         glRotatef(-90.0f, 0.0f, 1.0f, 0.0f);
@@ -901,7 +906,11 @@ static void draw_source_fancy_clouds(float partial) {
     glColor4f(1,1,1,1);
 }
 
+static void draw_local_downfall(void);
+
 static void draw_source_clouds(void) {
+    if (g_current_dimension != 0) return;
+    if (g_local_downfall) draw_local_downfall();
     int mode = stivufine_cloud_mode();
     if (mode == SF_OFF) return;
     if (mode == SF_FANCY) draw_source_fancy_clouds(g_frame_partial);
@@ -1416,11 +1425,33 @@ static void pex_upload_animated_terrain_tile(int tile, int tile_size,
 static void update_liquid_texture_animation(void) {
     int do_water = stivufine_animate_water_texture();
     int do_lava = stivufine_animate_lava_texture();
-    if (!do_water && !do_lava) return;
+
     if (!tex_terrain.id || !tex_terrain.rgba || tex_terrain.w <= 0 || tex_terrain.h <= 0) return;
     if (g_liquid_uploaded_tick == g_ingame_ticks && g_liquid_uploaded_rgba == tex_terrain.rgba &&
         g_liquid_uploaded_w == tex_terrain.w && g_liquid_uploaded_h == tex_terrain.h) return;
     unsigned char tilebuf[16 * 16 * 4];
+    /* The release atlas reserves 31 and 47 for runtime fire. */
+    static float heat[2][20][16];
+    static const unsigned char *fire_atlas;
+    int steps = fire_atlas == tex_terrain.rgba ? !!g_opts.sf_animated_fire : 20;
+    fire_atlas = tex_terrain.rgba;
+    for (int f = 0; steps && f < 2; ++f) {
+        for (int step = 0; step < steps; ++step)
+        for (int y = 0; y < 20; ++y) for (int x = 0; x < 16; ++x) {
+            float *row = heat[f][(y+1)%20];
+            float h = y == 19 ? 0.25f + 1.4f * pex_liquid_rand01() :
+                (row[(x+15)&15] + 4*row[x] + row[(x+1)&15]) * 0.155f;
+            heat[f][y][x] = h;
+            if (y >= 16) continue;
+            float t = fminf(1.f,h * 1.65f);
+            unsigned char *px = tilebuf + 4*(y*16+x);
+            px[0] = (unsigned char)(100+155*t);
+            px[1] = (unsigned char)(255*t*t);
+            px[2] = (unsigned char)(255*powf(t,10));
+            px[3] = t > 0.42f ? 255 : 0;
+        }
+        pex_upload_animated_terrain_tile(31+16*f,1,tilebuf);
+    }
     if (do_water) {
         pex_liquid_fx_water_tick(&g_water_still_fx, 0, tilebuf);
         pex_upload_animated_terrain_tile(205, 1, tilebuf);
@@ -1936,6 +1967,60 @@ static void biome_temp_humid_at(int x, int z, float *temp, float *humid) {
     *temp = c->temp[idx];
     *humid = c->humid[idx];
 }
+
+static void draw_local_downfall(void) {
+    if (!g_opts.sf_weather || g_opts.sf_rain == SF_OFF) return;
+    int cx = (int)floorf(g_player_x), cy = (int)floorf(g_player_y), cz = (int)floorf(g_player_z);
+    /* Recheck roofs once per tick, independent of display refresh rate. */
+    static int tops[13][13], last_x, last_z, last_tick = -1;
+    if (last_tick != g_ingame_ticks || last_x != cx || last_z != cz) {
+        for (int i=0; i<13; ++i) for (int j=0; j<13; ++j) {
+            int y = FLAT_WORLD_Y_MAX;
+            for (; y >= FLAT_WORLD_Y_MIN; --y) {
+                int id = flat_get_block(cx+i-6,y,cz+j-6);
+                if (flat_block_is_solid(id) || block_is_liquid(id)) break;
+            }
+            tops[i][j] = y+1;
+        }
+        last_tick = g_ingame_ticks; last_x = cx; last_z = cz;
+    }
+    glEnable(GL_TEXTURE_2D);
+    glDisable(GL_CULL_FACE);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+    glDepthMask(GL_FALSE);
+    for (int snow = 0; snow <= 1; ++snow) {
+        Texture *tex = snow ? &tex_snow_local : &tex_rain_local;
+        if (!tex->id) continue;
+        glBindTexture(GL_TEXTURE_2D,tex->id);
+        glBegin(GL_QUADS);
+        for (int x = cx-6; x <= cx+6; ++x) for (int z = cz-6; z <= cz+6; ++z) {
+            float dx = x+0.5f-g_player_x, dz = z+0.5f-g_player_z;
+            float dist = sqrtf(dx*dx+dz*dz);
+            if (dist >= 6.5f || dist < 0.01f || !flat_in_bounds(x,cy,z)) continue;
+            float temp, humidity;
+            biome_temp_humid_at(x,z,&temp,&humidity);
+            if ((temp < 0.15f) != snow || (!snow && humidity <= 0)) continue;
+            int lo = cy-6, hi = cy+6;
+            int roof = tops[x-cx+6][z-cz+6];
+            if (lo < roof) lo = roof;
+            if (lo >= hi) continue;
+            float u = dz*0.5f/dist, v = -dx*0.5f/dist;
+            float t = ((g_ingame_ticks & 511)+g_frame_partial)*(snow ? -0.015625f : -0.125f)
+                      + ((x*13u+z*37u)&31)/32.f;
+            float br = flat_light_brightness(x,hi,z);
+            glColor4f(br,br,br,0.8f*(1-dist/6.5f));
+            glTexCoord2f(0,t); glVertex3f(x+0.5f-u,hi,z+0.5f-v);
+            glTexCoord2f(1,t); glVertex3f(x+0.5f+u,hi,z+0.5f+v);
+            glTexCoord2f(1,t+(hi-lo)*0.25f); glVertex3f(x+0.5f+u,lo,z+0.5f+v);
+            glTexCoord2f(0,t+(hi-lo)*0.25f); glVertex3f(x+0.5f-u,lo,z+0.5f-v);
+        }
+        glEnd();
+    }
+    glDepthMask(GL_TRUE);
+    glColor4f(1,1,1,1);
+}
+
 
 static int java_raw_grass_color_at(int x, int z) {
     WorldBiomeColorCache *c = &g_world_biome_color_cache;
@@ -3474,6 +3559,11 @@ static void update_dig_particles(void) {
             p->x += p->mx; p->y += p->my; p->z += p->mz;
             p->mx *= 0.96f; p->my *= 0.96f; p->mz *= 0.96f;
         } else if (p->kind == PARTICLE_FLAME) {
+            p->x += p->mx; p->y += p->my; p->z += p->mz;
+            p->mx *= 0.96f; p->my *= 0.96f; p->mz *= 0.96f;
+        } else if (p->kind == PARTICLE_SPELL) {
+            p->tile = 135 - p->age * 8 / p->max_age;
+            p->my += 0.004f;
             p->x += p->mx; p->y += p->my; p->z += p->mz;
             p->mx *= 0.96f; p->my *= 0.96f; p->mz *= 0.96f;
         } else if (p->kind == PARTICLE_EXPLODE) {
@@ -6816,36 +6906,27 @@ static void draw_special_block_model(int id, int x, int y, int z) {
         return;
     }
     if (id == BLOCK_END_PORTAL) {
-        float u0, v0, u1, v1;
-        terrain_tile_uv(15, &u0, &v0, &u1, &v1);
-        // Solid black background layer (layer 0)
-        flat_direct_set_color_light4f(0.0f, 0.0f, 0.0f, 1.0f, flat_fullbright_packed_light());
+        /* Sample an opaque texel. Tile 15 is a sapling with transparent holes. */
+        float u0,v0,u1,v1;
+        terrain_tile_uv(1,&u0,&v0,&u1,&v1);
+        float u = (u0+u1)*0.5f, v = (v0+v1)*0.5f;
+        float h = y + 0.75f;
+        flat_direct_set_color_light4f(0.015f,0.025f,0.055f,1,flat_fullbright_packed_light());
         glBegin(GL_QUADS);
-        world_tex_vertex((float)x,   (float)y + 0.01f, (float)z,   u0, v0);
-        world_tex_vertex((float)x+1, (float)y + 0.01f, (float)z,   u1, v0);
-        world_tex_vertex((float)x+1, (float)y + 0.01f, (float)z+1, u1, v1);
-        world_tex_vertex((float)x,   (float)y + 0.01f, (float)z+1, u0, v1);
+        world_tex_vertex(x,h,z,u,v); world_tex_vertex(x+1,h,z,u,v);
+        world_tex_vertex(x+1,h,z+1,u,v); world_tex_vertex(x,h,z+1,u,v);
         glEnd();
-        int layers = 8;
-        for (int layer = 1; layer <= layers; ++layer) {
-            float t = (float)layer / (float)(layers + 1);
-            float depth = (float)y + 0.01f - t * 0.25f;
-            float cr = t * 0.01f;
-            float cg = t * 0.05f;
-            float cb = 0.15f + t * 0.20f;
-            float alpha = 0.20f * (1.0f - t * 0.5f);
-            flat_direct_set_color_light4f(cr, cg, cb, alpha, flat_fullbright_packed_light());
-            glBegin(GL_QUADS);
-            world_tex_vertex((float)x,   depth, (float)z,   u0, v0);
-            world_tex_vertex((float)x+1, depth, (float)z,   u1, v0);
-            world_tex_vertex((float)x+1, depth, (float)z+1, u1, v1);
-            world_tex_vertex((float)x,   depth, (float)z+1, u0, v1);
-            glEnd();
-        }
-        flat_direct_set_color_light4f(1.0f, 1.0f, 1.0f, 1.0f, flat_fullbright_packed_light());
+        flat_direct_set_color_light4f(1,1,1,1,flat_fullbright_packed_light());
         return;
     }
-    if (id == BLOCK_END_PORTAL_FRAME) { draw_cuboid_model_for_block(id, (float)x, (float)y, (float)z, 0,0,0,1,13.0f/16.0f,1); return; }
+    if (id == BLOCK_END_PORTAL_FRAME) {
+        draw_cuboid_model_for_block(id,x,y,z,0,0,0,1,13.f/16,1);
+        if (flat_get_meta(x,y,z) & 4) {
+            world_set_shade(1);
+            draw_cuboid_model_tile(x,y,z,0.25f,13.f/16,0.25f,0.75f,1,0.75f,174);
+        }
+        return;
+    }
     if (id == BLOCK_CACTUS) { draw_cuboid_model_for_block(id, (float)x, (float)y, (float)z, 0.0625f,0,0.0625f,0.9375f,1,0.9375f); return; }
     if (id == BLOCK_STONE_PRESSURE_PLATE || id == BLOCK_WOOD_PRESSURE_PLATE) { float h = (flat_get_meta(x,y,z) & 1) ? (1.0f/32.0f) : (1.0f/16.0f); draw_cuboid_model_for_block(id, (float)x, (float)y, (float)z, 0.0625f,0,0.0625f,0.9375f,h,0.9375f); return; }
     if (block_is_rail_id(id) || id == BLOCK_REDSTONE_WIRE) {
