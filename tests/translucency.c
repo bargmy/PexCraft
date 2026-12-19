@@ -120,11 +120,16 @@ static void test_placement_pixels(void) {
     glClearColor(1,0,1,1);
     glDisable(GL_FOG);
     glShadeModel(GL_FLAT);
-    int ids[] = {BLOCK_STONE, BLOCK_PLANKS, BLOCK_GRASS, BLOCK_GLASS};
-    for (int j = 0; j < 4; ++j) {
-        int id = ids[j];
+    const int states[][2] = {
+        {BLOCK_STONE,0}, {BLOCK_PLANKS,BLOCK_META_WOOD_BIRCH}, {BLOCK_GRASS,0}, {BLOCK_GLASS,0},
+        {BLOCK_SLAB,11}, {BLOCK_DOUBLE_SLAB,3}, {BLOCK_WOOD_STAIRS,5}, {BLOCK_JACK_O_LANTERN,0},
+        {BLOCK_DISPENSER,3}, {BLOCK_PISTON,3}, {BLOCK_SIGN_POST,2}, {BLOCK_WALL_SIGN,4},
+        {BLOCK_BED,1}, {BLOCK_BED,9}
+    };
+    for (int j = 0; j < ARRAY_COUNT(states); ++j) {
+        int id = states[j][0];
         flat_set_block_raw(0,64,0,id);
-        flat_set_meta_raw(0,64,0,id == BLOCK_PLANKS ? BLOCK_META_WOOD_BIRCH : 0);
+        flat_set_meta_raw(0,64,0,states[j][1]);
         g_flat_section_dirty[4][cz][cx] = 1;
         flat_note_visual_edit_block(0,64,0,id);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -133,7 +138,16 @@ static void test_placement_pixels(void) {
         glReadPixels(0,0,32,32,GL_RGBA,GL_UNSIGNED_BYTE,preview);
         FlatDirectMeshBuilder mesh;
         flat_direct_begin(&mesh);
-        for (int face=0; face<6; ++face) emit_world_block_face(id,0,64,0,face);
+        if (block_uses_special_model(id)) draw_special_block_model(id,0,64,0);
+        else for (int face=0; face<6; ++face) emit_world_block_face(id,0,64,0,face);
+        if (id == BLOCK_SLAB) {
+            for (unsigned k=0; k<mesh.vcount; ++k) assert(mesh.v[k].y >= 64.5f);
+        }
+        if (id == BLOCK_WOOD_STAIRS) {
+            assert(mesh.vcount == 48);
+            for (unsigned k=0; k<24; ++k) assert(mesh.v[k].y >= 64.5f);
+        }
+        if (id == BLOCK_BED) assert(mesh.vcount == 20);
         flat_direct_end();
         if (id == BLOCK_GLASS) mesh.glass_icount = mesh.icount;
         assert(flat_gl_cpu_mesh_install(4,cz,cx,0,&mesh,0,1,g_flat_world_origin_x,g_flat_world_origin_z));

@@ -29,7 +29,8 @@ Baseline [gameplay audit](gameplay-audit-26dbd07.md) at 26dbd07 and [297 mining 
 
 ## 5. Interactions and progression
 
-- [ ] Implement bed placement, both halves, obstruction, sleep rules, time changes, respawn binding and invalid-bed fallback. Recheck End return with a valid bed. Test painting support, fit, removal and persistence.
+- [x] Place beds only when both halves fit and have support. Break either half to remove the pair and drop one bed.
+- [ ] Implement sleep rules, time changes, respawn binding and invalid-bed fallback. Recheck End return with a valid bed. Test painting support, fit, removal and persistence.
 - [ ] Implement rod casting, bobber motion, bites, catches, hooking, reel-in, durability and line rendering. Clean up on death, slot change and travel.
 - [ ] Complete enchanting and brewing interfaces and mechanics. Verify bookshelf influence, costs, valid combinations, bottle slots, ingredients, timers, output, achievements, interrupted operations and reloads. Avoid later-version resource requirements.
 - [ ] Complete airborne Eye tracking and frame validation. Test a reversed frame, incomplete ring, valid activation, portal rendering, arrival platform, crystal placement and boss exit. Retest Survival pearls separately.
@@ -76,3 +77,13 @@ Run the relevant Linux targets in Makefile.linux_sdl2, including test-gameplay, 
 - The gameplay tests sample 10,000 Fortune III diamond drops and check the one-to-four distribution. They check the endpoints for lapis, redstone, glowstone, melons and mature wart, plus guaranteed flint. Silk Touch tests include glass, panes, ice, leaves, double slabs and lit redstone ore. Unbreaking III rolls once for each two-point wear event across 4,000 trials.
 - Melee tests cover Smite and Bane target selection, Sharpness, falling diamond sword hits from 7 through 11 damage, critical exclusions, Fire Aspect II, repeated hits during damage cooldown, exhaustion, tool breakage and Creative wear. The base comparison still matches all 130 attack values, 2,046 mining rates and 16 foods.
 - These checks compare rules, ranges and frequencies. PexCraft uses its own random sequence and can combine multiple drops in one stack. Critical particles, all equipment combinations, and a full Survival playthrough remain unverified.
+
+## Block placement checks
+
+The local 1.2.5 probes covered replaceable targets, slab merging, stair inversion, leaf persistence, vine attachments, sign and bed placement, piston facing, material solidity and directional textures. The Linux gameplay suite runs an isolated `--place` test with the following coverage.
+
+- Place every one of the 123 Creative block entries with suitable support and check that the stack remains intact. Test the item forms of doors, signs, cake, redstone, repeaters, brewing stands, cauldrons, seeds, wart, reeds and beds in Survival.
+- Check six clicked faces, occupied destinations, mob and player obstruction, replacement of snow and plants, upper and lower slab merging, inverted stair direction, blocked bed heads, breaking the head, loss of door support and a right-click on source water with a lily pad.
+- Compare first-frame and rebuilt terrain pixels in 14 states with installed assets. The test also checks geometry for the upper slab, inverted stairs and both bed halves.
+
+Most cases exercise the shared placement function directly. The tests do not exhaust every face, support and yaw for every item. Server reconciliation, sign text, sleeping, non-Linux rendering and custom shader packs remain outside this verification.

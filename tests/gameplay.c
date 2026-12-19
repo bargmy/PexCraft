@@ -704,10 +704,158 @@ static void test_swimming_and_chests(void) {
     puts("Water movement, air and chest checks passed");
 }
 
+static void test_block_placement(void) {
+    int cx = flat_local_chunk_x(0), cz = flat_local_chunk_z(0);
+    g_flat_world_chunk_generated[cz][cx] = 1;
+    g_flat_chunk_world_cx[cz][cx] = g_flat_chunk_world_cz[cz][cx] = 0;
+    g_game_mode = 1;
+    g_screen = SCREEN_INGAME;
+    g_player_x = g_player_z = 4.5f;
+    g_player_y = 81.62f;
+    g_player_yaw = 0;
+    ItemStack *held = &g_inventory[0];
+    FlatRayHit floor_hit = {.hit=1,.bx=8,.by=79,.bz=8,.face=1};
+    FlatRayHit wall_hit = {.hit=1,.bx=8,.by=80,.bz=9,.face=2};
+    FlatRayHit ceiling = {.hit=1,.bx=8,.by=81,.bz=8,.face=0};
+    for (size_t i=0; i<ARRAY_COUNT(g_creative_blocks_125); ++i) {
+        CreativeItemDef def = g_creative_blocks_125[i];
+        int id = def.id, below = BLOCK_STONE;
+        assert(item_is_placeable_block_id(id));
+        if (id == BLOCK_SAPLING || id == BLOCK_TALL_GRASS || id == BLOCK_RED_ROSE ||
+            id == BLOCK_YELLOW_FLOWER) below = BLOCK_GRASS;
+        if (id == BLOCK_DEAD_BUSH || id == BLOCK_CACTUS) below = BLOCK_SAND;
+        if (id == BLOCK_BROWN_MUSHROOM || id == BLOCK_RED_MUSHROOM) below = BLOCK_MYCELIUM;
+        if (id == BLOCK_LILY_PAD) below = BLOCK_WATER;
+        int wall = id == BLOCK_VINE || id == BLOCK_LADDER || id == BLOCK_STONE_BUTTON || id == BLOCK_TRAPDOOR;
+        flat_set_block_raw(8,79,8,below);
+        flat_set_block_raw(8,80,9,wall ? BLOCK_STONE : 0);
+        flat_set_block_raw(8,80,8,0);
+        *held = make_stack(id,1,def.damage);
+        place_held_block(held,wall ? wall_hit : floor_hit,wall ? BLOCK_STONE : below);
+        if (flat_get_block(8,80,8) != id) fprintf(stderr,"Placement failed for %d:%d\n",id,def.damage);
+        assert(flat_get_block(8,80,8) == id && held->count == 1);
+        if (def.damage || id == BLOCK_LEAVES)
+            assert(flat_get_meta(8,80,8) == (def.damage | (id == BLOCK_LEAVES ? 4 : 0)));
+    }
+    g_game_mode = 0;
+    const int items[][3] = {
+        {ITEM_SIGN,BLOCK_SIGN_POST,BLOCK_STONE}, {ITEM_CAKE,BLOCK_CAKE,BLOCK_STONE},
+        {ITEM_REDSTONE,BLOCK_REDSTONE_WIRE,BLOCK_STONE},
+        {ITEM_REDSTONE_REPEATER,BLOCK_REDSTONE_REPEATER_OFF,BLOCK_STONE},
+        {ITEM_BREWING_STAND,BLOCK_BREWING_STAND,BLOCK_STONE}, {ITEM_CAULDRON,BLOCK_CAULDRON,BLOCK_STONE},
+        {ITEM_SEEDS,BLOCK_CROPS,BLOCK_FARMLAND}, {ITEM_MELON_SEEDS,BLOCK_MELON_STEM,BLOCK_FARMLAND},
+        {ITEM_PUMPKIN_SEEDS,BLOCK_PUMPKIN_STEM,BLOCK_FARMLAND},
+        {ITEM_NETHER_WART,BLOCK_NETHER_WART,BLOCK_SOUL_SAND}, {ITEM_REED,BLOCK_REEDS,BLOCK_SAND},
+        {ITEM_DOOR_WOOD,BLOCK_WOOD_DOOR,BLOCK_STONE}, {ITEM_DOOR_IRON,BLOCK_IRON_DOOR,BLOCK_STONE}
+    };
+    for (int i=0; i<ARRAY_COUNT(items); ++i) {
+        int item = items[i][0], block = items[i][1], support = items[i][2];
+        flat_set_block_raw(8,79,8,support);
+        flat_set_block_raw(8,79,9,item == ITEM_REED ? BLOCK_WATER : 0);
+        flat_set_block_raw(8,80,8,0);
+        flat_set_block_raw(8,81,8,0);
+        *held = make_stack(item,1,0);
+        assert(item_is_placeable_block_id(item));
+        place_held_block(held,floor_hit,support);
+        assert(flat_get_block(8,80,8) == block && stack_empty(held));
+        if (block_is_door_id(block)) {
+            assert(flat_get_block(8,81,8) == block && door_meta_is_upper(flat_get_meta(8,81,8)));
+            flat_set_block_raw(8,79,8,0);
+            unsupported_block_neighbor_cleanup(8,79,8);
+            assert(!flat_get_block(8,80,8) && !flat_get_block(8,81,8));
+        }
+    }
+    flat_set_block_raw(8,79,8,BLOCK_STONE);
+    for (int face=0; face<6; ++face) {
+        FlatRayHit hit = floor_hit;
+        hit.face = face;
+        int x,y,z;
+        hit_adjacent_cell(&hit,&x,&y,&z);
+        flat_set_block_raw(x,y,z,0);
+        *held = make_stack(BLOCK_STONE_BRICK,2,2);
+        place_held_block(held,hit,BLOCK_STONE);
+        assert(flat_get_block(x,y,z)==BLOCK_STONE_BRICK && flat_get_meta(x,y,z)==2 && held->count==1);
+        place_held_block(held,hit,BLOCK_STONE);
+        assert(held->count==1);
+        flat_set_block_raw(x,y,z,0);
+    }
+    g_passive_mobs[0] = (PassiveMob){.active=1,.x=8.5f,.y=80,.z=8.5f,.width=.6f,.height=1.8f};
+    place_held_block(held,floor_hit,BLOCK_STONE);
+    assert(held->count==1 && !flat_get_block(8,80,8));
+    g_passive_mobs[0].active = 0;
+    memset(g_drops,0,sizeof(g_drops));
+    flat_set_block_raw(8,80,8,0);
+    flat_set_block_raw(8,81,8,BLOCK_STONE);
+    FlatRayHit cell = {.hit=1,.bx=8,.by=80,.bz=8,.face=1};
+    for (int top=0; top<2; ++top) {
+        *held = make_stack(BLOCK_SLAB,2,3);
+        place_held_block(held,top ? ceiling : floor_hit,BLOCK_STONE);
+        assert(flat_get_meta(8,80,8) == (3 | (top << 3)) && held->count == 1);
+        cell.face = !top;
+        place_held_block(held,cell,BLOCK_SLAB);
+        assert(flat_get_block(8,80,8) == BLOCK_DOUBLE_SLAB && flat_get_meta(8,80,8) == 3 && stack_empty(held));
+        flat_set_block_raw(8,80,8,0);
+    }
+    *held = make_stack(BLOCK_WOOD_STAIRS,4,0);
+    const int stairs[] = {2,1,3,0};
+    for (int i=0; i<4; ++i) {
+        g_player_yaw = i * 90;
+        place_held_block(held,ceiling,BLOCK_STONE);
+        assert(flat_get_meta(8,80,8) == (stairs[i] | 4));
+        flat_set_block_raw(8,80,8,0);
+    }
+    g_player_yaw = 0;
+    flat_set_block_raw(8,81,8,0);
+    int plants[] = {BLOCK_VINE,BLOCK_SNOW_LAYER,BLOCK_DEAD_BUSH,BLOCK_TALL_GRASS};
+    *held = make_stack(BLOCK_WOOL,4,14);
+    for (int i=0; i<4; ++i) {
+        flat_set_block_raw(8,80,8,plants[i]);
+        place_held_block(held,cell,plants[i]);
+        assert(flat_get_block(8,80,8)==BLOCK_WOOL && flat_get_meta(8,80,8)==14);
+    }
+    assert(stack_empty(held));
+    flat_set_block_raw(8,80,8,0);
+    *held = make_stack(BLOCK_SAPLING,1,0);
+    place_held_block(held,floor_hit,BLOCK_STONE);
+    assert(held->count == 1 && !flat_get_block(8,80,8));
+    flat_set_block_raw(8,80,9,BLOCK_STONE);
+    flat_set_block_raw(8,79,9,BLOCK_STONE);
+    *held = make_stack(ITEM_BED,1,0);
+    place_held_block(held,floor_hit,BLOCK_STONE);
+    assert(!flat_get_block(8,80,8) && held->count == 1);
+    flat_set_block_raw(8,80,9,0);
+    place_held_block(held,floor_hit,BLOCK_STONE);
+    assert(flat_get_block(8,80,8)==BLOCK_BED && flat_get_block(8,80,9)==BLOCK_BED);
+    assert(flat_get_meta(8,80,9)==8 && stack_empty(held));
+    g_break_x=8; g_break_y=80; g_break_z=9;
+    break_target_block();
+    assert(!flat_get_block(8,80,8) && !flat_get_block(8,80,9));
+    assert(g_drops[0].active && g_drops[0].stack.id==ITEM_BED && !g_drops[1].active);
+    g_player_x = g_player_z = 8.5f;
+    g_player_y = 82.12f;
+    assert(!placement_obstructed(BLOCK_SLAB,0,8,80,8));
+    assert(placement_obstructed(BLOCK_SLAB,8,8,80,8));
+    assert(!placement_obstructed(BLOCK_REDSTONE_WIRE,0,8,80,8));
+    *held = make_stack(BLOCK_SLAB,2,1);
+    place_held_block(held,floor_hit,BLOCK_STONE);
+    cell.face = 1;
+    place_held_block(held,cell,BLOCK_SLAB);
+    assert(held->count == 1 && flat_get_block(8,80,8)==BLOCK_SLAB);
+    flat_set_block_raw(8,80,8,0);
+    flat_set_block_raw(8,79,8,BLOCK_WATER);
+    g_player_yaw = 0; g_player_pitch = 90;
+    *held = make_stack(BLOCK_LILY_PAD,1,0);
+    ingame_right_click();
+    assert(flat_get_block(8,80,8) == BLOCK_LILY_PAD && stack_empty(held));
+    printf("Placement checks passed for %d Creative block variants and Survival fixtures\n",
+           ARRAY_COUNT(g_creative_blocks_125));
+}
+
 int main(int argc, char **argv) {
     char dir[] = "/tmp/pex-gameplay-XXXXXX";
     assert(mkdtemp(dir) && !chdir(dir));
     g_opts.sound = 0;
+    if (argc == 2 && !strcmp(argv[1], "--place")) { test_block_placement(); return 0; }
     if (argc == 2 && !strcmp(argv[1], "--swim")) { test_swimming_and_chests(); return 0; }
     test_release_recipes();
     g_lang_list_loaded = 1;

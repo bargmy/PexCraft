@@ -4650,6 +4650,7 @@ static int block_drop_id(int block_id) {
         case BLOCK_PORTAL: case BLOCK_END_PORTAL: case BLOCK_END_PORTAL_FRAME:
         case BLOCK_MOB_SPAWNER: case BLOCK_CAKE: case BLOCK_VINE:
         case BLOCK_PISTON_EXTENSION: case BLOCK_PISTON_MOVING: return 0;
+        case BLOCK_BED: return ITEM_BED;
         case BLOCK_FARMLAND: return BLOCK_DIRT;
         case BLOCK_WEB: return ITEM_STRING;
         case BLOCK_LAPIS_ORE: return ITEM_DYE_POWDER;
@@ -5148,10 +5149,10 @@ static void flat_add_collision_box(FlatAABB *boxes, int *count, int max_boxes, c
     boxes[(*count)++] = b;
 }
 
-static void flat_block_add_collision_boxes(int id, int x, int y, int z, const FlatAABB *query, FlatAABB *boxes, int *count, int max_boxes) {
+static void flat_block_add_collision_boxes(int id, int x, int y, int z, int state, const FlatAABB *query, FlatAABB *boxes, int *count, int max_boxes) {
     if (id <= 0 || block_is_liquid(id) || id == BLOCK_WEB || id == BLOCK_LADDER) return;
     if (block_is_door_id(id)) {
-        int m = flat_get_meta(x, y, z);
+        int m = state;
         int lower_y = door_meta_is_upper(m) ? y - 1 : y;
         int lm = flat_get_meta(x, lower_y, z);
         int dir = door_collision_state_from_meta(lm);
@@ -5162,8 +5163,12 @@ static void flat_block_add_collision_boxes(int id, int x, int y, int z, const Fl
         else flat_add_collision_box(boxes, count, max_boxes, query, x, y, z, x + t, y + 1.0f, z + 1.0f);
         return;
     }
+    if (id == BLOCK_REDSTONE_REPEATER_OFF || id == BLOCK_REDSTONE_REPEATER_ON) {
+        flat_add_collision_box(boxes,count,max_boxes,query,x,y,z,x+1,y+0.125f,z+1);
+        return;
+    }
     if (id == BLOCK_SLAB) {
-        int top=(flat_get_meta(x,y,z)&8)!=0;
+        int top=(state&8)!=0;
         flat_add_collision_box(boxes,count,max_boxes,query,x,top?y+0.5f:(float)y,z,x+1.0f,top?y+1.0f:y+0.5f,z+1.0f);
         return;
     }
@@ -5171,10 +5176,10 @@ static void flat_block_add_collision_boxes(int id, int x, int y, int z, const Fl
     if(id==BLOCK_BED){flat_add_collision_box(boxes,count,max_boxes,query,x,y,z,x+1.0f,y+0.5625f,z+1.0f);return;}
     if(id==BLOCK_SOUL_SAND){flat_add_collision_box(boxes,count,max_boxes,query,x,y,z,x+1.0f,y+0.875f,z+1.0f);return;}
     if(id==BLOCK_ENCHANTMENT_TABLE){flat_add_collision_box(boxes,count,max_boxes,query,x,y,z,x+1.0f,y+0.75f,z+1.0f);return;}
-    if(id==BLOCK_CAKE){int bites=flat_get_meta(x,y,z)&7;if(bites>6)bites=6;float x0=x+(1.0f+(float)bites*2.0f)/16.0f;flat_add_collision_box(boxes,count,max_boxes,query,x0,y,z+0.0625f,x+0.9375f,y+0.5f,z+0.9375f);return;}
+    if(id==BLOCK_CAKE){int bites=state&7;if(bites>6)bites=6;float x0=x+(1.0f+(float)bites*2.0f)/16.0f;flat_add_collision_box(boxes,count,max_boxes,query,x0,y,z+0.0625f,x+0.9375f,y+0.5f,z+0.9375f);return;}
     if(id==BLOCK_BREWING_STAND){flat_add_collision_box(boxes,count,max_boxes,query,x+0.4375f,y,z+0.4375f,x+0.5625f,y+0.875f,z+0.5625f);flat_add_collision_box(boxes,count,max_boxes,query,x,y,z,x+1.0f,y+0.125f,z+1.0f);return;}
     if (id == BLOCK_SNOW_LAYER) {
-        int raw_meta=flat_get_meta(x,y,z),meta=raw_meta&7;
+        int raw_meta=state,meta=raw_meta&7;
         float h=(raw_meta==15)?1.0f/16.0f:(float)meta/8.0f;
         if(h>0.0f)flat_add_collision_box(boxes,count,max_boxes,query,x,y,z,x+1.0f,y+h,z+1.0f);
         return;
@@ -5182,7 +5187,7 @@ static void flat_block_add_collision_boxes(int id, int x, int y, int z, const Fl
     if (id == BLOCK_CHEST) { flat_add_collision_box(boxes, count, max_boxes, query, x, y, z, x + 1, y + 1, z + 1); return; }
     if (id == BLOCK_CACTUS) { flat_add_collision_box(boxes, count, max_boxes, query, x + 1.0f/16.0f, y, z + 1.0f/16.0f, x + 15.0f/16.0f, y + 1.0f, z + 15.0f/16.0f); return; }
     if (id == BLOCK_WOOD_STAIRS || id == BLOCK_COBBLE_STAIRS || id == BLOCK_BRICK_STAIRS || id == BLOCK_STONE_BRICK_STAIRS || id == BLOCK_NETHER_BRICK_STAIRS) {
-        int meta=flat_get_meta(x,y,z),dir=meta&3,upside=(meta&4)!=0;
+        int meta=state,dir=meta&3,upside=(meta&4)!=0;
         float b0=upside?y+0.5f:(float)y,b1=upside?y+1.0f:y+0.5f;
         float p0=upside?(float)y:y+0.5f,p1=upside?y+0.5f:y+1.0f;
         flat_add_collision_box(boxes,count,max_boxes,query,x,b0,z,x+1.0f,b1,z+1.0f);
@@ -5200,7 +5205,7 @@ static void flat_block_add_collision_boxes(int id, int x, int y, int z, const Fl
         if(flat_block_is_solid(flat_get_block(x,y,z+1))||flat_get_block(x,y,z+1)==BLOCK_FENCE||flat_get_block(x,y,z+1)==BLOCK_NETHER_BRICK_FENCE)flat_add_collision_box(boxes,count,max_boxes,query,x+0.375f,y,z+0.5f,x+0.625f,y+1.5f,z+1.0f);
         return;
     }
-    if(id==BLOCK_FENCE_GATE){int meta=flat_get_meta(x,y,z);if(meta&4)return;if((meta&3)==0||(meta&3)==2)flat_add_collision_box(boxes,count,max_boxes,query,x,y,z+0.375f,x+1.0f,y+1.5f,z+0.625f);else flat_add_collision_box(boxes,count,max_boxes,query,x+0.375f,y,z,x+0.625f,y+1.5f,z+1.0f);return;}
+    if(id==BLOCK_FENCE_GATE){int meta=state;if(meta&4)return;if((meta&3)==0||(meta&3)==2)flat_add_collision_box(boxes,count,max_boxes,query,x,y,z+0.375f,x+1.0f,y+1.5f,z+0.625f);else flat_add_collision_box(boxes,count,max_boxes,query,x+0.375f,y,z,x+0.625f,y+1.5f,z+1.0f);return;}
     if(id==BLOCK_GLASS_PANE||id==BLOCK_IRON_BARS){
         flat_add_collision_box(boxes,count,max_boxes,query,x+0.4375f,y,z+0.4375f,x+0.5625f,y+1.0f,z+0.5625f);
         if(flat_block_occludes_for_support(flat_get_block(x-1,y,z))||flat_get_block(x-1,y,z)==id)flat_add_collision_box(boxes,count,max_boxes,query,x,y,z+0.4375f,x+0.5f,y+1.0f,z+0.5625f);
@@ -5211,7 +5216,7 @@ static void flat_block_add_collision_boxes(int id, int x, int y, int z, const Fl
     }
     if(id==BLOCK_LILY_PAD){flat_add_collision_box(boxes,count,max_boxes,query,x,y,z,x+1.0f,y+0.0625f,z+1.0f);return;}
     if(id==BLOCK_END_PORTAL_FRAME){flat_add_collision_box(boxes,count,max_boxes,query,x,y,z,x+1.0f,y+13.0f/16.0f,z+1.0f);return;}
-    if(id==BLOCK_TRAPDOOR){int meta=flat_get_meta(x,y,z);const float t=3.0f/16.0f;if(meta&4){if((meta&3)==0)flat_add_collision_box(boxes,count,max_boxes,query,x,y,z+1.0f-t,x+1.0f,y+1.0f,z+1.0f);else if((meta&3)==1)flat_add_collision_box(boxes,count,max_boxes,query,x,y,z,x+1.0f,y+1.0f,z+t);else if((meta&3)==2)flat_add_collision_box(boxes,count,max_boxes,query,x+1.0f-t,y,z,x+1.0f,y+1.0f,z+1.0f);else flat_add_collision_box(boxes,count,max_boxes,query,x,y,z,x+t,y+1.0f,z+1.0f);}else{float y0=(meta&8)?y+1.0f-t:(float)y;flat_add_collision_box(boxes,count,max_boxes,query,x,y0,z,x+1.0f,y0+t,z+1.0f);}return;}
+    if(id==BLOCK_TRAPDOOR){int meta=state;const float t=3.0f/16.0f;if(meta&4){if((meta&3)==0)flat_add_collision_box(boxes,count,max_boxes,query,x,y,z+1.0f-t,x+1.0f,y+1.0f,z+1.0f);else if((meta&3)==1)flat_add_collision_box(boxes,count,max_boxes,query,x,y,z,x+1.0f,y+1.0f,z+t);else if((meta&3)==2)flat_add_collision_box(boxes,count,max_boxes,query,x+1.0f-t,y,z,x+1.0f,y+1.0f,z+1.0f);else flat_add_collision_box(boxes,count,max_boxes,query,x,y,z,x+t,y+1.0f,z+1.0f);}else{float y0=(meta&8)?y+1.0f-t:(float)y;flat_add_collision_box(boxes,count,max_boxes,query,x,y0,z,x+1.0f,y0+t,z+1.0f);}return;}
     if(id==BLOCK_CAULDRON){flat_add_collision_box(boxes,count,max_boxes,query,x,y,z,x+1.0f,y+0.3125f,z+1.0f);flat_add_collision_box(boxes,count,max_boxes,query,x,y,z,x+0.125f,y+1.0f,z+1.0f);flat_add_collision_box(boxes,count,max_boxes,query,x+0.875f,y,z,x+1.0f,y+1.0f,z+1.0f);flat_add_collision_box(boxes,count,max_boxes,query,x,y,z,x+1.0f,y+1.0f,z+0.125f);flat_add_collision_box(boxes,count,max_boxes,query,x,y,z+0.875f,x+1.0f,y+1.0f,z+1.0f);return;}
     if (flat_block_is_solid(id)) flat_add_collision_box(boxes, count, max_boxes, query, x, y, z, x + 1.0f, y + 1.0f, z + 1.0f);
 }
@@ -5227,7 +5232,8 @@ static int flat_get_collision_boxes(const FlatAABB *query, FlatAABB *boxes, int 
     for (int x = x0; x < x1; ++x) {
         for (int z = z0; z < z1; ++z) {
             for (int y = y0 - 1; y < y1; ++y) {
-                flat_block_add_collision_boxes(flat_get_block(x, y, z), x, y, z, query, boxes, &count, max_boxes);
+                int id = flat_get_block(x,y,z);
+                if (id) flat_block_add_collision_boxes(id,x,y,z,flat_get_meta(x,y,z),query,boxes,&count,max_boxes);
             }
         }
     }
@@ -6715,7 +6721,7 @@ static void door_break_at(int x, int y, int z, int drop_item) {
 static int place_door_from_item(int item_id, int x, int y, int z) {
     int block_id = (item_id == ITEM_DOOR_IRON) ? BLOCK_IRON_DOOR : BLOCK_WOOD_DOOR;
     if (y < FLAT_WORLD_Y_MIN || y + 1 > FLAT_WORLD_Y_MAX) return 0;
-    if (flat_get_block(x, y - 1, z) == 0 || block_is_liquid(flat_get_block(x, y - 1, z))) return 0;
+    if (!block_is_normal_cube_125(flat_get_block(x, y - 1, z))) return 0;
     if (flat_get_block(x, y, z) != 0 || flat_get_block(x, y + 1, z) != 0) return 0;
     if (flat_block_intersects_player(x, y, z) || flat_block_intersects_player(x, y + 1, z)) return 0;
     int dir = door_direction_from_yaw();
@@ -6752,37 +6758,34 @@ static int block_is_torch_id(int id) {
     return id == BLOCK_TORCH || id == BLOCK_REDSTONE_TORCH_OFF || id == BLOCK_REDSTONE_TORCH_ON;
 }
 
-static int torch_can_stay_with_meta(int x, int y, int z, int meta) {
-    meta &= 7;
-    if (meta == 1) return flat_block_occludes_for_support(flat_get_block(x - 1, y, z));
-    if (meta == 2) return flat_block_occludes_for_support(flat_get_block(x + 1, y, z));
-    if (meta == 3) return flat_block_occludes_for_support(flat_get_block(x, y, z - 1));
-    if (meta == 4) return flat_block_occludes_for_support(flat_get_block(x, y, z + 1));
-    return flat_block_occludes_for_support(flat_get_block(x, y - 1, z));
+static int placement_stairs(int id) {
+    return id == BLOCK_WOOD_STAIRS || id == BLOCK_COBBLE_STAIRS || id == BLOCK_BRICK_STAIRS ||
+           id == BLOCK_STONE_BRICK_STAIRS || id == BLOCK_NETHER_BRICK_STAIRS;
 }
 
-static int torch_can_place_at(int x, int y, int z) {
-    return flat_block_occludes_for_support(flat_get_block(x - 1, y, z)) ||
-           flat_block_occludes_for_support(flat_get_block(x + 1, y, z)) ||
-           flat_block_occludes_for_support(flat_get_block(x, y, z - 1)) ||
-           flat_block_occludes_for_support(flat_get_block(x, y, z + 1)) ||
-           flat_block_occludes_for_support(flat_get_block(x, y - 1, z));
+static int torch_can_stay_with_meta(int x, int y, int z, int meta) {
+    switch (meta & 7) {
+        case 1: return block_is_normal_cube_125(flat_get_block(x-1,y,z));
+        case 2: return block_is_normal_cube_125(flat_get_block(x+1,y,z));
+        case 3: return block_is_normal_cube_125(flat_get_block(x,y,z-1));
+        case 4: return block_is_normal_cube_125(flat_get_block(x,y,z+1));
+        default: {
+            int id = flat_get_block(x,y-1,z);
+            return block_is_normal_cube_125(id) || id == BLOCK_FENCE || id == BLOCK_NETHER_BRICK_FENCE ||
+                   id == BLOCK_GLASS || (placement_stairs(id) && (flat_get_meta(x,y-1,z) & 4));
+        }
+    }
 }
 
 static int torch_meta_from_placement_face(int x, int y, int z, int face) {
-    int meta = 0;
-    if (face == 1 && flat_block_occludes_for_support(flat_get_block(x, y - 1, z))) meta = 5;
-    if (face == 2 && flat_block_occludes_for_support(flat_get_block(x, y, z + 1))) meta = 4;
-    if (face == 3 && flat_block_occludes_for_support(flat_get_block(x, y, z - 1))) meta = 3;
-    if (face == 4 && flat_block_occludes_for_support(flat_get_block(x + 1, y, z))) meta = 2;
-    if (face == 5 && flat_block_occludes_for_support(flat_get_block(x - 1, y, z))) meta = 1;
-    if (meta != 0) return meta;
-    if (flat_block_occludes_for_support(flat_get_block(x - 1, y, z))) return 1;
-    if (flat_block_occludes_for_support(flat_get_block(x + 1, y, z))) return 2;
-    if (flat_block_occludes_for_support(flat_get_block(x, y, z - 1))) return 3;
-    if (flat_block_occludes_for_support(flat_get_block(x, y, z + 1))) return 4;
-    if (flat_block_occludes_for_support(flat_get_block(x, y - 1, z))) return 5;
+    int preferred = 6 - face;
+    if (face >= 1 && face <= 5 && torch_can_stay_with_meta(x,y,z,preferred)) return preferred;
+    for (int m = 1; m <= 5; ++m) if (torch_can_stay_with_meta(x,y,z,m)) return m;
     return 0;
+}
+
+static int torch_can_place_at(int x, int y, int z) {
+    return torch_meta_from_placement_face(x,y,z,1) != 0;
 }
 
 static int fire_fuel_125(int id) {
@@ -6847,10 +6850,10 @@ static int flat_block_occludes_for_support(int id) {
 }
 
 static int block_supports_attached_side(int x, int y, int z, int side_meta) {
-    if (side_meta == 1) return flat_block_occludes_for_support(flat_get_block(x - 1, y, z));
-    if (side_meta == 2) return flat_block_occludes_for_support(flat_get_block(x + 1, y, z));
-    if (side_meta == 3) return flat_block_occludes_for_support(flat_get_block(x, y, z - 1));
-    if (side_meta == 4) return flat_block_occludes_for_support(flat_get_block(x, y, z + 1));
+    if (side_meta == 1) return block_is_normal_cube_125(flat_get_block(x - 1, y, z));
+    if (side_meta == 2) return block_is_normal_cube_125(flat_get_block(x + 1, y, z));
+    if (side_meta == 3) return block_is_normal_cube_125(flat_get_block(x, y, z - 1));
+    if (side_meta == 4) return block_is_normal_cube_125(flat_get_block(x, y, z + 1));
     return 0;
 }
 
@@ -6872,7 +6875,7 @@ static int lever_meta_from_placement_face(int face) {
 
 static int lever_can_stay_with_meta(int x, int y, int z, int meta) {
     int side = meta & 7;
-    if (side == 5 || side == 6) return flat_block_occludes_for_support(flat_get_block(x, y - 1, z));
+    if (side == 5 || side == 6) return block_is_normal_cube_125(flat_get_block(x, y - 1, z));
     return block_supports_attached_side(x, y, z, side);
 }
 
@@ -7149,13 +7152,19 @@ static void update_buttons_and_plates(void) {
     }
 }
 
+/* Material.isSolid differs from both movement collision and fluid blocking. */
+static int placement_solid_material(int id) {
+    if (id == BLOCK_STONE_PRESSURE_PLATE || id == BLOCK_WOOD_PRESSURE_PLATE) return 1;
+    return block_material_blocks_liquid(id) && id != BLOCK_REEDS && id != BLOCK_LADDER &&
+           id != BLOCK_PORTAL && id != BLOCK_END_PORTAL &&
+           id != BLOCK_REDSTONE_REPEATER_OFF && id != BLOCK_REDSTONE_REPEATER_ON;
+}
+
 static int cactus_can_stay_at(int x, int y, int z) {
     int below = flat_get_block(x, y - 1, z);
     if (below != BLOCK_SAND && below != BLOCK_CACTUS) return 0;
-    if (flat_get_block(x + 1, y, z) != 0) return 0;
-    if (flat_get_block(x - 1, y, z) != 0) return 0;
-    if (flat_get_block(x, y, z + 1) != 0) return 0;
-    if (flat_get_block(x, y, z - 1) != 0) return 0;
+    if (placement_solid_material(flat_get_block(x+1,y,z)) || placement_solid_material(flat_get_block(x-1,y,z)) ||
+        placement_solid_material(flat_get_block(x,y,z+1)) || placement_solid_material(flat_get_block(x,y,z-1))) return 0;
     return 1;
 }
 
@@ -7179,7 +7188,8 @@ static void drop_block_no_particles(int x, int y, int z, int drop_ok) {
 
 static void unsupported_block_neighbor_cleanup(int x, int y, int z) {
     int above = flat_get_block(x, y + 1, z);
-    if (block_is_door_id(above) && door_meta_is_upper(flat_get_meta(x, y + 1, z))) {
+    if (block_is_door_id(above) && !door_meta_is_upper(flat_get_meta(x,y+1,z)) &&
+        !block_is_normal_cube_125(flat_get_block(x,y,z))) {
         door_break_at(x, y + 1, z, 1);
     }
 
@@ -7205,6 +7215,18 @@ static void unsupported_block_neighbor_cleanup(int x, int y, int z) {
             if (!fire_supported_125(nx,ny,nz)) flat_set_block(nx,ny,nz,0);
             continue;
         }
+        if (id == BLOCK_SIGN_POST && !placement_solid_material(flat_get_block(nx,ny-1,nz))) {
+            drop_block_no_particles(nx,ny,nz,1);
+            continue;
+        }
+        if (id == BLOCK_LILY_PAD && !block_is_water(flat_get_block(nx,ny-1,nz))) {
+            drop_block_no_particles(nx,ny,nz,1);
+            continue;
+        }
+        if (id == BLOCK_TRAPDOOR && !ladder_supported(nx,ny,nz,2+(flat_get_meta(nx,ny,nz)&3))) {
+            drop_block_no_particles(nx,ny,nz,1);
+            continue;
+        }
         if (id == BLOCK_TALL_GRASS || id == BLOCK_DEAD_BUSH ||
             id == BLOCK_SNOW_LAYER || id == BLOCK_CROPS || id == BLOCK_SAPLING ||
             id == BLOCK_PUMPKIN_STEM || id == BLOCK_MELON_STEM || id == BLOCK_NETHER_WART ||
@@ -7214,7 +7236,8 @@ static void unsupported_block_neighbor_cleanup(int x, int y, int z) {
             block_is_pressure_plate(id) || block_is_rail_id(id) || id == BLOCK_REDSTONE_WIRE) {
             int below = flat_get_block(nx, ny - 1, nz);
             int ok = below != 0 && !block_is_liquid(below);
-            if (block_is_rail_id(id)) ok = block_is_normal_cube_125(below);
+            if (block_is_rail_id(id) || id == BLOCK_REDSTONE_WIRE) ok = block_is_normal_cube_125(below);
+            if (block_is_pressure_plate(id)) ok = block_is_normal_cube_125(below) || below == BLOCK_FENCE;
             if (id == BLOCK_CROPS || id == BLOCK_PUMPKIN_STEM || id == BLOCK_MELON_STEM) ok = below == BLOCK_FARMLAND;
             if (id == BLOCK_NETHER_WART) ok = below == BLOCK_SOUL_SAND;
             if (id == BLOCK_REDSTONE_REPEATER_OFF || id == BLOCK_REDSTONE_REPEATER_ON) ok = block_is_normal_cube_125(below);
@@ -7233,10 +7256,10 @@ static void unsupported_block_neighbor_cleanup(int x, int y, int z) {
                 if (!ladder_supported(nx,ny,nz,m)) drop_block_no_particles(nx,ny,nz,1);
             } else if (id == BLOCK_WALL_SIGN) {
                 int ok = 0;
-                if (m == 2) ok = flat_block_occludes_for_support(flat_get_block(nx, ny, nz + 1));
-                else if (m == 3) ok = flat_block_occludes_for_support(flat_get_block(nx, ny, nz - 1));
-                else if (m == 4) ok = flat_block_occludes_for_support(flat_get_block(nx + 1, ny, nz));
-                else if (m == 5) ok = flat_block_occludes_for_support(flat_get_block(nx - 1, ny, nz));
+                if (m == 2) ok = placement_solid_material(flat_get_block(nx, ny, nz + 1));
+                else if (m == 3) ok = placement_solid_material(flat_get_block(nx, ny, nz - 1));
+                else if (m == 4) ok = placement_solid_material(flat_get_block(nx + 1, ny, nz));
+                else if (m == 5) ok = placement_solid_material(flat_get_block(nx - 1, ny, nz));
                 if (!ok) drop_block_no_particles(nx, ny, nz, 1);
             } else if (id == BLOCK_LEVER) {
                 if (!lever_can_stay_with_meta(nx, ny, nz, m)) drop_block_no_particles(nx, ny, nz, 1);
@@ -7361,6 +7384,17 @@ static void wear_mining_tool(ItemStack *held, int id) {
         damage_held_item(held, 1);
 }
 
+static const int bed_dx[4] = {0,-1,0,1};
+static const int bed_dz[4] = {1,0,-1,0};
+
+static void remove_other_bed_half(int x, int y, int z, int meta) {
+    int dir = meta & 3, step = (meta & 8) ? -1 : 1;
+    x += step * bed_dx[dir];
+    z += step * bed_dz[dir];
+    if (flat_get_block(x,y,z) == BLOCK_BED && (flat_get_meta(x,y,z) & 11) == ((meta ^ 8) & 11))
+        flat_set_block(x,y,z,0);
+}
+
 static void break_target_block(void) {
     int id = flat_get_block(g_break_x, g_break_y, g_break_z);
     int break_meta = flat_get_meta(g_break_x, g_break_y, g_break_z);
@@ -7408,6 +7442,7 @@ static void break_target_block(void) {
     } else if (id == BLOCK_FURNACE || id == BLOCK_FURNACE_LIT) {
         furnace_drop_contents(g_break_x, g_break_y, g_break_z);
     }
+    if (id == BLOCK_BED) remove_other_bed_half(g_break_x,g_break_y,g_break_z,break_meta);
     if (!player_is_creative() && id == BLOCK_ICE) {
         int below = flat_get_block(g_break_x, g_break_y - 1, g_break_z);
         if (flat_block_is_solid(below) || block_is_liquid(below)) {
@@ -7535,7 +7570,7 @@ static void world_left_mouse_released(void) { reset_breaking_state(); g_block_hi
 
 static int item_is_placeable_block_id(int id) {
     if (id <= 0 || (id == BLOCK_BEDROCK && !player_is_creative())) return 0;
-    if (id == BLOCK_END_PORTAL_FRAME || id == ITEM_CAKE || id == ITEM_REDSTONE_REPEATER ||
+    if (id == ITEM_BED || id == BLOCK_END_PORTAL_FRAME || id == ITEM_CAKE || id == ITEM_REDSTONE_REPEATER ||
         id == ITEM_PUMPKIN_SEEDS || id == ITEM_MELON_SEEDS || id == ITEM_NETHER_WART ||
         id == ITEM_BREWING_STAND || id == ITEM_CAULDRON) return 1;
     if (id == ITEM_DOOR_WOOD || id == ITEM_DOOR_IRON || id == ITEM_REED || id == ITEM_SIGN ||
@@ -9690,6 +9725,214 @@ static int fill_water_bottle(ItemStack *held) {
     return 1;
 }
 
+static int placement_replaces_target(int id) {
+    return id == BLOCK_SNOW_LAYER || id == BLOCK_TALL_GRASS || id == BLOCK_DEAD_BUSH || id == BLOCK_VINE;
+}
+
+/* Check the proposed state without mutating the world or starting updates. */
+static int placement_obstructed(int id, int meta, int x, int y, int z) {
+    FlatAABB region = {x,y,z,x+1,y+1.5f,z+1}, boxes[6];
+    int count = 0;
+    flat_block_add_collision_boxes(id,x,y,z,meta,&region,boxes,&count,6);
+    if (!count) return 0;
+    FlatAABB player = {g_player_x-.3f,g_player_y-1.619f,g_player_z-.3f,
+                       g_player_x+.3f,g_player_y+.179f,g_player_z+.3f};
+    for (int i=0; i<count; ++i) if (flat_aabb_intersects_aabb(&player,&boxes[i])) return 1;
+    for (int j=0; j<MAX_PASSIVE_MOBS; ++j) {
+        const PassiveMob *m = &g_passive_mobs[j];
+        if (!m->active || m->death_time > 0) continue;
+        float r = m->width * .5f;
+        FlatAABB mob = {m->x-r,m->y,m->z-r,m->x+r,m->y+m->height,m->z+r};
+        for (int i=0; i<count; ++i) if (flat_aabb_intersects_aabb(&mob,&boxes[i])) return 1;
+    }
+    return 0;
+}
+
+static int placement_metadata(int id, int damage, int face, int x, int y, int z, int dir) {
+    if (placement_stairs(id)) return stair_direction_from_yaw() | (face == 0 ? 4 : 0);
+    switch (id) {
+        case BLOCK_SLAB: return (damage & 7) | (face == 0 ? 8 : 0);
+        case BLOCK_DOUBLE_SLAB: return damage & 7;
+        case BLOCK_LEAVES: return (damage & 3) | 4;
+        case BLOCK_WOOL: case BLOCK_STONE_BRICK: case BLOCK_SANDSTONE: case BLOCK_PLANKS:
+        case BLOCK_LOG: case BLOCK_SAPLING: case BLOCK_TALL_GRASS: return damage & 15;
+        case BLOCK_PISTON: case BLOCK_STICKY_PISTON:
+            if (fabsf(g_player_x-x) < 2 && fabsf(g_player_z-z) < 2) {
+                float eye = g_player_y + .2f;
+                if (eye-y > 2) return 1;
+                if (y > eye) return 0;
+            }
+            return furnace_facing_from_yaw();
+        case BLOCK_DISPENSER: return furnace_facing_from_yaw();
+        case BLOCK_END_PORTAL_FRAME: case BLOCK_PUMPKIN: case BLOCK_JACK_O_LANTERN:
+        case BLOCK_REDSTONE_REPEATER_OFF: return dir ^ 2;
+        case BLOCK_BED: case BLOCK_FENCE_GATE: return dir;
+        case BLOCK_TRAPDOOR: return face - 2;
+        case BLOCK_WALL_SIGN: return face;
+        case BLOCK_SIGN_POST: return (int)floorf((g_player_yaw+180.f)/22.5f+.5f) & 15;
+        case BLOCK_STONE_BUTTON: return side_meta_from_placement_face(face);
+        case BLOCK_LEVER: return lever_meta_from_placement_face(face);
+        case BLOCK_VINE: {
+            static const int sides[] = {0,0,1,4,8,2};
+            return sides[face];
+        }
+        default: return 0;
+    }
+}
+
+static int placement_supported(int id, int x, int y, int z, int below, int face) {
+    switch (id) {
+        case BLOCK_SAPLING: case BLOCK_TALL_GRASS: case BLOCK_RED_ROSE: case BLOCK_YELLOW_FLOWER:
+            return below == BLOCK_GRASS || below == BLOCK_DIRT || below == BLOCK_FARMLAND;
+        case BLOCK_DEAD_BUSH: return below == BLOCK_SAND;
+        case BLOCK_RED_MUSHROOM: case BLOCK_BROWN_MUSHROOM:
+            return below == BLOCK_MYCELIUM || (block_is_normal_cube_125(below) && flat_combined_light(x,y,z) < 13);
+        case BLOCK_LILY_PAD: return block_is_water(below) && !flat_get_level(x,y-1,z);
+        case BLOCK_SNOW_LAYER: return flat_snow_layer_can_stay_at(x,y,z);
+        case BLOCK_PUMPKIN: case BLOCK_JACK_O_LANTERN: case BLOCK_REDSTONE_WIRE:
+            return block_is_normal_cube_125(below);
+        case BLOCK_STONE_PRESSURE_PLATE: case BLOCK_WOOD_PRESSURE_PLATE:
+            return block_is_normal_cube_125(below) || below == BLOCK_FENCE;
+        case BLOCK_VINE:
+            if (face == 1) return block_is_normal_cube_125(flat_get_block(x,y+1,z));
+            return face >= 2 && ladder_supported(x,y,z,face);
+        default: return 1;
+    }
+}
+
+static void place_held_block(ItemStack *held, FlatRayHit hit, int target_id) {
+    if (hit.face < 0 || hit.face > 5 || stack_empty(held)) return;
+    int px = hit.bx, py = hit.by, pz = hit.bz;
+    int merge = 0;
+    if (held->id == BLOCK_SLAB && target_id == BLOCK_SLAB) {
+        int state = flat_get_meta(px,py,pz);
+        merge = (state & 7) == held->damage && hit.face == ((state & 8) ? 0 : 1);
+    }
+    int door = held->id == ITEM_DOOR_WOOD || held->id == ITEM_DOOR_IRON;
+    if ((door || held->id == ITEM_BED) && hit.face != 1) return;
+    if (held->id == ITEM_SIGN && (hit.face == 0 || !placement_solid_material(target_id))) return;
+    if (held->id == ITEM_BED || door || held->id == ITEM_SIGN || !placement_replaces_target(target_id)) {
+        if (!merge) hit_adjacent_cell(&hit,&px,&py,&pz);
+    } else if (target_id == BLOCK_SNOW_LAYER) hit.face = 1;
+
+    if (py > FLAT_WORLD_Y_MAX) {
+        hud_add_chat("Height limit for building reached.");
+        return;
+    }
+    if (py < FLAT_WORLD_Y_MIN ||
+        px < g_flat_world_origin_x || px >= g_flat_world_origin_x + FLAT_WORLD_SIZE ||
+        pz < g_flat_world_origin_z || pz >= g_flat_world_origin_z + FLAT_WORLD_SIZE) return;
+
+    if (door) {
+        int door_item_id = held->id;
+        if (!place_door_from_item(door_item_id, px, py, pz)) return;
+        redstone_update_near(px, py, pz);
+        if (g_mp_connected) {
+            pex_net_send_player_action(PEX_ACTION_PLACE, px, py, pz, hit.face, held->id);
+            pex_net_send_block_action(PEX_BLOCK_PLACE, px, py, pz, hit.face, held->id);
+        }
+        if (!player_is_creative() && --held->count <= 0) stack_clear(held);
+        if (!g_mp_connected) g_save_dirty = 1;
+        {
+            PexBlockStepSound125 sound = pex_block_step_sound_125(door_item_id == ITEM_DOOR_IRON ? BLOCK_IRON_DOOR : BLOCK_WOOD_DOOR);
+            pex_sound_play_at(sound.place_key, (float)px + 0.5f, (float)py + 0.5f, (float)pz + 0.5f,
+                              (sound.volume + 1.0f) * 0.5f, sound.pitch * 0.8f);
+        }
+        pex_stats_add_used(door_item_id, 1);
+        restart_hand_swing();
+        return;
+    }
+
+    int placed_item_id = held->id;
+    int placed_item_damage = held->damage;
+    int place_id = held->id;
+    if (place_id == ITEM_BED) place_id = BLOCK_BED;
+    if (place_id == ITEM_REED) place_id = BLOCK_REEDS;
+    if (place_id == ITEM_REDSTONE) place_id = BLOCK_REDSTONE_WIRE;
+    if (place_id == ITEM_SEEDS) place_id = BLOCK_CROPS;
+    if (place_id == ITEM_PUMPKIN_SEEDS) place_id = BLOCK_PUMPKIN_STEM;
+    if (place_id == ITEM_MELON_SEEDS) place_id = BLOCK_MELON_STEM;
+    if (place_id == ITEM_NETHER_WART) place_id = BLOCK_NETHER_WART;
+    if (place_id == ITEM_CAKE) place_id = BLOCK_CAKE;
+    if (place_id == ITEM_REDSTONE_REPEATER) place_id = BLOCK_REDSTONE_REPEATER_OFF;
+    if (place_id == ITEM_BREWING_STAND) place_id = BLOCK_BREWING_STAND;
+    if (place_id == ITEM_CAULDRON) place_id = BLOCK_CAULDRON;
+    if (place_id == ITEM_SIGN) place_id = (hit.face == 1) ? BLOCK_SIGN_POST : BLOCK_WALL_SIGN;
+
+    if (py == 255 && placement_solid_material(place_id)) return;
+    int place_existing = flat_get_block(px, py, pz);
+    if (place_id == BLOCK_SLAB && place_existing == BLOCK_SLAB &&
+        (flat_get_meta(px,py,pz) & 7) == placed_item_damage) place_id = BLOCK_DOUBLE_SLAB;
+    else if (place_existing && !block_is_liquid(place_existing) && place_existing != BLOCK_FIRE &&
+             !placement_replaces_target(place_existing)) return;
+    int dir = (int)floorf(g_player_yaw / 90.0f + 0.5f) & 3;
+    int meta = placement_metadata(place_id,placed_item_damage,hit.face,px,py,pz,dir);
+    if (placement_obstructed(place_id,meta,px,py,pz)) return;
+    if (place_id == BLOCK_BED) {
+        int hx = px + bed_dx[dir], hz = pz + bed_dz[dir];
+        if (place_existing || !flat_in_bounds(hx,py,hz) || flat_get_block(hx,py,hz) ||
+            !block_is_normal_cube_125(flat_get_block(px,py-1,pz)) ||
+            !block_is_normal_cube_125(flat_get_block(hx,py-1,hz)) ||
+            placement_obstructed(BLOCK_BED,dir|8,hx,py,hz)) return;
+    }
+    if (block_is_rail_id(place_id) && !block_is_normal_cube_125(flat_get_block(px, py - 1, pz))) return;
+    if (place_id == BLOCK_CHEST && !chest_can_place_at(px, py, pz)) return;
+    int ladder_face = 0;
+    if (place_id == BLOCK_LADDER && !(ladder_face = ladder_orientation(px,py,pz,hit.face))) return;
+    if (place_id == BLOCK_WALL_SIGN && !ladder_can_attach_to_face(hit.face)) return;
+    if (block_is_torch_id(place_id) && !torch_can_place_at(px, py, pz)) return;
+    if (place_id == BLOCK_STONE_BUTTON && !block_supports_attached_side(px,py,pz,meta)) return;
+    if (place_id == BLOCK_LEVER && !lever_can_stay_with_meta(px,py,pz,meta)) return;
+
+    if (place_id == BLOCK_CACTUS && !cactus_can_stay_at(px, py, pz)) return;
+    if (place_id == BLOCK_REEDS && !reeds_can_stay_at(px, py, pz)) return;
+    int below = flat_get_block(px, py - 1, pz);
+    if (!placement_supported(place_id,px,py,pz,below,hit.face)) return;
+    if ((place_id == BLOCK_CROPS || place_id == BLOCK_PUMPKIN_STEM || place_id == BLOCK_MELON_STEM) &&
+        (hit.face != 1 || below != BLOCK_FARMLAND || place_existing)) return;
+    if (place_id == BLOCK_NETHER_WART && (hit.face != 1 || below != BLOCK_SOUL_SAND || place_existing)) return;
+    if ((place_id == BLOCK_CAKE || place_id == BLOCK_FENCE_GATE) && !placement_solid_material(below)) return;
+    if (place_id == BLOCK_REDSTONE_REPEATER_OFF && !block_is_normal_cube_125(below)) return;
+    if (place_id == BLOCK_TRAPDOOR && !ladder_supported(px,py,pz,hit.face)) return;
+
+    if (!g_mp_connected) flat_begin_persistent_edit();
+    flat_set_block(px, py, pz, place_id);
+    if (place_id == BLOCK_MOB_SPAWNER) passive_mob_spawner_note_tile_125(px, py, pz);
+    if (place_id == BLOCK_CHEST) chest_on_block_placed(px, py, pz);
+    if (place_id == BLOCK_FURNACE || place_id == BLOCK_FURNACE_LIT) {
+        furnace_on_block_placed(px, py, pz);
+        flat_set_meta_raw(px, py, pz, furnace_facing_from_yaw());
+    }
+    if (place_id == BLOCK_LADDER) meta = ladder_face;
+    if (block_is_torch_id(place_id)) meta = torch_meta_from_placement_face(px,py,pz,hit.face);
+    if (!block_is_rail_id(place_id) && place_id != BLOCK_CHEST && place_id != BLOCK_FURNACE &&
+        place_id != BLOCK_FURNACE_LIT) flat_set_meta_raw(px,py,pz,meta);
+    if (place_id == BLOCK_BED) {
+        int hx = px + bed_dx[dir], hz = pz + bed_dz[dir];
+        flat_set_block(hx,py,hz,BLOCK_BED);
+        flat_set_meta_raw(hx,py,hz,dir | 8);
+    }
+    if (!g_mp_connected) flat_end_persistent_edit();
+    if (place_id == BLOCK_REDSTONE_WIRE || place_id == BLOCK_STONE_BUTTON || place_id == BLOCK_LEVER ||
+        place_id == BLOCK_REDSTONE_TORCH_OFF || place_id == BLOCK_REDSTONE_TORCH_ON ||
+        block_is_pressure_plate(place_id) || block_is_door_id(place_id)) {
+        redstone_update_near(px, py, pz);
+    }
+    if (g_mp_connected) {
+        pex_net_send_player_action(PEX_ACTION_PLACE, px, py, pz, hit.face, place_id);
+        pex_net_send_block_action(PEX_BLOCK_PLACE, px, py, pz, hit.face, place_id);
+    }
+    if (!player_is_creative() && --held->count <= 0) stack_clear(held);
+    if (!g_mp_connected) g_save_dirty = 1;
+    pex_stats_add_used(placed_item_id, 1);
+    {
+        PexBlockStepSound125 sound = pex_block_step_sound_125(place_id);
+        pex_sound_play_at(sound.place_key, (float)px + 0.5f, (float)py + 0.5f, (float)pz + 0.5f,
+                          (sound.volume + 1.0f) * 0.5f, sound.pitch * 0.8f);
+    }
+    restart_hand_swing();
+}
+
 static void ingame_right_click_impl(int *clicked_block) {
     if (g_screen != SCREEN_INGAME || player_is_using_item_125()) return;
     /* Fresh presses always try use. Only the held-button loop waits. */
@@ -9705,6 +9948,16 @@ static void ingame_right_click_impl(int *clicked_block) {
 
     FlatRayHit hit = flat_raycast();
     ItemStack *held = &g_inventory[g_selected_hotbar_slot];
+    if (!stack_empty(held) && held->id == BLOCK_LILY_PAD) {
+        int x,y,z;
+        if (flat_raycast_liquid_source(&x,&y,&z) && block_is_water(flat_get_block(x,y,z)) &&
+            !flat_get_block(x,y+1,z)) {
+            *clicked_block = 1;
+            FlatRayHit water = {.hit=1,.bx=x,.by=y,.bz=z,.face=1};
+            place_held_block(held,water,flat_get_block(x,y,z));
+        }
+        return;
+    }
     if (!hit.hit) {
         if (fill_water_bottle(held)) return;
         if (g_mp_connected) pex_net_send_use_item_air();
@@ -9798,137 +10051,7 @@ static void ingame_right_click_impl(int *clicked_block) {
         return;
     }
 
-    int px = hit.bx;
-    int py = hit.by;
-    int pz = hit.bz;
-
-    /* Beta ItemBlock: clicking a snow layer replaces the layer instead of
-       placing against a fake full cube. */
-    if (target_id != BLOCK_SNOW_LAYER) {
-        if (hit.face == 0) py--;
-        else if (hit.face == 1) py++;
-        else if (hit.face == 2) pz--;
-        else if (hit.face == 3) pz++;
-        else if (hit.face == 4) px--;
-        else if (hit.face == 5) px++;
-    }
-
-    if (py > FLAT_WORLD_Y_MAX) {
-        hud_add_chat("Height limit for building is 256 blocks.");
-        return;
-    }
-    if (py < FLAT_WORLD_Y_MIN ||
-        px < g_flat_world_origin_x || px >= g_flat_world_origin_x + FLAT_WORLD_SIZE ||
-        pz < g_flat_world_origin_z || pz >= g_flat_world_origin_z + FLAT_WORLD_SIZE) return;
-
-    if (held->id == ITEM_DOOR_WOOD || held->id == ITEM_DOOR_IRON) {
-        int door_item_id = held->id;
-        if (!place_door_from_item(door_item_id, px, py, pz)) return;
-        redstone_update_near(px, py, pz);
-        if (g_mp_connected) {
-            pex_net_send_player_action(PEX_ACTION_PLACE, px, py, pz, hit.face, held->id);
-            pex_net_send_block_action(PEX_BLOCK_PLACE, px, py, pz, hit.face, held->id);
-        }
-        if (!player_is_creative() && --held->count <= 0) stack_clear(held);
-        if (!g_mp_connected) g_save_dirty = 1;
-        {
-            PexBlockStepSound125 sound = pex_block_step_sound_125(door_item_id == ITEM_DOOR_IRON ? BLOCK_IRON_DOOR : BLOCK_WOOD_DOOR);
-            pex_sound_play_at(sound.place_key, (float)px + 0.5f, (float)py + 0.5f, (float)pz + 0.5f,
-                              (sound.volume + 1.0f) * 0.5f, sound.pitch * 0.8f);
-        }
-        pex_stats_add_used(door_item_id, 1);
-        restart_hand_swing();
-        return;
-    }
-
-    int placed_item_id = held->id;
-    int placed_item_damage = held->damage;
-    int place_id = held->id;
-    if (place_id == ITEM_REED) place_id = BLOCK_REEDS;
-    if (place_id == ITEM_REDSTONE) place_id = BLOCK_REDSTONE_WIRE;
-    if (place_id == ITEM_SEEDS) place_id = BLOCK_CROPS;
-    if (place_id == ITEM_PUMPKIN_SEEDS) place_id = BLOCK_PUMPKIN_STEM;
-    if (place_id == ITEM_MELON_SEEDS) place_id = BLOCK_MELON_STEM;
-    if (place_id == ITEM_NETHER_WART) place_id = BLOCK_NETHER_WART;
-    if (place_id == ITEM_CAKE) place_id = BLOCK_CAKE;
-    if (place_id == ITEM_REDSTONE_REPEATER) place_id = BLOCK_REDSTONE_REPEATER_OFF;
-    if (place_id == ITEM_BREWING_STAND) place_id = BLOCK_BREWING_STAND;
-    if (place_id == ITEM_CAULDRON) place_id = BLOCK_CAULDRON;
-    if (place_id == ITEM_SIGN) place_id = (hit.face == 1) ? BLOCK_SIGN_POST : BLOCK_WALL_SIGN;
-
-    int place_existing = flat_get_block(px, py, pz);
-    if (place_existing != 0 && !block_is_liquid(place_existing) && place_existing != BLOCK_SNOW_LAYER) return;
-    if (!block_is_rail_id(place_id) && place_id != BLOCK_LADDER && place_id != BLOCK_SIGN_POST && place_id != BLOCK_WALL_SIGN &&
-        !block_is_torch_id(place_id) && flat_block_intersects_player(px, py, pz)) return;
-    if (block_is_rail_id(place_id) && !block_is_normal_cube_125(flat_get_block(px, py - 1, pz))) return;
-    if (place_id == BLOCK_CHEST && !chest_can_place_at(px, py, pz)) return;
-    int ladder_face = 0;
-    if (place_id == BLOCK_LADDER && !(ladder_face = ladder_orientation(px,py,pz,hit.face))) return;
-    if (place_id == BLOCK_WALL_SIGN && !ladder_can_attach_to_face(hit.face)) return;
-    if (block_is_torch_id(place_id) && !torch_can_place_at(px, py, pz)) return;
-    if (place_id == BLOCK_STONE_BUTTON) {
-        int bm = side_meta_from_placement_face(hit.face);
-        if (bm == 0 || !block_supports_attached_side(px, py, pz, bm)) return;
-    }
-    if (place_id == BLOCK_LEVER) {
-        int lm = lever_meta_from_placement_face(hit.face);
-        if (lm == 0 || !lever_can_stay_with_meta(px, py, pz, lm)) return;
-    }
-    if (block_is_pressure_plate(place_id) && !flat_block_occludes_for_support(flat_get_block(px, py - 1, pz))) return;
-    if (place_id == BLOCK_CACTUS && !cactus_can_stay_at(px, py, pz)) return;
-    if (place_id == BLOCK_REEDS && !reeds_can_stay_at(px, py, pz)) return;
-    int below = flat_get_block(px, py - 1, pz);
-    if ((place_id == BLOCK_CROPS || place_id == BLOCK_PUMPKIN_STEM || place_id == BLOCK_MELON_STEM) &&
-        (hit.face != 1 || below != BLOCK_FARMLAND || place_existing)) return;
-    if (place_id == BLOCK_NETHER_WART && (hit.face != 1 || below != BLOCK_SOUL_SAND || place_existing)) return;
-    if ((place_id == BLOCK_CAKE || place_id == BLOCK_FENCE_GATE) && !flat_block_is_solid(below)) return;
-    if (place_id == BLOCK_REDSTONE_REPEATER_OFF && !block_is_normal_cube_125(below)) return;
-    if (place_id == BLOCK_TRAPDOOR && (hit.face < 2 || !block_is_normal_cube_125(target_id))) return;
-
-    if (!g_mp_connected) flat_begin_persistent_edit();
-    flat_set_block(px, py, pz, place_id);
-    if (place_id == BLOCK_MOB_SPAWNER) passive_mob_spawner_note_tile_125(px, py, pz);
-    if (place_id == BLOCK_CHEST) chest_on_block_placed(px, py, pz);
-    if (place_id == BLOCK_FURNACE || place_id == BLOCK_FURNACE_LIT) {
-        furnace_on_block_placed(px, py, pz);
-        flat_set_meta_raw(px, py, pz, furnace_facing_from_yaw());
-    }
-    if (place_id == BLOCK_TRAPDOOR) flat_set_meta_raw(px, py, pz, hit.face - 2);
-    if (place_id == BLOCK_FENCE_GATE || place_id == BLOCK_REDSTONE_REPEATER_OFF) {
-        int dir = (int)floorf(g_player_yaw / 90.0f + 0.5f) & 3;
-        flat_set_meta_raw(px, py, pz, place_id == BLOCK_FENCE_GATE ? dir : (dir ^ 2));
-    }
-    if (place_id == BLOCK_LADDER || place_id == BLOCK_WALL_SIGN) flat_set_meta_raw(px, py, pz, ladder_face ? ladder_face : hit.face);
-    if (block_is_torch_id(place_id)) flat_set_meta_raw(px, py, pz, torch_meta_from_placement_face(px, py, pz, hit.face));
-    if (place_id == BLOCK_STONE_BUTTON) flat_set_meta_raw(px, py, pz, side_meta_from_placement_face(hit.face));
-    if (place_id == BLOCK_LEVER) flat_set_meta_raw(px, py, pz, lever_meta_from_placement_face(hit.face));
-    if (place_id == BLOCK_SIGN_POST) flat_set_meta_raw(px, py, pz, door_direction_from_yaw() & 3);
-    if (place_id == BLOCK_WOOL || place_id == BLOCK_STONE_BRICK || place_id == BLOCK_SANDSTONE ||
-        place_id == BLOCK_PLANKS || place_id == BLOCK_LOG || place_id == BLOCK_SAPLING ||
-        place_id == BLOCK_LEAVES || place_id == BLOCK_SLAB || place_id == BLOCK_TALL_GRASS)
-        flat_set_meta_raw(px, py, pz, placed_item_damage & 15);
-    if (place_id == BLOCK_WOOD_STAIRS || place_id == BLOCK_COBBLE_STAIRS ||
-        place_id == BLOCK_BRICK_STAIRS || place_id == BLOCK_STONE_BRICK_STAIRS ||
-        place_id == BLOCK_NETHER_BRICK_STAIRS) flat_set_meta_raw(px, py, pz, stair_direction_from_yaw());
-    if (!g_mp_connected) flat_end_persistent_edit();
-    if (place_id == BLOCK_REDSTONE_WIRE || place_id == BLOCK_STONE_BUTTON || place_id == BLOCK_LEVER ||
-        place_id == BLOCK_REDSTONE_TORCH_OFF || place_id == BLOCK_REDSTONE_TORCH_ON ||
-        block_is_pressure_plate(place_id) || block_is_door_id(place_id)) {
-        redstone_update_near(px, py, pz);
-    }
-    if (g_mp_connected) {
-        pex_net_send_player_action(PEX_ACTION_PLACE, px, py, pz, hit.face, place_id);
-        pex_net_send_block_action(PEX_BLOCK_PLACE, px, py, pz, hit.face, place_id);
-    }
-    if (!player_is_creative() && --held->count <= 0) stack_clear(held);
-    if (!g_mp_connected) g_save_dirty = 1;
-    pex_stats_add_used(placed_item_id, 1);
-    {
-        PexBlockStepSound125 sound = pex_block_step_sound_125(place_id);
-        pex_sound_play_at(sound.place_key, (float)px + 0.5f, (float)py + 0.5f, (float)pz + 0.5f,
-                          (sound.volume + 1.0f) * 0.5f, sound.pitch * 0.8f);
-    }
-    restart_hand_swing();
+    place_held_block(held,hit,target_id);
 }
 
 static void ingame_right_click(void) {

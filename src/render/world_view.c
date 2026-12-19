@@ -5197,7 +5197,13 @@ static int block_texture_resolve(int block_id, int meta, int face) {
         case BLOCK_LAPIS_ORE: return 160;
         case BLOCK_LAPIS_BLOCK: return 144;
         case BLOCK_DISPENSER:
-            return (face == 0 || face == 1) ? 62 : (face == 3 ? 46 : 45);
+            return face <= 1 ? 62 : (face == (meta >= 2 && meta <= 5 ? meta : 3) ? 46 : 45);
+        case BLOCK_PUMPKIN: case BLOCK_JACK_O_LANTERN: {
+            static const int front[4] = {3,4,2,5};
+            if (face <= 1) return 102;
+            if (face != front[meta & 3]) return 118;
+            return block_id == BLOCK_JACK_O_LANTERN ? 120 : 119;
+        }
         case BLOCK_SANDSTONE:
             if (face == 1) return 176;
             if (face == 0) return (meta == BLOCK_META_SANDSTONE_CHISELED || meta == BLOCK_META_SANDSTONE_SMOOTH) ? 176 : 208;
@@ -5206,9 +5212,14 @@ static int block_texture_resolve(int block_id, int meta, int face) {
             return 192;
         case BLOCK_NOTE_BLOCK: return 74;
         case BLOCK_JUKEBOX: return face == 1 ? 75 : 74;
-        case BLOCK_BED:
+        case BLOCK_BED: {
+            static const int toward_head[4] = {3,4,2,5};
+            int head = (meta & 8) != 0, seam = toward_head[meta & 3] ^ head;
             if (face == 0) return 4;
-            return (meta & 8) ? 134 : 135;
+            if (face == 1 || face == seam) return head ? 135 : 134;
+            if (face == (seam ^ 1)) return head ? 152 : 149;
+            return head ? 151 : 150;
+        }
         case BLOCK_RAILS: return meta >= 6 ? 112 : 128;
         case BLOCK_POWERED_RAIL: return (meta & 8) ? 179 : 163;
         case BLOCK_DETECTOR_RAIL: return 195;
@@ -6756,13 +6767,12 @@ static void draw_furnace_block_model(int id, int x, int y, int z) {
 }
 
 static void draw_stairs_block_model(int id, int x, int y, int z) {
-    int dir = flat_get_meta(x, y, z) & 3;
+    int meta = flat_get_meta(x,y,z), dir = meta & 3;
+    float base = (meta & 4) ? .5f : 0, step = .5f - base;
     glBegin(GL_QUADS);
-    emit_block_cuboid_faces(id, (float)x, (float)y, (float)z, 0.0f, 0.0f, 0.0f, 1.0f, 0.5f, 1.0f);
-    if (dir == 0) emit_block_cuboid_faces(id, (float)x, (float)y, (float)z, 0.5f, 0.5f, 0.0f, 1.0f, 1.0f, 1.0f);
-    else if (dir == 1) emit_block_cuboid_faces(id, (float)x, (float)y, (float)z, 0.0f, 0.5f, 0.0f, 0.5f, 1.0f, 1.0f);
-    else if (dir == 2) emit_block_cuboid_faces(id, (float)x, (float)y, (float)z, 0.0f, 0.5f, 0.5f, 1.0f, 1.0f, 1.0f);
-    else emit_block_cuboid_faces(id, (float)x, (float)y, (float)z, 0.0f, 0.5f, 0.0f, 1.0f, 1.0f, 0.5f);
+    emit_block_cuboid_faces(id,x,y,z,0,base,0,1,base+.5f,1);
+    emit_block_cuboid_faces(id,x,y,z,dir == 0 ? .5f : 0,step,dir == 2 ? .5f : 0,
+                            dir == 1 ? .5f : 1,step+.5f,dir == 3 ? .5f : 1);
     glEnd();
 }
 
@@ -6911,19 +6921,58 @@ static void draw_gate(int x, int y, int z, int meta) {
     glEnd();
 }
 
+static void draw_sign_post_board(int x, int y, int z, int rotation) {
+    /* Rotate vertices explicitly so cached terrain and immediate draws agree. */
+    float angle = rotation * (3.14159265f / 8.f);
+    float c = cosf(angle), s = sinf(angle);
+    static const int corners[6][4] = {
+        {4,5,1,0},{2,3,7,6},{3,2,0,1},{6,7,5,4},{2,6,4,0},{7,3,1,5}
+    };
+    glBegin(GL_QUADS);
+    for (int face=0; face<6; ++face) {
+        float u0,v0,u1,v1;
+        float w = face >= 4 ? .083333f : 1.f, h = face < 2 ? .083333f : .5f;
+        terrain_tile_uv_subrect(4,0,0,w,h,&u0,&v0,&u1,&v1);
+        world_set_shade(world_face_base_shade(face));
+        for (int i=0; i<4; ++i) {
+            int k = corners[face][i];
+            float dx = (k & 1) ? .5f : -.5f, dz = (k & 4) ? 1.f/24 : -1.f/24;
+            world_tex_vertex(x+.5f+c*dx-s*dz,y+((k & 2) ? 1.f : .5f),z+.5f+s*dx+c*dz,
+                             (i==1 || i==2) ? u1 : u0,i<2 ? v0 : v1);
+        }
+    }
+    glEnd();
+}
+
+static void draw_placed_bed(int x, int y, int z) {
+    int meta = flat_get_meta(x,y,z), dir = meta & 3;
+    static const int toward_head[4] = {3,4,2,5};
+    int seam = toward_head[dir] ^ ((meta & 8) != 0);
+    glBegin(GL_QUADS);
+    for (int face=0; face<6; ++face) {
+        if (face == seam) continue;
+        int tile = block_texture_resolve(BLOCK_BED,meta,face);
+        if (face == 1) {
+            float u0,v0,u1,v1;
+            terrain_tile_uv(tile,&u0,&v0,&u1,&v1);
+            world_set_shade(1);
+            for (int k=0; k<4; ++k) {
+                int uv = (k + 2 - dir) & 3;
+                world_tex_vertex(x+(k==1 || k==2),y+9.f/16,z+(k>=2),
+                                 (uv==1 || uv==2) ? u1 : u0,uv>=2 ? v1 : v0);
+            }
+        } else {
+            emit_cuboid_face_tile(x,y,z,x+1,y+9.f/16,z+1,0,0,0,1,9.f/16,1,face,tile);
+        }
+    }
+    glEnd();
+}
+
 static void draw_special_block_model(int id, int x, int y, int z) {
     world_style_set_pos(x, y, z);
     world_light_set_pos(x, y, z);
     if (id == BLOCK_CHEST) { draw_connected_chest_block(x, y, z); return; }
-    if (id == BLOCK_BED) {
-        /* BlockBed.setBedBounds(): both head and foot are 9/16 block high.
-           Keep all six faces (including the bottom) so the model has no gaps
-           when viewed from below or from an unloaded neighbouring section. */
-        draw_cuboid_model_for_block_meta(id, flat_get_meta(x, y, z),
-                                         (float)x, (float)y, (float)z,
-                                         0.0f, 0.0f, 0.0f, 1.0f, 9.0f / 16.0f, 1.0f);
-        return;
-    }
+    if (id == BLOCK_BED) { draw_placed_bed(x,y,z); return; }
     if (id == BLOCK_FURNACE || id == BLOCK_FURNACE_LIT) { draw_furnace_block_model(id, x, y, z); return; }
     if (id == BLOCK_SNOW_LAYER) { glBegin(GL_QUADS); emit_snow_layer_block(x, y, z); glEnd(); glColor4f(1,1,1,1); return; }
     if (block_is_door_id(id)) { draw_door_block_model(id, x, y, z); return; }
@@ -7087,8 +7136,17 @@ static void draw_special_block_model(int id, int x, int y, int z) {
         draw_better_snow_overlay_if(x, y, z, id == BLOCK_REDSTONE_WIRE ? 0.01f : 0.0625f);
         return;
     }
-    if (id == BLOCK_SIGN_POST) { draw_better_snow_overlay_if(x, y, z, 2.0f / 16.0f); draw_cuboid_model_for_block(id, (float)x, (float)y, (float)z, 0.25f,0.55f,0.4375f,0.75f,1.0f,0.5625f); draw_cuboid_model_for_block(id, (float)x, (float)y, (float)z, 0.46875f,0.0f,0.46875f,0.53125f,0.55f,0.53125f); return; }
-    if (id == BLOCK_WALL_SIGN) { draw_cuboid_model_for_block(id, (float)x, (float)y, (float)z, 0.25f,0.35f,0.02f,0.75f,0.85f,0.10f); return; }
+    if (id == BLOCK_SIGN_POST) {
+        draw_better_snow_overlay_if(x,y,z,2.f/16);
+        draw_sign_post_board(x,y,z,flat_get_meta(x,y,z)&15);
+        draw_cuboid_model_for_block(id,x,y,z, .458333f,0,.458333f, .541667f,.5f,.541667f);
+        return;
+    }
+    if (id == BLOCK_WALL_SIGN) {
+        BlockBounds b = block_bounds_for_selection(id,x,y,z);
+        draw_cuboid_model_for_block(id,x,y,z,b.x0-x,b.y0-y,b.z0-z,b.x1-x,b.y1-y,b.z1-z);
+        return;
+    }
     if (id == BLOCK_STONE_BUTTON) {
         BlockBounds bb = block_bounds_for_selection(id, x, y, z);
         draw_cuboid_model_for_block(id, (float)x, (float)y, (float)z,
