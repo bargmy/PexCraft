@@ -1482,6 +1482,24 @@ int main(int argc, char **argv) {
     assert(flat_light_opacity_for_id(BLOCK_BREWING_STAND) == 0);
     assert(flat_uses_neighbor_brightness(BLOCK_NETHER_BRICK_STAIRS));
     assert(!flat_uses_neighbor_brightness(BLOCK_WALL_SIGN));
+    /* A cave open only toward an unloaded chunk must not import the mesh
+       fallback of sky 15. A real opening above it must still light the tunnel. */
+    assert(!flat_chunk_generated_at_block(8, 16));
+    for (int z = 12; z <= 15; ++z)
+        for (int x = 7; x <= 9; ++x)
+            for (int y = 109; y <= 111; ++y)
+                if (x != 8 || y != 110 || z == 12) flat_set_block(x, y, z, BLOCK_STONE);
+    flat_recalculate_lighting_region(0, 0, 15, 15);
+    assert(flat_get_sky_light(8, 110, 15) == 0);
+    assert(flat_get_sky_light(8, 110, 13) == 0);
+    flat_set_block(8, 111, 15, 0);
+    flat_recalculate_lighting_region(0, 0, 15, 15);
+    assert(flat_get_sky_light(8, 110, 15) == 15);
+    assert(flat_get_sky_light(8, 110, 13) == 13);
+    for (int z = 12; z <= 15; ++z)
+        for (int x = 7; x <= 9; ++x)
+            for (int y = 109; y <= 111; ++y) flat_set_block(x, y, z, 0);
+
     flat_set_block(8, 110, 8, BLOCK_TORCH);
     flat_set_block(9, 110, 8, BLOCK_GLASS);
     flat_set_block(8, 111, 8, BLOCK_STONE);

@@ -1118,6 +1118,8 @@ static void flat_propagate_light_region(unsigned char *arr, int x0, int y0, int 
         for (int i = 0; i < 6; ++i) {
             int nx = wx + dx[i], ny = wy + dy[i], nz = wz + dz[i];
             if (nx < x0 || nx > x1 || ny < y0 || ny > y1 || nz < z0 || nz > z1) continue;
+            /* A flood cannot cross an unloaded chunk and re-enter a cave. */
+            if ((((wx ^ nx) | (wz ^ nz)) & ~15) && !flat_chunk_generated_at_block(nx, nz)) continue;
             int opacity = flat_light_opacity_for_id(flat_get_block(nx, ny, nz));
             if (opacity < 1) opacity = 1;
             int nv = src - opacity;
@@ -1192,6 +1194,9 @@ static void flat_relight_region(int rx0, int rz0, int rx1, int rz1, int margin, 
        their Java light opacity; full opaque blocks stop direct sky. */
     for (int z = z0; z <= z1; ++z) {
         for (int x = x0; x <= x1; ++x) {
+            /* Missing chunks look like air to the renderer. They must never
+               seed sunlight into the persistent light field of a loaded cave. */
+            if (!flat_chunk_generated_at_block(x, z)) continue;
             int light = has_sky ? 15 : 0;
             for (int y = y1; y >= y0; --y) {
                 int idx = (((y - y0) * d) + (z - z0)) * w + (x - x0);
@@ -1209,12 +1214,13 @@ static void flat_relight_region(int rx0, int rz0, int rx1, int rz1, int margin, 
     int tail = 0;
     for (int z = z0; z <= z1; ++z) {
         for (int x = x0; x <= x1; ++x) {
-            int on_xz_boundary = (x == x0 || x == x1 || z == z0 || z == z1);
+            if (x != x0 && x != x1 && z != z0 && z != z1) continue;
+            if (!flat_chunk_generated_at_block(x, z)) continue;
             for (int y = y0; y <= y1; ++y) {
                 int idx = (((y - y0) * d) + (z - z0)) * w + (x - x0);
                 int bid = flat_get_block(x, y, z);
                 int opaque_stop = (flat_light_opacity_for_id(bid) >= 255 && flat_block_light_value_for_id(bid) <= 0);
-                if (on_xz_boundary && !opaque_stop) {
+                if (!opaque_stop) {
                     int sv = flat_saved_sky_light(x, y, z);
                     if (sv > (sky[idx] & 15)) sky[idx] = (unsigned char)(sv & 15);
                     int bv = flat_saved_block_light(x, y, z);
@@ -1323,6 +1329,7 @@ static void flat_relight_region(int rx0, int rz0, int rx1, int rz1, int margin, 
         int lcz = fz / FLAT_RENDER_CHUNK;
         for (int x = cx0; x <= cx1; ++x) {
             int fx = flat_index(x);
+            if (!flat_chunk_generated_at_block(x, z)) continue;
             int px = flat_storage_index(x);
             int lcx = fx / FLAT_RENDER_CHUNK;
             for (int y = y0; y <= y1; ++y) {
