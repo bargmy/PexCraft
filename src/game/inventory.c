@@ -8490,22 +8490,42 @@ static void hatch_thrown_egg(float x, float y, float z);
 
 static void land_ender_pearl(const FlatProjectile *p) {
     if (g_player_dead || g_mp_connected) return;
-    /* Back up along the last movement segment to avoid placing the player
-       inside the wall that stopped the projectile. */
+    /* The projectile can enter a gap narrower than the player. Its previous
+       position may already overlap the wall by a player radius. Try nearby
+       clearances on the approach side, including corners and low ceilings. */
+    float dx = p->prev_x - p->x, dy = p->prev_y - p->y, dz = p->prev_z - p->z;
+    float best = 1e9f, bx = 0, by = 0, bz = 0;
     for (int i = 0; i <= 16; ++i) {
         float t = i / 16.f;
-        float x = p->x + t * (p->prev_x - p->x);
-        float y = p->y + t * (p->prev_y - p->y) + 1.62f;
-        float z = p->z + t * (p->prev_z - p->z);
-        if (!flat_in_bounds((int)floorf(x),(int)floorf(y),(int)floorf(z)) || flat_player_aabb_collides(x,y,z)) continue;
-        g_player_x = g_player_prev_x = x;
-        g_player_y = g_player_prev_y = y;
-        g_player_z = g_player_prev_z = z;
-        g_player_fall_distance = 0;
-        player_attack_entity_from(pex_damage_source_simple(PEX_DAMAGE_FALL), 5);
-        g_save_dirty = 1;
+        float x = p->x + t * dx, y = p->y + t * dy, z = p->z + t * dz;
+        if (!flat_in_bounds((int)floorf(x),(int)floorf(y),(int)floorf(z))) continue;
+        if (flat_player_aabb_collides(x,y+1.62f,z)) continue;
+        bx = x; by = y; bz = z;
+        best = 0;
         break;
     }
+    if (best > 0) {
+        float xs[] = {p->x, floorf(p->x)-0.301f, floorf(p->x)+1.301f};
+        float zs[] = {p->z, floorf(p->z)-0.301f, floorf(p->z)+1.301f};
+        float ys[] = {p->y, floorf(p->y)+1.f, floorf(p->y)-1.801f};
+        for (int i=0; i<3; ++i) for (int j=0; j<3; ++j) for (int k=0; k<3; ++k) {
+            float x=xs[i], y=ys[j], z=zs[k];
+            float u=x-p->x, v=y-p->y, w=z-p->z;
+            if (fabsf(u)>0.6f || fabsf(w)>0.6f || u*dx<0 || w*dz<0 ||
+                (j==1 && dy<0) || (j==2 && dy>=0)) continue;
+            float dist=u*u+v*v+w*w;
+            if (dist>=best || !flat_in_bounds((int)floorf(x),(int)floorf(y),(int)floorf(z)) ||
+                flat_player_aabb_collides(x,y+1.62f,z)) continue;
+            best=dist; bx=x; by=y; bz=z;
+        }
+    }
+    if (best == 1e9f) return;
+    g_player_x = g_player_prev_x = bx;
+    g_player_y = g_player_prev_y = by + 1.62f;
+    g_player_z = g_player_prev_z = bz;
+    g_player_fall_distance = 0;
+    player_attack_entity_from(pex_damage_source_simple(PEX_DAMAGE_FALL), 5);
+    g_save_dirty = 1;
 }
 
 static void pex_projectile_impact(FlatProjectile *p) {

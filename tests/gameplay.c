@@ -665,6 +665,29 @@ int main(void) {
     g_mp_connected = 0;
 
     test_use_actions();
+    /* The final tick starts closer to the wall than the player radius. */
+    flat_set_block(10,85,8,BLOCK_STONE);
+    g_player_dead = 0;
+    g_player_health = 20;
+    g_projectiles[0] = (FlatProjectile){.active=1,.type=FLAT_PROJECTILE_PEARL,
+        .x=9.95f,.y=85.2f,.z=8.5f,.mx=1.2f};
+    update_projectiles();
+    assert(!g_projectiles[0].active && g_player_x>9.6f && g_player_x<=9.7f);
+    assert(!flat_player_aabb_collides(g_player_x,g_player_y,g_player_z));
+    g_projectiles[0] = (FlatProjectile){.active=1,.type=FLAT_PROJECTILE_PEARL,
+        .x=10.5f,.y=86.4f,.z=8.5f,.my=-0.8f};
+    update_projectiles();
+    assert(!g_projectiles[0].active && fabsf(g_player_y-87.62f)<0.05f);
+    g_projectiles[0] = (FlatProjectile){.active=1,.type=FLAT_PROJECTILE_PEARL,
+        .x=10.5f,.y=84.95f,.z=8.5f,.my=0.8f};
+    update_projectiles();
+    assert(!g_projectiles[0].active && fabsf(g_player_y-84.82f)<0.05f);
+    assert(!flat_player_aabb_collides(g_player_x,g_player_y,g_player_z));
+    flat_set_block(10,85,8,0);
+    assert(g_current_dimension == PEX_DIM_OVERWORLD);
+    g_passive_mobs[0] = (PassiveMob){.active=1,.type=PASSIVE_MOB_ENDER_DRAGON};
+    update_passive_mobs();
+    assert(!passive_dragon_exists_125() && !g_passive_dragon_killed_125);
     /* Empty air, an opaque roof and a transparent neighbor in the test chunk. */
     for (int id = 0; id <= 124; ++id)
         assert(flat_id_is_light_source(id) == (flat_block_light_value_for_id(id) > 0));

@@ -7909,6 +7909,13 @@ static void update_passive_mobs(void) {
     for (int i = 0; i < MAX_PASSIVE_MOBS; ++i) {
         PassiveMob *m = &g_passive_mobs[i];
         if (!m->active) continue;
+        /* Legacy saves share a mob pool across dimension changes. Retire
+           a leaked boss without firing its death or exit-portal events. */
+        if (m->type == PASSIVE_MOB_ENDER_DRAGON && g_current_dimension != PEX_DIM_END) {
+            m->active = 0;
+            g_save_dirty = 1;
+            continue;
+        }
         ++active_count;
         /* Minecraft 1.2.5 updates every loaded entity once per world tick.
            Rendering distance never changes logical timer or AI speed. */
