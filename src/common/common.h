@@ -2045,7 +2045,10 @@ static int valid_enchantment_id(int id) {
 
 #define PEX_ENCHANT_AQUA_AFFINITY 6
 #define PEX_ENCHANT_KNOCKBACK 19
+#define PEX_ENCHANT_POWER 48
 #define PEX_ENCHANT_PUNCH 49
+#define PEX_ENCHANT_FLAME 50
+#define PEX_ENCHANT_INFINITY 51
 #define PEX_ENCHANT_LOOTING 21
 #define PEX_ENCHANT_EFFICIENCY 32
 
@@ -2185,7 +2188,7 @@ typedef struct PexMapData {
 typedef struct FlatProjectile {
     int active;
     int type;
-    int item_damage;
+    int item_damage;  /* Potion metadata or the Power level of a fired arrow. */
     int owner_type;   /* 0=player/local thrower, 1=mob */
     int owner_mob_type;
     int owner_mob_index;

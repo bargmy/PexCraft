@@ -390,6 +390,40 @@ static void test_repair_boundaries(void) {
     flat_set_block(8,90,8,0);
 }
 
+static void test_bow_enchantments(void) {
+    memset(g_inventory,0,sizeof(g_inventory));
+    memset(g_projectiles,0,sizeof(g_projectiles));
+    g_game_mode = g_selected_hotbar_slot = g_mp_connected = 0;
+    ItemStack *bow = g_inventory;
+    *bow = make_stack(ITEM_BOW,1,0);
+    assert(item_stack_set_enchant_125(bow,PEX_ENCHANT_INFINITY,1));
+    assert(item_stack_set_enchant_125(bow,PEX_ENCHANT_FLAME,1));
+    assert(item_stack_set_enchant_125(bow,PEX_ENCHANT_POWER,2));
+    assert(item_stack_set_enchant_125(bow,PEX_ENCHANT_PUNCH,2));
+    assert(!try_start_bow_item_use(bow));
+    g_inventory[1] = make_stack(ITEM_ARROW,1,0);
+    assert(try_start_bow_item_use(bow));
+    g_bow_use_ticks = 1;
+    assert(!release_bow_item_use() && !bow->damage && !g_projectiles[0].active);
+    assert(try_start_bow_item_use(bow));
+    g_bow_use_ticks = 10;
+    assert(release_bow_item_use() && bow->damage==1 && g_inventory[1].count==1);
+    FlatProjectile *arrow = g_projectiles;
+    assert(!arrow->critical && !arrow->player_arrow && arrow->arrow_knockback==2 && arrow->fire_ticks==2000);
+    arrow->mx = 3; arrow->my = arrow->mz = 0;
+    *bow = make_stack(ITEM_BOW,1,0);
+    assert(pex_projectile_attack_damage_125(arrow)==11);
+    assert(try_start_bow_item_use(bow));
+    g_bow_use_ticks = 20;
+    assert(release_bow_item_use() && stack_empty(g_inventory+1));
+    assert(g_projectiles[1].player_arrow && g_projectiles[1].critical && !g_projectiles[1].fire_ticks);
+    g_game_mode = 1;
+    assert(try_start_bow_item_use(bow));
+    g_bow_use_ticks = 20;
+    assert(release_bow_item_use() && !g_projectiles[2].player_arrow && bow->damage==1);
+    g_game_mode = 0;
+}
+
 static void test_survival_modifiers(void) {
     g_player_x = g_player_z = 8.5f;
     g_player_y = 100.5f;
@@ -908,6 +942,7 @@ int main(void) {
     memset(g_projectiles,0,sizeof(g_projectiles));
     assert(pex_spawn_projectile_with_speed(FLAT_PROJECTILE_ARROW,0,3,2,1));
     assert(g_projectiles[0].arrow_knockback==2);
+    test_bow_enchantments();
     test_survival_modifiers();
     const char *assets = getenv("PEX_TEST_ASSETS");
     if (assets) {

@@ -160,6 +160,14 @@ int main(void) {
             flat_set_block(5-south,64,4+south,BLOCK_CHEST);
             assert(chest_alloc_tile(4,64,4)>=0);
             assert(chest_alloc_tile(5-south,64,4+south)>=0);
+            for (int half=0; half<=1; ++half) {
+                int x = 4 + half*(1-south), z = 4 + half*south;
+                BlockBounds border = block_overlay_bounds(BLOCK_CHEST,x,64,z,1);
+                assert(border.x0==4.0625f && border.z0==4.0625f && border.y0==64);
+                assert(border.x1==5.9375f-south && border.z1==4.9375f+south && border.y1==64.875f);
+                BlockBounds crack = block_overlay_bounds(BLOCK_CHEST,x,64,z,0);
+                assert(crack.x0>=x && crack.x1<=x+1 && crack.z0>=z && crack.z1<=z+1);
+            }
             glLoadIdentity();
             if (south) glRotatef(-90,0,1,0);
             glTranslatef(-5.f+.5f*south,-64.5f,-4.5f-.5f*south);
@@ -172,6 +180,9 @@ int main(void) {
                 assert(fabsf(depth[x]-expected)<.001f);
             }
             flat_set_block(5-south,64,4+south,0);
+            BlockBounds single = block_overlay_bounds(BLOCK_CHEST,4,64,4,1);
+            assert(single.x0==4.0625f && single.x1==4.9375f && single.z0==4.0625f &&
+                   single.z1==4.9375f && single.y1==64.875f);
         }
         puts("Fire overlay and double chest depth checks passed");
         puts("End sky and animated fire checks passed");

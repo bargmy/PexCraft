@@ -4025,11 +4025,29 @@ static void emit_overlay_bounds_textured(BlockBounds b, int stage) {
     glEnd();
 }
 
+/* Interactions still target one block. The hover border encloses the
+   connected model, while cracks stay on the half being mined. */
+static BlockBounds block_overlay_bounds(int id, int x, int y, int z, int joined) {
+    if (id != BLOCK_CHEST) return block_bounds_for_selection(id,x,y,z);
+    const float inset = 1.f / 16.f;
+    int west = flat_get_block(x-1,y,z) == BLOCK_CHEST;
+    int east = flat_get_block(x+1,y,z) == BLOCK_CHEST;
+    int north = flat_get_block(x,y,z-1) == BLOCK_CHEST;
+    int south = flat_get_block(x,y,z+1) == BLOCK_CHEST;
+    BlockBounds b = {
+        x + (west ? (joined ? -1.f + inset : 0.f) : inset), y,
+        z + (north ? (joined ? -1.f + inset : 0.f) : inset),
+        x + 1 + (east ? (joined ? 1.f - inset : 0.f) : -inset), y + 14.f/16.f,
+        z + 1 + (south ? (joined ? 1.f - inset : 0.f) : -inset)
+    };
+    return b;
+}
+
 static void draw_break_overlay_cube(float x, float y, float z, int stage) {
     if (stage < 0) return;
     int bx = (int)floorf(x + 0.01f), by = (int)floorf(y + 0.01f), bz = (int)floorf(z + 0.01f);
     int id = flat_get_block(bx, by, bz);
-    BlockBounds b = block_bounds_for_selection(id, bx, by, bz);
+    BlockBounds b = block_overlay_bounds(id, bx, by, bz, 0);
 
     float e = 0.002f;
     b.x0 -= e; b.y0 -= e; b.z0 -= e; b.x1 += e; b.y1 += e; b.z1 += e;
@@ -4738,7 +4756,7 @@ static void draw_block_selection_border(void) {
     if (!hit.hit || id == 0) return;
 
     float e = 0.002f;
-    BlockBounds b = block_bounds_for_selection(id, hit.bx, hit.by, hit.bz);
+    BlockBounds b = block_overlay_bounds(id, hit.bx, hit.by, hit.bz, 1);
     float x0 = b.x0 - e, y0 = b.y0 - e, z0 = b.z0 - e;
     float x1 = b.x1 + e, y1 = b.y1 + e, z1 = b.z1 + e;
 

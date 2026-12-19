@@ -8313,8 +8313,13 @@ static int pex_spawn_projectile_with_speed(int type, int damage, float speed, in
     if (type == FLAT_PROJECTILE_ARROW) {
         p->tile_x = p->tile_y = p->tile_z = -1;
         p->player_arrow = !player_is_creative();
-        if (g_selected_hotbar_slot >= 0 && g_selected_hotbar_slot < 9 && g_inventory[g_selected_hotbar_slot].id == ITEM_BOW)
-            p->arrow_knockback = item_stack_enchant_level_125(&g_inventory[g_selected_hotbar_slot], PEX_ENCHANT_PUNCH);
+        if (g_selected_hotbar_slot >= 0 && g_selected_hotbar_slot < 9 && g_inventory[g_selected_hotbar_slot].id == ITEM_BOW) {
+            const ItemStack *bow = &g_inventory[g_selected_hotbar_slot];
+            p->item_damage = item_stack_enchant_level_125(bow, PEX_ENCHANT_POWER);
+            p->arrow_knockback = item_stack_enchant_level_125(bow, PEX_ENCHANT_PUNCH);
+            if (item_stack_enchant_level_125(bow, PEX_ENCHANT_FLAME)) p->fire_ticks = 100 * 20;
+            if (item_stack_enchant_level_125(bow, PEX_ENCHANT_INFINITY)) p->player_arrow = 0;
+        }
     }
     p->x = p->prev_x = g_player_x + lx * 0.35f;
     p->y = p->prev_y = g_player_y - 0.10f + ly * 0.35f;
@@ -8642,7 +8647,10 @@ static int pex_projectile_attack_damage_125(const FlatProjectile *p) {
     int damage = base;
     if (p->type == FLAT_PROJECTILE_ARROW) {
         float speed = sqrtf(p->mx * p->mx + p->my * p->my + p->mz * p->mz);
-        damage = (int)ceilf(speed * (float)base);
+        float multiplier = (float)base;
+        if (!p->owner_type && p->item_damage > 0)
+            multiplier += 0.5f * p->item_damage + 0.5f;
+        damage = (int)ceilf(speed * multiplier);
     }
     if (p->critical && damage > 0) damage += rand() % (damage / 2 + 2);
     return damage;
@@ -8837,7 +8845,10 @@ static void update_projectiles(void) {
         pex_projectile_update_rotation_125(p);
         int cell = flat_get_block((int)floorf(p->x), (int)floorf(p->y), (int)floorf(p->z));
         int in_water = block_is_water(cell);
-        if (cell == BLOCK_FIRE && p->type == FLAT_PROJECTILE_ARROW) p->fire_ticks = 100;
+        if (p->type == FLAT_PROJECTILE_ARROW) {
+            if (in_water) p->fire_ticks = 0;
+            else if (cell == BLOCK_FIRE && p->fire_ticks < 100) p->fire_ticks = 100;
+        }
         float drag = (p->type == FLAT_PROJECTILE_SMALL_FIREBALL || p->type == FLAT_PROJECTILE_LARGE_FIREBALL) ? 0.95f : 0.99f;
         if (in_water) {
             for (int b = 0; b < 4; ++b)
@@ -9057,10 +9068,12 @@ static int release_bow_item_use(void) {
     int ticks = g_bow_use_ticks;
     int start_damage = g_bow_use_damage;
     cancel_bow_use();
-    if (slot < 0 || slot >= 36) return 0;
+    if (slot < 0 || slot >= 9 || slot != g_selected_hotbar_slot) return 0;
     ItemStack *held = &g_inventory[slot];
     if (stack_empty(held) || held->id != ITEM_BOW || held->damage != start_damage) return 0;
-    if (!inventory_has_item_id(ITEM_ARROW)) return 0;
+    /* Survival still requires an arrow to start drawing with Infinity. */
+    int free_shot = player_is_creative() || item_stack_enchant_level_125(held, PEX_ENCHANT_INFINITY);
+    if (!free_shot && !inventory_has_item_id(ITEM_ARROW)) return 0;
 
     float draw = (float)ticks / 20.0f;
     draw = (draw * draw + draw * 2.0f) / 3.0f;
@@ -9068,7 +9081,7 @@ static int release_bow_item_use(void) {
     if (draw > 1.0f) draw = 1.0f;
     if (!pex_spawn_projectile_with_speed(FLAT_PROJECTILE_ARROW, 0, draw * 3.0f, 2, draw >= 1.0f)) return 0;
     pex_sound_play("random.bow", 1.0f, 1.0f / (pex_rand_float01() * 0.4f + 1.2f) + draw * 0.5f);
-    if (!player_is_creative()) inventory_consume_one_item_id(ITEM_ARROW);
+    if (!free_shot) inventory_consume_one_item_id(ITEM_ARROW);
     damage_held_item(held, 1);
     restart_hand_swing();
     g_save_dirty = 1;
