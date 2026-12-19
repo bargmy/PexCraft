@@ -161,6 +161,9 @@ def main() -> int:
     require(gles2, "glFramebufferTexture2D", "lgwebos_gles2_renderer.c")
     reject(title, r"WebAssembly uses all 8x8 samples", "title_menus.c")
 
+    # Some browsers expose resizable Wasm memory but reject it in TextDecoder.
+    require(build, "-sGROWABLE_ARRAYBUFFERS=0", "build_wasm.sh")
+    require(shell, "<title>PexCraft</title>", "wasm_shell.html")
     require(build, "-std=gnu99", "build_wasm.sh")
     require(build, "python3 tools/embed_xinput_hud.py", "build_wasm.sh")
     reject(build, r"-std=c(?:89|90|99|11|17|23)\b", "build_wasm.sh")

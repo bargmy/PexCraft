@@ -1732,6 +1732,13 @@ jobs:
           test "$(find dist -maxdepth 1 -type f | wc -l | tr -d ' ')" = "1"
           echo "The WASM job produced only dist/PexCraft-WASM.html and does not publish a GitHub artifact or release."
 
+      - name: Check offline startup in Chrome
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          npm install --prefix "$RUNNER_TEMP/wasm-test" --ignore-scripts --no-audit --no-fund playwright-core@1.56.1 pngjs@7.0.0
+          NODE_PATH="$RUNNER_TEMP/wasm-test/node_modules" node tools/test_wasm_startup.cjs dist/PexCraft-WASM.html
+
       - name: Upload standalone HTML directly to Telegram
         if: github.event_name != 'pull_request'
         env:
