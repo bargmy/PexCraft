@@ -1634,7 +1634,7 @@ typedef struct FlatGLCpuMesh {
 #endif
     unsigned int version;
     unsigned int lit_lightmap_version;
-    int origin_x, origin_z;
+    int world_cx, world_cz;
     int alpha_test;
     int two_sided;
     int valid;
@@ -1686,8 +1686,22 @@ static int flat_gl_cpu_mesh_upload_vbo(FlatGLCpuMesh *m);
 #endif
 
 static FlatGLCpuMesh g_flat_section_gl_cpu_mesh[FLAT_RENDER_SECTIONS_Y][FLAT_RENDER_CHUNKS][FLAT_RENDER_CHUNKS][2];
-/* Avoid a >1 MiB render-thread stack frame during world-window remaps. */
-static FlatGLCpuMesh g_flat_section_gl_cpu_mesh_remap_scratch[FLAT_RENDER_SECTIONS_Y][FLAT_RENDER_CHUNKS][FLAT_RENDER_CHUNKS][2];
+/* Like voxel storage, mesh slots follow absolute chunks. Sliding the
+   window only evicts outgoing strips. Retained buffers never move. */
+static int flat_mesh_ring_index(int chunk) {
+    int i = chunk % FLAT_RENDER_CHUNKS;
+    return i < 0 ? i + FLAT_RENDER_CHUNKS : i;
+}
+
+static FlatGLCpuMesh *flat_world_mesh(int sy, int wz, int wx, int pass) {
+    return &g_flat_section_gl_cpu_mesh[sy][flat_mesh_ring_index(wz)][flat_mesh_ring_index(wx)][pass];
+}
+
+static FlatGLCpuMesh *flat_local_mesh(int sy, int cz, int cx, int pass) {
+    return flat_world_mesh(sy, floor_div16(g_flat_world_origin_z) + cz,
+                           floor_div16(g_flat_world_origin_x) + cx, pass);
+}
+
 static int g_flat_gl_cpu_mesh_origin_x = 0x7fffffff;
 static int g_flat_gl_cpu_mesh_origin_z = 0x7fffffff;
 
@@ -2400,7 +2414,37 @@ static void flat_direct_resolve_builder_lightmap(FlatDirectMeshBuilder *b) {
     b->light_resolved = 1;
 }
 
+/* Driver deletes stay on the GL thread. Bound the queue so teleporting
+   or repeated window shifts cannot retain an entire second world. */
+#if defined(PEX_PLATFORM_LINUX_SDL2)
+static FlatGLCpuMesh g_flat_retired[512];
+static int g_flat_retired_count;
+
+static void flat_drain_retired_meshes(int limit) {
+    double deadline = now_seconds() + .00035;
+    while (g_flat_retired_count && limit-- > 0) {
+        flat_gl_cpu_mesh_free(&g_flat_retired[--g_flat_retired_count]);
+        if (now_seconds() >= deadline) break;
+    }
+}
+#endif
+
+static void flat_retire_mesh(FlatGLCpuMesh *m) {
+#if defined(PEX_PLATFORM_LINUX_SDL2)
+    if (!m->valid) return;
+    if (g_flat_retired_count < (int)ARRAY_COUNT(g_flat_retired)) {
+        g_flat_retired[g_flat_retired_count++] = *m;
+        memset(m, 0, sizeof(*m));
+        return;
+    }
+#endif
+    flat_gl_cpu_mesh_free(m);
+}
+
 static void flat_cpu_mesh_free_all(void) {
+#if defined(PEX_PLATFORM_LINUX_SDL2)
+    while (g_flat_retired_count) flat_drain_retired_meshes(512);
+#endif
     for (int sy = 0; sy < FLAT_RENDER_SECTIONS_Y; ++sy) {
         for (int cz = 0; cz < FLAT_RENDER_CHUNKS; ++cz) {
             for (int cx = 0; cx < FLAT_RENDER_CHUNKS; ++cx) {
@@ -2457,6 +2501,12 @@ static int flat_world_render_resources_release_step(int budget) {
     const int section_total = FLAT_RENDER_SECTIONS_Y * FLAT_RENDER_CHUNKS * FLAT_RENDER_CHUNKS * 2;
     const int chunk_total = FLAT_RENDER_CHUNKS * FLAT_RENDER_CHUNKS;
 
+#if defined(PEX_PLATFORM_LINUX_SDL2)
+    if (g_flat_retired_count) {
+        flat_drain_retired_meshes(budget);
+        return 0;
+    }
+#endif
     while (budget > 0 && g_flat_world_render_release_phase == 0) {
         if (g_flat_world_render_release_index >= section_total) {
             g_flat_world_render_release_phase = 1;
@@ -2517,47 +2567,16 @@ static void flat_world_render_resources_release(void) {
 
 static void flat_cpu_mesh_remap_shift(int old_origin_x, int old_origin_z,
                                                 int new_origin_x, int new_origin_z) {
-    /* Android/OpenGL CPU meshes are stored outside the normal section-handle
-       arrays.  When the 256x256 active window slides, keep meshes for chunks
-       that remain in the window instead of dropping every section and forcing a
-       full-world rebuild on the next frame. */
     if (old_origin_x == new_origin_x && old_origin_z == new_origin_z) return;
     if (flat_direct_backend()) return;
 
-    FlatGLCpuMesh (*old_mesh)[FLAT_RENDER_CHUNKS][FLAT_RENDER_CHUNKS][2] =
-        g_flat_section_gl_cpu_mesh_remap_scratch;
-    memcpy(old_mesh, g_flat_section_gl_cpu_mesh, sizeof(g_flat_section_gl_cpu_mesh));
-    memset(g_flat_section_gl_cpu_mesh, 0, sizeof(g_flat_section_gl_cpu_mesh));
-
-    int old_base_cx = floor_div16(old_origin_x);
-    int old_base_cz = floor_div16(old_origin_z);
-    int new_base_cx = floor_div16(new_origin_x);
-    int new_base_cz = floor_div16(new_origin_z);
-
-    for (int ncz = 0; ncz < FLAT_RENDER_CHUNKS; ++ncz) {
-        for (int ncx = 0; ncx < FLAT_RENDER_CHUNKS; ++ncx) {
-            int wcx = new_base_cx + ncx;
-            int wcz = new_base_cz + ncz;
-            if (!stream_world_chunk_in_window(wcx, wcz, old_origin_x, old_origin_z)) continue;
-            int ocx = wcx - old_base_cx;
-            int ocz = wcz - old_base_cz;
-            if (ocx < 0 || ocx >= FLAT_RENDER_CHUNKS || ocz < 0 || ocz >= FLAT_RENDER_CHUNKS) continue;
+    int base_x = floor_div16(old_origin_x), base_z = floor_div16(old_origin_z);
+    for (int z = base_z; z < base_z + FLAT_RENDER_CHUNKS; ++z) {
+        for (int x = base_x; x < base_x + FLAT_RENDER_CHUNKS; ++x) {
+            if (stream_world_chunk_in_window(x, z, new_origin_x, new_origin_z)) continue;
             for (int sy = 0; sy < FLAT_RENDER_SECTIONS_Y; ++sy) {
-                for (int pass = 0; pass < 2; ++pass) {
-                    g_flat_section_gl_cpu_mesh[sy][ncz][ncx][pass] = old_mesh[sy][ocz][ocx][pass];
-                    g_flat_section_gl_cpu_mesh[sy][ncz][ncx][pass].origin_x = new_origin_x;
-                    g_flat_section_gl_cpu_mesh[sy][ncz][ncx][pass].origin_z = new_origin_z;
-                    memset(&old_mesh[sy][ocz][ocx][pass], 0, sizeof(old_mesh[sy][ocz][ocx][pass]));
-                }
-            }
-        }
-    }
-
-    for (int sy = 0; sy < FLAT_RENDER_SECTIONS_Y; ++sy) {
-        for (int cz = 0; cz < FLAT_RENDER_CHUNKS; ++cz) {
-            for (int cx = 0; cx < FLAT_RENDER_CHUNKS; ++cx) {
-                flat_gl_cpu_mesh_free(&old_mesh[sy][cz][cx][0]);
-                flat_gl_cpu_mesh_free(&old_mesh[sy][cz][cx][1]);
+                flat_retire_mesh(flat_world_mesh(sy, z, x, 0));
+                flat_retire_mesh(flat_world_mesh(sy, z, x, 1));
             }
         }
     }
@@ -2649,7 +2668,7 @@ static int flat_android_builder_batch_estimate(const FlatDirectMeshBuilder *b, i
 
 static void flat_android_evict_section_meshes(int sy, int cz, int cx) {
     for (int pass = 0; pass < 2; ++pass) {
-        FlatGLCpuMesh *m = &g_flat_section_gl_cpu_mesh[sy][cz][cx][pass];
+        FlatGLCpuMesh *m = flat_local_mesh(sy, cz, cx, pass);
         if (flat_android_mesh_gpu_bytes(m) || flat_android_mesh_gpu_batches(m)) flat_gl_cpu_mesh_free(m);
     }
     g_flat_section_valid[sy][cz][cx] = 0;
@@ -2679,8 +2698,8 @@ static int flat_android_reserve_gpu_mesh(size_t need_bytes, int need_batches,
             for (int cz = 0; cz < FLAT_RENDER_CHUNKS; ++cz) {
                 for (int cx = 0; cx < FLAT_RENDER_CHUNKS; ++cx) {
                     if (sy == protect_sy && cz == protect_cz && cx == protect_cx) continue;
-                    FlatGLCpuMesh *m0 = &g_flat_section_gl_cpu_mesh[sy][cz][cx][0];
-                    FlatGLCpuMesh *m1 = &g_flat_section_gl_cpu_mesh[sy][cz][cx][1];
+                    FlatGLCpuMesh *m0 = flat_local_mesh(sy, cz, cx, 0);
+                    FlatGLCpuMesh *m1 = flat_local_mesh(sy, cz, cx, 1);
                     if (!flat_android_mesh_gpu_bytes(m0) && !flat_android_mesh_gpu_bytes(m1)) continue;
                     long long dx = (long long)cx - player_cx;
                     long long dz = (long long)cz - player_cz;
@@ -2701,7 +2720,7 @@ static int flat_android_reserve_gpu_mesh(size_t need_bytes, int need_batches,
 #endif
 
 static int flat_gl_cpu_mesh_install(int sy, int cz, int cx, int pass, FlatDirectMeshBuilder *b, int skip, unsigned int version, int origin_x, int origin_z) {
-    FlatGLCpuMesh *m = &g_flat_section_gl_cpu_mesh[sy][cz][cx][pass];
+    FlatGLCpuMesh *m = flat_local_mesh(sy, cz, cx, pass);
     if (g_loggy_enabled && !skip && b) {
         g_loggy_mesh_installs++;
         g_loggy_mesh_install_vertices += (int)b->vcount;
@@ -2723,8 +2742,8 @@ static int flat_gl_cpu_mesh_install(int sy, int cz, int cx, int pass, FlatDirect
     next.vcount = b->vcount;
     next.icount = b->icount;
     next.version = version;
-    next.origin_x = origin_x;
-    next.origin_z = origin_z;
+    next.world_cx = floor_div16(origin_x) + cx;
+    next.world_cz = floor_div16(origin_z) + cz;
 
     size_t need_bytes = flat_android_builder_gpu_estimate(b);
     int need_batches = flat_android_builder_batch_estimate(b, pass);
@@ -2796,8 +2815,8 @@ static int flat_gl_cpu_mesh_install(int sy, int cz, int cx, int pass, FlatDirect
     m->vcount = b->vcount;
     m->icount = b->icount;
     m->version = version;
-    m->origin_x = origin_x;
-    m->origin_z = origin_z;
+    m->world_cx = floor_div16(origin_x) + cx;
+    m->world_cz = floor_div16(origin_z) + cz;
     m->valid = 1;
 #if defined(PEX_PLATFORM_LINUX_SDL2)
     flat_gl_cpu_mesh_upload_vbo(m);
@@ -2808,7 +2827,7 @@ static int flat_gl_cpu_mesh_install(int sy, int cz, int cx, int pass, FlatDirect
 }
 
 static int flat_gl_cpu_mesh_drawable(int sy, int cz, int cx, int pass) {
-    FlatGLCpuMesh *m = &g_flat_section_gl_cpu_mesh[sy][cz][cx][pass];
+    FlatGLCpuMesh *m = flat_local_mesh(sy, cz, cx, pass);
     return m->valid &&
 #if defined(PEX_PLATFORM_ANDROID) || defined(PEX_PLATFORM_ANDROID_TV)
            ((m->android_mesh[0] || m->android_mesh[1] || m->android_mesh[2]) || (m->v && m->i)) &&
@@ -2816,7 +2835,8 @@ static int flat_gl_cpu_mesh_drawable(int sy, int cz, int cx, int pass) {
            ((m->list != 0) || (m->v && m->i)) &&
 #endif
            m->vcount > 0 && m->icount > 0 &&
-           m->origin_x == g_flat_world_origin_x && m->origin_z == g_flat_world_origin_z;
+           m->world_cx == floor_div16(g_flat_world_origin_x) + cx &&
+           m->world_cz == floor_div16(g_flat_world_origin_z) + cz;
 }
 
 static int flat_gl_cpu_mesh_ready(int sy, int cz, int cx, int pass) {
@@ -2826,7 +2846,7 @@ static int flat_gl_cpu_mesh_ready(int sy, int cz, int cx, int pass) {
        background light-version drift as missing payload; that caused automatic
        rebuild loops and dark patch flicker. */
     return flat_gl_cpu_mesh_drawable(sy, cz, cx, pass) &&
-           g_flat_section_gl_cpu_mesh[sy][cz][cx][pass].version == g_flat_section_mesh_version[sy][cz][cx] &&
+           flat_local_mesh(sy, cz, cx, pass)->version == g_flat_section_mesh_version[sy][cz][cx] &&
            flat_chunk_light_ready(cx, cz);
 }
 
@@ -8475,6 +8495,55 @@ static int async_section_mesh_pending(void) {
     return pending;
 }
 
+/* A section snapshot has three X spans: a one-cell border on either
+   side and a contiguous, chunk-aligned row in the middle. Validate the
+   nine source chunks once per job. Missing cells start zeroed by submit. */
+static void flat_capture_mesh_snapshot(AsyncSectionMeshJob *j) {
+    unsigned char sky = (unsigned char)flat_java_default_sky_light();
+    for (int dz = -1; dz <= 1; ++dz) {
+        int cz = j->cz + dz;
+        int iz0 = dz < 0 ? 0 : dz > 0 ? ASYNC_SECTION_MESH_D - 1 : 1;
+        int rows = dz ? 1 : FLAT_RENDER_CHUNK;
+        for (int dx = -1; dx <= 1; ++dx) {
+            int cx = j->cx + dx;
+            int ix = dx < 0 ? 0 : dx > 0 ? ASYNC_SECTION_MESH_W - 1 : 1;
+            int width = dx ? 1 : FLAT_RENDER_CHUNK;
+            int px = flat_storage_x_world(j->origin_x + j->cx * FLAT_RENDER_CHUNK + ix - 1);
+            int pz = flat_storage_z_world(j->origin_z + j->cz * FLAT_RENDER_CHUNK + iz0 - 1);
+            /* A malformed or unaligned remote origin must never turn a
+               contiguous copy into an access past a physical row. */
+            int inside = flat_local_chunk_valid(cx,cz) &&
+                         px + width <= FLAT_WORLD_SIZE && pz + rows <= FLAT_WORLD_SIZE;
+            int loaded = inside && g_flat_world_chunk_generated[cz][cx] &&
+                g_flat_chunk_world_cx[cz][cx] == j->world_cx + dx &&
+                g_flat_chunk_world_cz[cz][cx] == j->world_cz + dz;
+            unsigned mask = loaded ? g_flat_chunk_section_non_empty_mask[cz][cx] : 0;
+            for (int iy = 0; iy < ASYNC_SECTION_MESH_H; ++iy) {
+                int y = j->sy * FLAT_RENDER_SECTION + iy - 1;
+                if (y < 0 || (!inside && y < FLAT_WORLD_HEIGHT)) continue;
+                int copy = loaded && y < FLAT_WORLD_HEIGHT;
+                int lit = copy && (mask & (1u << (y / FLAT_RENDER_SECTION)));
+                for (int r = 0; r < rows; ++r) {
+                    int i = (iy * ASYNC_SECTION_MESH_D + iz0 + r) * ASYNC_SECTION_MESH_W + ix;
+                    if (copy) {
+                        memcpy(j->blocks+i, &g_flat_blocks[y][pz+r][px], width);
+                        memcpy(j->meta+i, &g_flat_meta[y][pz+r][px], width);
+                        memcpy(j->levels+i, &g_flat_levels[y][pz+r][px], width);
+                    }
+                    if (!lit) {
+                        memset(j->sky_light+i, sky, width);
+                        continue;
+                    }
+                    for (int k = 0; k < width; ++k) {
+                        j->sky_light[i+k] = g_flat_sky_light[y][pz+r][px+k] & 15;
+                        j->block_light[i+k] = g_flat_block_light[y][pz+r][px+k] & 15;
+                    }
+                }
+            }
+        }
+    }
+}
+
 static int async_mesh_submit(int sy, int cx, int cz, int priority) {
     if (!flat_async_section_mesh_enabled()) return 0;
     if (sy < 0 || sy >= FLAT_RENDER_SECTIONS_Y || cz < 0 || cz >= FLAT_RENDER_CHUNKS || cx < 0 || cx >= FLAT_RENDER_CHUNKS) return 0;
@@ -8524,65 +8593,12 @@ static int async_mesh_submit(int sy, int cx, int cz, int priority) {
     job.version = g_flat_section_mesh_version[sy][cz][cx];
     job.light_version = g_flat_chunk_light_version[cz][cx];
     job.priority = priority ? 1 : 0;
-    int sx0 = job.origin_x + cx * FLAT_RENDER_CHUNK - 1;
-    int sy0 = FLAT_WORLD_Y_MIN + sy * FLAT_RENDER_SECTION - 1;
-    int sz0 = job.origin_z + cz * FLAT_RENDER_CHUNK - 1;
     double snapshot_start = profile_begin();
     if (g_loggy_enabled) {
         g_loggy_mesh_submit_calls++;
         g_loggy_mesh_submit_snapshot_cells += ASYNC_SECTION_MESH_W * ASYNC_SECTION_MESH_H * ASYNC_SECTION_MESH_D;
     }
-    /* Fast main-thread snapshot.  The old path called flat_get_* five times for
-       every one of 5832 cells.  That showed up as Mesh submit snapshot=4ms+ and
-       made an "async" rebuild still stall rendering.  Snapshot directly from the
-       fixed flat arrays when the cell is inside the current world window; fall
-       back to Java default sky / zero blocks for missing border chunks. */
-    int default_sky = flat_java_default_sky_light();
-    for (int iy = 0; iy < ASYNC_SECTION_MESH_H; iy++) {
-        int wy = sy0 + iy;
-        int y_ok = (wy >= FLAT_WORLD_Y_MIN && wy <= FLAT_WORLD_Y_MAX);
-        int yi = y_ok ? flat_y_index(wy) : 0;
-        for (int iz = 0; iz < ASYNC_SECTION_MESH_D; iz++) {
-            int wz = sz0 + iz;
-            int fz = wz - job.origin_z;
-            int pz = flat_storage_z_world(wz);
-            int z_ok = (fz >= 0 && fz < FLAT_WORLD_SIZE);
-            for (int ix = 0; ix < ASYNC_SECTION_MESH_W; ix++) {
-                int wx = sx0 + ix;
-                int fx = wx - job.origin_x;
-                int px = flat_storage_x_world(wx);
-                int idx = ((iy * ASYNC_SECTION_MESH_D) + iz) * ASYNC_SECTION_MESH_W + ix;
-                unsigned char b = 0, m = 0, lv = 0, skyv = 0, blv = 0;
-                if (y_ok && z_ok && fx >= 0 && fx < FLAT_WORLD_SIZE) {
-                    int lcx = fx / FLAT_RENDER_CHUNK;
-                    int lcz = fz / FLAT_RENDER_CHUNK;
-                    int chunk_ok = flat_local_chunk_valid(lcx, lcz) &&
-                        g_flat_world_chunk_generated[lcz][lcx] &&
-                        g_flat_chunk_world_cx[lcz][lcx] == floor_div16(wx) &&
-                        g_flat_chunk_world_cz[lcz][lcx] == floor_div16(wz);
-                    if (chunk_ok) {
-                        b = g_flat_blocks[yi][pz][px];
-                        m = g_flat_meta[yi][pz][px];
-                        lv = g_flat_levels[yi][pz][px];
-                        int lsy = (wy - FLAT_WORLD_Y_MIN) / FLAT_RENDER_SECTION;
-                        int storage_ok = flat_section_index_valid(lsy) &&
-                            ((g_flat_chunk_section_non_empty_mask[lcz][lcx] & (unsigned short)(1u << lsy)) != 0);
-                        skyv = storage_ok ? (unsigned char)(g_flat_sky_light[yi][pz][px] & 15) : (unsigned char)default_sky;
-                        blv = storage_ok ? (unsigned char)(g_flat_block_light[yi][pz][px] & 15) : 0;
-                    } else {
-                        skyv = (unsigned char)default_sky;
-                    }
-                } else {
-                    skyv = (wy > FLAT_WORLD_Y_MAX) ? (unsigned char)default_sky : 0;
-                }
-                job.blocks[idx] = b;
-                job.meta[idx] = m;
-                job.levels[idx] = lv;
-                job.sky_light[idx] = skyv;
-                job.block_light[idx] = blv;
-            }
-        }
-    }
+    flat_capture_mesh_snapshot(&job);
     profile_add_time(PROF_MESH_SUBMIT_SNAPSHOT, snapshot_start);
 
     if (flat_light_commit_busy()) return 2;
@@ -9719,7 +9735,7 @@ static void flat_android_draw_static_group(const FlatRenderSectionRef *refs, int
     for (int n = 0; n < count; ++n) {
         int i = reverse ? (count - 1 - n) : n;
         if (!flat_android_section_mesh_visible(&refs[i], pass)) continue;
-        FlatGLCpuMesh *m = &g_flat_section_gl_cpu_mesh[refs[i].sy][refs[i].cz][refs[i].cx][pass];
+        FlatGLCpuMesh *m = flat_local_mesh(refs[i].sy, refs[i].cz, refs[i].cx, pass);
         if (group >= 0 && group < 3 && m->android_mesh[group]) { found = 1; break; }
     }
     if (!found) return;
@@ -9732,7 +9748,7 @@ static void flat_android_draw_static_group(const FlatRenderSectionRef *refs, int
     for (int n = 0; n < count; ++n) {
         int i = reverse ? (count - 1 - n) : n;
         if (!flat_android_section_mesh_visible(&refs[i], pass)) continue;
-        FlatGLCpuMesh *m = &g_flat_section_gl_cpu_mesh[refs[i].sy][refs[i].cz][refs[i].cx][pass];
+        FlatGLCpuMesh *m = flat_local_mesh(refs[i].sy, refs[i].cz, refs[i].cx, pass);
         if (group >= 0 && group < 3 && m->android_mesh[group])
             pex_android_tv_static_mesh_draw(m->android_mesh[group]);
     }
@@ -9746,7 +9762,7 @@ static void flat_android_draw_cpu_fallbacks(const FlatRenderSectionRef *refs, in
     for (int n = 0; n < count; ++n) {
         int i = reverse ? (count - 1 - n) : n;
         if (!flat_android_section_mesh_visible(&refs[i], pass)) continue;
-        FlatGLCpuMesh *m = &g_flat_section_gl_cpu_mesh[refs[i].sy][refs[i].cz][refs[i].cx][pass];
+        FlatGLCpuMesh *m = flat_local_mesh(refs[i].sy, refs[i].cz, refs[i].cx, pass);
         if (!flat_android_mesh_has_gpu(m)) flat_gl_draw_cpu_mesh(m);
     }
     glDisableClientState(GL_COLOR_ARRAY);
@@ -9805,7 +9821,7 @@ static void draw_flat_section_passes_gl_cpu(const FlatRenderSectionRef *refs, in
         int cx = refs[i].cx, cz = refs[i].cz, sy = refs[i].sy;
         if (flat_chunk_light_ready(cx, cz) && g_flat_section_valid[sy][cz][cx] && !g_flat_section_skip_pass[sy][cz][cx][0] &&
             flat_gl_cpu_mesh_drawable(sy, cz, cx, 0)) {
-            flat_gl_draw_cpu_mesh(&g_flat_section_gl_cpu_mesh[sy][cz][cx][0]);
+            flat_gl_draw_cpu_mesh(flat_local_mesh(sy, cz, cx, 0));
         }
     }
 #if defined(PEX_PLATFORM_LINUX_SDL2)
@@ -9860,7 +9876,7 @@ static void draw_translucent_sections_gl_cpu(const FlatRenderSectionRef *refs, i
         int cx = refs[i].cx, cz = refs[i].cz, sy = refs[i].sy;
         if (flat_chunk_light_ready(cx, cz) && g_flat_section_valid[sy][cz][cx] && !g_flat_section_skip_pass[sy][cz][cx][1] &&
             flat_gl_cpu_mesh_drawable(sy, cz, cx, 1)) {
-            flat_gl_draw_cpu_mesh(&g_flat_section_gl_cpu_mesh[sy][cz][cx][1]);
+            flat_gl_draw_cpu_mesh(flat_local_mesh(sy, cz, cx, 1));
         }
     }
 #if defined(PEX_PLATFORM_LINUX_SDL2)
@@ -10989,6 +11005,34 @@ static void psp_fast_draw_world(void) {
 }
 #endif
 
+#if defined(PEX_PLATFORM_LINUX_SDL2)
+/* Use the terrain vertex layout even before the section worker finishes.
+   Immediate quads lack shader attributes and use different interpolation. */
+static void draw_pending_block_mesh(const FlatVisualEditBlock *e) {
+    FlatDirectMeshBuilder b;
+    flat_direct_begin(&b);
+    /* Reserve for a cube first. Complex models grow through the usual path. */
+    b.vcap = 32; b.icap = 48;
+    b.v = malloc(b.vcap * sizeof(*b.v));
+    b.i = malloc(b.icap * sizeof(*b.i));
+    if (b.v && b.i) draw_world_block_exposed(e->id, e->x, e->y, e->z);
+    flat_direct_end();
+    if (b.icount) {
+        if (!pex_shaders_use_original_vertex_colors()) flat_direct_resolve_builder_lightmap(&b);
+        FlatGLCpuMesh m = {0};
+        m.icount = b.icount;
+        if (e->id == BLOCK_GLASS) m.glass_icount = b.icount;
+        glVertexPointer(3, GL_FLOAT, sizeof(PexVertex), &b.v[0].x);
+        glTexCoordPointer(2, GL_FLOAT, sizeof(PexVertex), &b.v[0].u);
+        glColorPointer(4, GL_UNSIGNED_BYTE, sizeof(PexVertex), &b.v[0].color);
+        pex_shaders_terrain_array_pointers(b.v, 0);
+        flat_draw_index_ranges(&m, b.i);
+        pex_shaders_terrain_arrays_end();
+    }
+    flat_direct_free_builder(&b);
+}
+#endif
+
 static void draw_flat_visual_edit_overlays(void) {
     if (g_flat_visual_edit_count <= 0 || !tex_terrain.id) return;
     glEnable(GL_DEPTH_TEST);
@@ -10996,7 +11040,16 @@ static void draw_flat_visual_edit_overlays(void) {
     glEnable(GL_TEXTURE_2D);
     glBindTexture(GL_TEXTURE_2D, tex_terrain.id);
     glDisable(GL_BLEND);
-    glDisable(GL_ALPHA_TEST);
+    glDisable(GL_CULL_FACE);
+    glEnable(GL_ALPHA_TEST);
+    glAlphaFunc(GL_GREATER, .5f);
+    GLint old_shade = pex_gl_save_shade_model();
+    pex_gl_shade_model_smooth();
+#if defined(PEX_PLATFORM_LINUX_SDL2)
+    glEnableClientState(GL_VERTEX_ARRAY);
+    glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+    glEnableClientState(GL_COLOR_ARRAY);
+#endif
     glColor4f(1, 1, 1, 1);
 #if !defined(PEX_PLATFORM_PSP)
     glEnable(GL_POLYGON_OFFSET_FILL);
@@ -11018,12 +11071,23 @@ static void draw_flat_visual_edit_overlays(void) {
             flat_prune_visual_edit_index(i);
             continue;
         }
+#if defined(PEX_PLATFORM_LINUX_SDL2)
+        draw_pending_block_mesh(e);
+#else
         draw_world_block_exposed(e->id, e->x, e->y, e->z);
+#endif
         i++;
     }
 #if !defined(PEX_PLATFORM_PSP)
     glDisable(GL_POLYGON_OFFSET_FILL);
 #endif
+#if defined(PEX_PLATFORM_LINUX_SDL2)
+    glDisableClientState(GL_COLOR_ARRAY);
+    glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+    glDisableClientState(GL_VERTEX_ARRAY);
+#endif
+    pex_gl_restore_shade_model(old_shade);
+    glDisable(GL_ALPHA_TEST);
     glColor4f(1, 1, 1, 1);
 }
 
@@ -11065,6 +11129,9 @@ static void draw_flat_test_world(void) {
        Hold a short read-side critical section across cull/rebuild/draw so one
        frame cannot observe half of a metadata remap.  Voxel data itself is an
        absolute-coordinate ring and is not copied during this lock. */
+#if defined(PEX_PLATFORM_LINUX_SDL2)
+    if (g_flat_retired_count) flat_drain_retired_meshes(32);
+#endif
     flat_world_map_enter();
 
     /* Java-style WorldRenderer grid: build/draw 16x16x16 render sections.

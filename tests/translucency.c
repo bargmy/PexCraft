@@ -52,6 +52,106 @@ static int sample_glass(int face, int below) {
     return rgba[0];
 }
 
+static void test_mesh_snapshot(void) {
+    AsyncSectionMeshJob j = {0};
+    j.origin_x = g_flat_world_origin_x;
+    j.origin_z = g_flat_world_origin_z;
+    j.cx = flat_local_chunk_x(0);
+    j.cz = flat_local_chunk_z(0);
+    j.sy = 4;
+    for (int z = -1; z <= 1; ++z) for (int x = -1; x <= 1; ++x) {
+        int cx = j.cx + x, cz = j.cz + z;
+        g_flat_chunk_world_cx[cz][cx] = x;
+        g_flat_chunk_world_cz[cz][cx] = z;
+        g_flat_world_chunk_generated[cz][cx] = 1;
+        g_flat_chunk_section_non_empty_mask[cz][cx] = 1u << 4;
+    }
+    for (int z = -1; z <= 16; ++z) for (int x = -1; x <= 16; ++x) {
+        int pz = flat_storage_z_world(z), px = flat_storage_x_world(x);
+        g_flat_meta[64][pz][px] = (unsigned char)(x + 18*z);
+        g_flat_block_light[64][pz][px] = 0xf3;
+    }
+    flat_capture_mesh_snapshot(&j);
+    for (int z = -1; z <= 16; ++z) for (int x = -1; x <= 16; ++x) {
+        int i = (18 + z + 1)*18 + x + 1;
+        assert(j.meta[i] == (unsigned char)(x + 18*z) && j.block_light[i] == 3);
+        int pz = flat_storage_z_world(z), px = flat_storage_x_world(x);
+        g_flat_meta[64][pz][px] = g_flat_block_light[64][pz][px] = 0;
+    }
+    puts("Wrapped mesh snapshot checks passed");
+}
+
+static void test_mesh_slide(void) {
+    int ox = g_flat_world_origin_x, oz = g_flat_world_origin_z;
+    flat_gl_cpu_mesh_check_origin();
+    int n = FLAT_RENDER_CHUNKS;
+    for (int pass = 0; pass < 2; ++pass) {
+        for (int z = 0; z < n; ++z) for (int x = 0; x < n; ++x) {
+            FlatGLCpuMesh *m = flat_local_mesh(3,z,x,pass);
+            m->valid = 1;
+            m->version = 1 + x + n * (z + n * pass);
+        }
+    }
+    g_flat_world_origin_x += 16;
+    g_flat_world_origin_z -= 16;
+    flat_gl_cpu_mesh_check_origin();
+    for (int pass = 0; pass < 2; ++pass) {
+        for (int z = 0; z < n; ++z) for (int x = 0; x < n; ++x) {
+            FlatGLCpuMesh *m = flat_local_mesh(3,z,x,pass);
+            if (!z || x == n-1) assert(!m->valid);
+            else assert(m->valid && m->version == (unsigned)(2 + x + n * (z-1 + n * pass)));
+        }
+    }
+    assert(g_flat_retired_count == 2*(2*n-1));
+    flat_drain_retired_meshes(1);
+    assert(g_flat_retired_count == 2*(2*n-1)-1);
+    g_flat_world_origin_x = ox; g_flat_world_origin_z = oz;
+    flat_gl_cpu_mesh_check_origin();
+    flat_cpu_mesh_free_all();
+    assert(!g_flat_retired_count);
+    puts("Mesh window slide and deferred release checks passed");
+}
+
+static void test_placement_pixels(void) {
+    int cx = flat_local_chunk_x(0), cz = flat_local_chunk_z(0);
+    FlatRenderSectionRef ref = {cx,cz,4,0};
+    glMatrixMode(GL_PROJECTION); glLoadIdentity(); glOrtho(-.6,.6,-.6,.6,-2,2);
+    glMatrixMode(GL_MODELVIEW); glLoadIdentity(); glTranslatef(-.5f,-64.5f,-.5f);
+    glClearColor(1,0,1,1);
+    glDisable(GL_FOG);
+    glShadeModel(GL_FLAT);
+    int ids[] = {BLOCK_STONE, BLOCK_PLANKS, BLOCK_GRASS, BLOCK_GLASS};
+    for (int j = 0; j < 4; ++j) {
+        int id = ids[j];
+        flat_set_block_raw(0,64,0,id);
+        flat_set_meta_raw(0,64,0,id == BLOCK_PLANKS ? BLOCK_META_WOOD_BIRCH : 0);
+        g_flat_section_dirty[4][cz][cx] = 1;
+        flat_note_visual_edit_block(0,64,0,id);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        draw_flat_visual_edit_overlays();
+        unsigned char preview[4096], final[4096];
+        glReadPixels(0,0,32,32,GL_RGBA,GL_UNSIGNED_BYTE,preview);
+        FlatDirectMeshBuilder mesh;
+        flat_direct_begin(&mesh);
+        for (int face=0; face<6; ++face) emit_world_block_face(id,0,64,0,face);
+        flat_direct_end();
+        if (id == BLOCK_GLASS) mesh.glass_icount = mesh.icount;
+        assert(flat_gl_cpu_mesh_install(4,cz,cx,0,&mesh,0,1,g_flat_world_origin_x,g_flat_world_origin_z));
+        g_flat_section_valid[4][cz][cx] = 1;
+        g_flat_section_dirty[4][cz][cx] = g_flat_section_skip_pass[4][cz][cx][0] = 0;
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        draw_flat_section_passes_gl_cpu(&ref,1);
+        glReadPixels(0,0,32,32,GL_RGBA,GL_UNSIGNED_BYTE,final);
+        int changed=0, visible=0;
+        for (int k=0;k<4096;k+=4) {
+            if (memcmp(preview+k,final+k,4)) ++changed;
+            if (final[k]!=255 || final[k+1]!=0 || final[k+2]!=255) ++visible;
+        }
+        fprintf(stderr,"Placement id %d visible pixels %d differences %d\n",id,visible,changed);
+        assert(visible && !changed);
+    }
+}
+
 int main(void) {
     assert(SDL_Init(SDL_INIT_VIDEO) == 0);
     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
@@ -59,6 +159,8 @@ int main(void) {
     assert(window);
     SDL_GLContext context = SDL_GL_CreateContext(window);
     assert(context);
+    test_mesh_slide();
+    test_mesh_snapshot();
     glViewport(0, 0, 32, 32);
     glMatrixMode(GL_PROJECTION);
     glLoadIdentity();
@@ -111,6 +213,7 @@ int main(void) {
         assert(try_release_texture(&tex_end_sky,"misc/tunnel.png",1));
         assert(try_release_texture(&tex_end_crystal,"mob/enderdragon/crystal.png",0));
         assert(try_release_texture(&tex_terrain,"terrain.png",1));
+        test_placement_pixels();
         g_current_dimension = PEX_DIM_END;
         g_render_w = g_render_h = 32;
         g_opts.fov = 70;
