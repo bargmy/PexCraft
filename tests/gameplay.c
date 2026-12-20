@@ -2049,6 +2049,50 @@ static void test_gravity_neighbors(void) {
     puts("Sand and gravel neighbor timing, cross-chunk breaks, water and stacks passed");
 }
 
+static void test_two_torch_clock(void) {
+    /* Java 1.2.5 trace from two wall torches under wool, with dust over
+       their common support. Compare both axes and every tick after burnout. */
+    for (int axis=0;axis<2;axis++) for (int restart=-1;restart<=1;restart++) {
+        int dx=axis==0, dz=axis==1;
+        torch_change_count=0;
+        assert(!g_circuit_count);
+        flat_set_block_raw(8,130,8,BLOCK_WOOL);
+        for (int side=-1;side<=1;side+=2) {
+            int x=8+side*dx,z=8+side*dz;
+            flat_set_block_raw(x,130,z,BLOCK_REDSTONE_TORCH_ON);
+            flat_set_meta_raw(x,130,z,(axis ? 3 : 1)+(side<0));
+            flat_set_block_raw(x,131,z,BLOCK_WOOL);
+        }
+        flat_set_block_raw(8,131,8,BLOCK_REDSTONE_WIRE);
+        redstone_update_near(8,131,8);
+        for (int t=0;t<130;t++) {
+            if (t==100 && restart) {
+                int x=8+restart*dx-dz,z=8+restart*dz-dx;
+                flat_set_block(x,130,z,BLOCK_STONE);
+                redstone_update_near(x,130,z);
+            }
+            int high=t<58 && t%4<2;
+            int left=high && t<30, right=high && (t<2 || t>=32);
+            if (restart && t>=102) {
+                int first=t<104, second=!first && t%4<2;
+                left=restart<0 ? first : second;
+                right=restart>0 ? first : second;
+            }
+            assert(flat_get_meta(8,131,8)==((left || right) ? 15 : 0));
+            assert(flat_get_block(8-dx,130,8-dz)==(left ? BLOCK_REDSTONE_TORCH_ON : BLOCK_REDSTONE_TORCH_OFF));
+            assert(flat_get_block(8+dx,130,8+dz)==(right ? BLOCK_REDSTONE_TORCH_ON : BLOCK_REDSTONE_TORCH_OFF));
+            ++g_ingame_ticks;
+            update_circuits();
+        }
+        if (restart) flat_set_block_raw(8+restart*dx-dz,130,8+restart*dz-dx,0);
+        g_circuit_count=0;
+        for (int side=-1;side<=1;side++) for (int y=130;y<=132;y++)
+            flat_set_block_raw(8+side*dx,y,8+side*dz,0);
+    }
+    torch_change_count=0;
+    puts("Two-torch clock matched Java for 130 ticks on both axes");
+}
+
 static void test_power_neighbors(void) {
     /* A stair run spanning the old vertical scan limit and a chunk seam. */
     for (int i=0;i<10;i++) {
@@ -2177,6 +2221,7 @@ static void test_support_and_monsters(void) {
     g_flat_chunk_world_cx[cz][east]=1;
     g_flat_chunk_world_cz[cz][east]=0;
     test_gravity_neighbors();
+    test_two_torch_clock();
     test_power_neighbors();
     flat_set_block(15,79,8,BLOCK_STONE);
     flat_set_block(16,80,8,BLOCK_STONE);

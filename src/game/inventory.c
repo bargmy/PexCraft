@@ -7181,7 +7181,7 @@ static void circuit_check(int x,int y,int z,int id) {
     } else if (id==BLOCK_REDSTONE_REPEATER_ON || id==BLOCK_REDSTONE_REPEATER_OFF) {
         if (repeater_input(x,y,z,meta)!=(id==BLOCK_REDSTONE_REPEATER_ON))
             circuit_schedule(x,y,z,id,2+2*(meta>>2));
-    } else if (torch_input(x,y,z,meta)==(id==BLOCK_REDSTONE_TORCH_ON)) {
+    } else { /* Sample the support when the scheduled tick runs. */
         circuit_schedule(x,y,z,id,2);
     }
 }
@@ -7309,6 +7309,11 @@ static void redstone_update_near(int cx, int cy, int cz) {
         }
     }
     size_t dust_end=count;
+    /* A torch changing the dust on its support receives the feedback
+       update before the other torches attached to that support. */
+    int origin=flat_get_block(cx,cy,cz);
+    if (count>1 && (origin==BLOCK_REDSTONE_TORCH_ON || origin==BLOCK_REDSTONE_TORCH_OFF))
+        circuit_check(cx,cy,cz,origin);
     /* Notify receivers only after dust settles. A dispenser also checks
        power at the cell over it. Both door halves route to the lower one. */
     for (size_t i=0;i<count;i++) {
@@ -7329,6 +7334,15 @@ static void redstone_update_near(int cx, int cy, int cz) {
                     power_change_append(&changes,local,&count,&capacity,x,y,z);
                 /* Powered rails propagate along track but emit no redstone. */
                 if (i>=dust_end) continue;
+                if (!distance && (id==BLOCK_REDSTONE_TORCH_ON || id==BLOCK_REDSTONE_TORCH_OFF) &&
+                    torch_input(x,y,z,flat_get_meta(x,y,z))!=(id==BLOCK_REDSTONE_TORCH_ON)) continue;
+                if (distance==2 && (id==BLOCK_REDSTONE_TORCH_ON || id==BLOCK_REDSTONE_TORCH_OFF)) {
+                    /* Only a signal at the torch's support can reach it
+                       indirectly. An edit two cells away through air cannot. */
+                    int a=x,b=y,c=z;
+                    torch_support(flat_get_meta(x,y,z),&a,&b,&c);
+                    if (!signal || abs(a-p.x)+abs(b-p.y)+abs(c-p.z)!=1) continue;
+                }
                 int via_cube=(id==BLOCK_FENCE_GATE || id==BLOCK_TRAPDOOR || block_is_door_id(id)) &&
                     distance==2 && (
                     (dx && block_is_normal_cube_125(flat_get_block(p.x+(dx>0?1:-1),p.y,p.z))) ||
@@ -7371,12 +7385,17 @@ static int torch_burned_out(int x,int y,int z,int shutting_off) {
 }
 
 static void update_circuits(void) {
-    /* Newly scheduled ticks must wait until the following game tick. */
-    for (int i=g_circuit_count-1;i>=0;i--) {
+    /* Equal deadlines run in insertion order. Remove only the current
+       entry so later ticks still suppress duplicate neighbor requests.
+       Anything appended during dispatch starts aging next game tick. */
+    int pending=g_circuit_count;
+    for (int i=0;pending>0;--pending) {
         CircuitTick t=g_circuit_ticks[i];
-        if (!flat_chunk_has_render_data_at_block(t.x,t.z)) continue;
-        if (--g_circuit_ticks[i].remaining>0) continue;
-        g_circuit_ticks[i]=g_circuit_ticks[--g_circuit_count];
+        if (!flat_chunk_has_render_data_at_block(t.x,t.z) ||
+            --g_circuit_ticks[i].remaining>0) { ++i; continue; }
+        --g_circuit_count;
+        memmove(g_circuit_ticks+i,g_circuit_ticks+i+1,
+                (g_circuit_count-i)*sizeof(*g_circuit_ticks));
         int x=t.x,y=t.y,z=t.z,id=t.id;
         if (flat_get_block(x,y,z)!=id) continue;
         int meta=flat_get_meta(x,y,z), next=id;

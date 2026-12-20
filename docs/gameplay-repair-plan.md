@@ -213,3 +213,9 @@ The old redstone scan visited a 33×7×33 box around an edit, so tall circuits c
 Compared Java 1.2.5 detector contact bounds, the 20-tick occupancy recheck, power into the supporting block, gate and trapdoor open bits, and the eight-link powered rail search. The gameplay suite covers all four rail directions with a slope, an isolated open door, a boat versus a cart, removing a dust branch, and placing and breaking a cover on a ten-step dust staircase across a loaded chunk boundary.
 
 The checks establish specific power states. Minecart acceleration and braking, unloaded and reloaded timing, piston behavior and complete simultaneous update ordering are still open.
+
+## Two-torch feedback clock
+
+A pair of opposing wall torches under wool feeds the dust above their shared support. With both initially lit, Java 1.2.5 switches both off at tick 2. One side pulses first, then the other takes over after the first reaches eight shutoffs. Both have burned out by tick 58. They stay off without a new notification. Placing a block beside either torch at tick 100 restarts it at tick 102.
+
+The local scheduler now preserves insertion order for equal deadlines and evaluates torch support when the scheduled tick runs. The regression checks both torch states and the dust level for 130 ticks on both axes with no restart and with a restart on either side. Different initial histories can change which torch pulses first.
