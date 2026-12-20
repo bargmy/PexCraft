@@ -219,3 +219,9 @@ The checks establish specific power states. Minecart acceleration and braking, u
 A pair of opposing wall torches under wool feeds the dust above their shared support. With both initially lit, Java 1.2.5 switches both off at tick 2. One side pulses first, then the other takes over after the first reaches eight shutoffs. Both have burned out by tick 58. They stay off without a new notification. Placing a block beside either torch at tick 100 restarts it at tick 102.
 
 The local scheduler now preserves insertion order for equal deadlines and evaluates torch support when the scheduled tick runs. The regression checks both torch states and the dust level for 130 ticks on both axes with no restart and with a restart on either side. Different initial histories can change which torch pulses first.
+
+## Piston and wooden pressure plate
+
+The bent four-dust run ends at strength 12. In the Java 1.2.5 probe the east-facing base changes from metadata 5 to 13, with a moving block in front followed by a head. Releasing the plate returns it to 5. PexCraft checks the input on the next circuit tick and installs the final geometry in one step. The intermediate animation, precise short pulses, moving-block collisions and simultaneous piston events remain open.
+
+The gameplay regression covers the plate and elbow, front input exclusion, all six directions, sticky pulls, wool metadata, player displacement, an obstruction, a cross-chunk 12-block push and a rejected 13-block push. The OpenGL regression compares placement previews with cached meshes and checks the side texture direction for the body and head.

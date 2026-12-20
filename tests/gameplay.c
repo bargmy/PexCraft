@@ -2049,6 +2049,77 @@ static void test_gravity_neighbors(void) {
     puts("Sand and gravel neighbor timing, cross-chunk breaks, water and stacks passed");
 }
 
+static void test_piston_updates(void) {
+    /* Wooden plate, elbow, straight run into the back of a piston. */
+    for (int x=4;x<=8;x++) for (int z=6;z<=9;z++)
+        flat_set_block_raw(x,139,z,BLOCK_SAND);
+    flat_set_block_raw(5,140,9,BLOCK_WOOD_PRESSURE_PLATE);
+    flat_set_block_raw(5,140,8,BLOCK_REDSTONE_WIRE);
+    for (int x=5;x<8;x++) flat_set_block_raw(x,140,7,BLOCK_REDSTONE_WIRE);
+    flat_set_block_raw(8,140,7,BLOCK_PISTON);
+    flat_set_meta_raw(8,140,7,5);
+    float px=g_player_x, py=g_player_y, pz=g_player_z;
+    g_player_x=9.5f; g_player_y=141.62f; g_player_z=7.5f;
+    for (int on=1;on>=0;on--) {
+        flat_set_meta_raw(5,140,9,on);
+        redstone_update_near(5,140,9);
+        update_circuits();
+        assert(g_player_x==10.5f);
+        assert(flat_get_meta(7,140,7)==12*on);
+        assert(flat_get_meta(8,140,7)==5+8*on);
+        assert(flat_get_block(9,140,7)==(on?BLOCK_PISTON_EXTENSION:0));
+    }
+    g_player_x=px; g_player_y=py; g_player_z=pz;
+    for (int x=4;x<=8;x++) for (int z=6;z<=9;z++) for (int y=139;y<=140;y++)
+        flat_set_block_raw(x,y,z,0);
+    for (int d=0;d<6;d++) for (int sticky=0;sticky<=1;sticky++) {
+        int dx=piston_dx[d],dy=piston_dy[d],dz=piston_dz[d];
+        int a=8+dx,b=140+dy,c=8+dz;
+        flat_set_block_raw(8,140,8,sticky?BLOCK_STICKY_PISTON:BLOCK_PISTON);
+        flat_set_meta_raw(8,140,8,d);
+        flat_set_block_raw(a,b,c,BLOCK_LEVER);
+        flat_set_meta_raw(a,b,c,9);
+        redstone_update_near(a,b,c);
+        update_circuits();
+        assert(flat_get_meta(8,140,8)==d);
+        flat_set_block_raw(a,b,c,BLOCK_WOOL);
+        flat_set_meta_raw(a,b,c,12);
+        flat_set_block_raw(8-dx,140-dy,8-dz,BLOCK_REDSTONE_TORCH_ON);
+        flat_set_meta_raw(8-dx,140-dy,8-dz,dy==1?5:dx?3:1);
+        redstone_update_near(8,140,8);
+        update_circuits();
+        assert(flat_get_block(a,b,c)==BLOCK_PISTON_EXTENSION);
+        assert(flat_get_meta(a,b,c)==d+8*sticky);
+        assert(flat_get_meta(a+dx,b+dy,c+dz)==12);
+        flat_set_block_raw(8-dx,140-dy,8-dz,0);
+        redstone_update_near(8,140,8);
+        update_circuits();
+        assert(flat_get_meta(8,140,8)==d);
+        assert(flat_get_block(a,b,c)==(sticky?BLOCK_WOOL:0));
+        assert(flat_get_meta(a+dx,b+dy,c+dz)==(sticky?0:12));
+        flat_set_block_raw(a,b,c,0);
+        flat_set_block_raw(a+dx,b+dy,c+dz,0);
+        flat_set_block_raw(8,140,8,0);
+    }
+    flat_set_block_raw(8,140,8,BLOCK_PISTON);
+    flat_set_meta_raw(8,140,8,5);
+    flat_set_block_raw(7,140,8,BLOCK_LEVER);
+    flat_set_meta_raw(7,140,8,9);
+    for (int x=9;x<=21;x++) flat_set_block_raw(x,140,8,BLOCK_STONE);
+    for (int end=0;end<4;end++) {
+        const int targets[]={BLOCK_STONE,BLOCK_OBSIDIAN,BLOCK_CHEST,0};
+        flat_set_block_raw(21,140,8,targets[end]);
+        redstone_update_near(8,140,8);
+        update_circuits();
+        assert(flat_get_meta(8,140,8)==(end==3?13:5));
+        assert(flat_get_block(21,140,8)==(end==3?BLOCK_STONE:targets[end]));
+    }
+    flat_set_block(8,140,8,0);
+    assert(!flat_get_block(9,140,8));
+    for (int x=7;x<=21;x++) flat_set_block_raw(x,140,8,0);
+    puts("Piston pressure plate, facing, sticky pull and push limits passed");
+}
+
 static void test_two_torch_clock(void) {
     /* Java 1.2.5 trace from two wall torches under wool, with dust over
        their common support. Compare both axes and every tick after burnout. */
@@ -2222,6 +2293,7 @@ static void test_support_and_monsters(void) {
     g_flat_chunk_world_cz[cz][east]=0;
     test_gravity_neighbors();
     test_two_torch_clock();
+    test_piston_updates();
     test_power_neighbors();
     flat_set_block(15,79,8,BLOCK_STONE);
     flat_set_block(16,80,8,BLOCK_STONE);

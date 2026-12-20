@@ -3486,6 +3486,9 @@ static void play_note_block(int x, int y, int z, int tune) {
 
 static void update_rail_and_plant_support(int x, int y, int z, int id);
 
+static const int piston_dx[]={0,0,0,0,-1,1}, piston_dy[]={-1,1,0,0,0,0}, piston_dz[]={0,0,-1,1,0,0};
+static int piston_base(int id) { return id==BLOCK_PISTON || id==BLOCK_STICKY_PISTON; }
+
 static void flat_set_block(int x, int y, int z, int id) {
     if (!flat_in_bounds(x, y, z)) return;
 
@@ -3494,6 +3497,14 @@ static void flat_set_block(int x, int y, int z, int id) {
         if (i >= 0) g_notes[i] = g_notes[--g_note_count];
     }
     int previous = flat_get_block(x,y,z);
+    if (!g_mp_connected && previous!=id && piston_base(previous)) {
+        int m=flat_get_meta(x,y,z), d=m&7;
+        if ((m&8) && d<6) {
+            int a=x+piston_dx[d], b=y+piston_dy[d], c=z+piston_dz[d];
+            if (flat_get_block(a,b,c)==BLOCK_PISTON_EXTENSION && (flat_get_meta(a,b,c)&7)==d)
+                flat_set_block(a,b,c,0);
+        }
+    }
     int rail_edit = block_is_rail_id(id) || block_is_rail_id(previous);
     flat_set_block_raw(x, y, z, id);
     if (!g_mp_connected && previous != id) update_rail_and_plant_support(x,y,z,id);
@@ -5237,8 +5248,29 @@ static void flat_add_collision_box(FlatAABB *boxes, int *count, int max_boxes, c
     boxes[(*count)++] = b;
 }
 
+/* Local coordinates shared by the collision and terrain meshes. */
+static FlatAABB piston_box(int d,int head,int extended,int rod) {
+    float inset=rod ? .375f : 0;
+    float lo[]={inset,inset,inset}, hi[]={1-inset,1-inset,1-inset};
+    int axis=d<2 ? 1 : d<4 ? 2 : 0;
+    float back=rod ? -.25f : head ? .75f : 0;
+    float front=rod || (!head && extended) ? .75f : 1;
+    lo[axis]=(d&1) ? back : 1-front;
+    hi[axis]=(d&1) ? front : 1-back;
+    return (FlatAABB){lo[0],lo[1],lo[2],hi[0],hi[1],hi[2]};
+}
+
 static void flat_block_add_collision_boxes(int id, int x, int y, int z, int state, const FlatAABB *query, FlatAABB *boxes, int *count, int max_boxes) {
     if (id <= 0 || block_is_liquid(id) || id == BLOCK_WEB || id == BLOCK_LADDER) return;
+    if (piston_base(id) || id==BLOCK_PISTON_EXTENSION) {
+        int head=id==BLOCK_PISTON_EXTENSION;
+        for (int rod=0;rod<=head;rod++) {
+            FlatAABB b=piston_box(state&7,head,state&8,rod);
+            flat_add_collision_box(boxes,count,max_boxes,query,x+b.minx,y+b.miny,z+b.minz,
+                                   x+b.maxx,y+b.maxy,z+b.maxz);
+        }
+        return;
+    }
     if (block_is_door_id(id)) {
         int m = state;
         int lower_y = door_meta_is_upper(m) ? y - 1 : y;
@@ -7233,8 +7265,11 @@ static int update_powered_rail(int x,int y,int z) {
     return 1;
 }
 
+#include "piston.c"
+
 static void redstone_notify_device(int x,int y,int z,int id,int notify_hinge) {
-    if (block_is_door_id(id)) {
+    if (piston_base(id)) piston_check(x,y,z,id);
+    else if (block_is_door_id(id)) {
         if (!notify_hinge && !redstone_receives_power(x,door_lower_y_at(x,y,z),z,2)) return;
         redstone_set_door_open_if_needed(x, y, z);
     } else if (id==BLOCK_FENCE_GATE || id==BLOCK_TRAPDOOR) {
@@ -7399,6 +7434,7 @@ static void update_circuits(void) {
         int x=t.x,y=t.y,z=t.z,id=t.id;
         if (flat_get_block(x,y,z)!=id) continue;
         int meta=flat_get_meta(x,y,z), next=id;
+        if (piston_base(id)) { piston_act(x,y,z,id,meta); continue; }
         if (id==BLOCK_REDSTONE_LAMP_ON) {
             if (!redstone_receives_power(x,y,z,1)) next=BLOCK_REDSTONE_LAMP_OFF;
         } else if (id==BLOCK_REDSTONE_REPEATER_OFF) {
@@ -7838,6 +7874,14 @@ static void break_target_block(void) {
     int id = flat_get_block(g_break_x, g_break_y, g_break_z);
     int break_meta = flat_get_meta(g_break_x, g_break_y, g_break_z);
     if (id == 0 || (id == BLOCK_BEDROCK && !player_is_creative())) return;
+    if (!g_mp_connected && id==BLOCK_PISTON_EXTENSION && (break_meta&7)<6) {
+        int d=break_meta&7;
+        int x=g_break_x-piston_dx[d],y=g_break_y-piston_dy[d],z=g_break_z-piston_dz[d];
+        if (piston_base(flat_get_block(x,y,z)) && flat_get_meta(x,y,z)==(8|d)) {
+            g_break_x=x; g_break_y=y; g_break_z=z;
+            id=flat_get_block(x,y,z); break_meta=8|d;
+        }
+    }
     int harvestable = !player_is_creative() && held_item_can_harvest_drop(id);
     if (harvestable && !harvest_sheared(id, &g_inventory[g_selected_hotbar_slot]))
         player_add_exhaustion(0.025f);

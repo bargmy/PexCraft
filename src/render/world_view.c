@@ -5280,7 +5280,7 @@ static int block_texture_resolve(int block_id, int meta, int face) {
         case BLOCK_PISTON: {
             int dir = meta & 7;
             int front = (block_id == BLOCK_STICKY_PISTON) ? 106 : 107;
-            if (dir <= 5 && face == dir) return front;
+            if (dir <= 5 && face == dir) return (meta&8) ? 110 : front;
             if (dir <= 5 && face == (dir ^ 1)) return 109;
             return 108;
         }
@@ -6920,6 +6920,7 @@ static void draw_fence_block_model(int id, int x, int y, int z) {
 }
 
 static int block_uses_special_model(int id) {
+    if (piston_base(id) || id==BLOCK_PISTON_EXTENSION) return 1;
     return id == BLOCK_CHEST || id == BLOCK_FURNACE || id == BLOCK_FURNACE_LIT || block_is_door_id(id) || id == BLOCK_LADDER || id == BLOCK_BED || id == BLOCK_SNOW_LAYER ||
            id == BLOCK_CAKE || id == BLOCK_TRAPDOOR || id == BLOCK_FENCE_GATE ||
            id == BLOCK_REDSTONE_REPEATER_OFF || id == BLOCK_REDSTONE_REPEATER_ON ||
@@ -7065,6 +7066,47 @@ static void draw_sign_post_board(int x, int y, int z, int rotation) {
     glEnd();
 }
 
+/* Side texture V runs from the working face to the back, even for
+   horizontal pistons. Emit world vertices directly for the mesh builder. */
+static void draw_piston(int id,int x,int y,int z) {
+    static const int corners[6][4] = {
+        {4,5,1,0},{2,3,7,6},{3,2,0,1},{6,7,5,4},{2,6,4,0},{7,3,1,5}
+    };
+    int m=flat_get_meta(x,y,z), d=m&7, head=id==BLOCK_PISTON_EXTENSION;
+    if (d>=6) d=1;
+    int sticky=head ? (m&8) : id==BLOCK_STICKY_PISTON;
+    int axis=d<2 ? 1 : d<4 ? 2 : 0;
+    glBegin(GL_QUADS);
+    for (int rod=0;rod<=head;rod++) {
+        FlatAABB box=piston_box(d,head,m&8,rod);
+        float lo[]={box.minx,box.miny,box.minz}, hi[]={box.maxx,box.maxy,box.maxz};
+        for (int f=0;f<6;f++) {
+            int cap=(f>>1)==(d>>1);
+            if (rod && cap) continue;
+            int tile=!cap ? 108 : f!=d ? (head?107:109) :
+                     !head && (m&8) ? 110 : sticky ? 106 : 107;
+            float u0,v0,u1,v1;
+            terrain_tile_uv(tile,&u0,&v0,&u1,&v1);
+            world_set_shade(world_face_base_shade(f));
+            for (int i=0;i<4;i++) {
+                int k=corners[f][i];
+                float p[]={k&1?hi[0]:lo[0], k&2?hi[1]:lo[1], k&4?hi[2]:lo[2]};
+                float u=i==1 || i==2, v=i>=2;
+                if (!cap) {
+                    int normal=f<2 ? 1 : f<4 ? 2 : 0;
+                    int across=3-normal-axis;
+                    u=p[across];
+                    if ((axis==(normal+1)%3) ^ (d&1) ^ (f&1)) u=1-u;
+                    v=(d&1) ? 1-p[axis] : p[axis];
+                    if (rod) { u=v-.25f; v=p[across]+.375f; }
+                }
+                world_tex_vertex(x+p[0],y+p[1],z+p[2],u0+u*(u1-u0),v0+v*(v1-v0));
+            }
+        }
+    }
+    glEnd();
+}
+
 static void draw_placed_bed(int x, int y, int z) {
     int meta = flat_get_meta(x,y,z), dir = meta & 3;
     static const int toward_head[4] = {3,4,2,5};
@@ -7099,6 +7141,7 @@ static void draw_special_block_model(int id, int x, int y, int z) {
     world_style_set_pos(x, y, z);
     world_light_set_pos(x, y, z);
     if (id == BLOCK_CHEST) { draw_connected_chest_block(x, y, z); return; }
+    if (piston_base(id) || id==BLOCK_PISTON_EXTENSION) { draw_piston(id,x,y,z); return; }
     if (id == BLOCK_BED) { draw_placed_bed(x,y,z); return; }
     if (id == BLOCK_FURNACE || id == BLOCK_FURNACE_LIT) { draw_furnace_block_model(id, x, y, z); return; }
     if (id == BLOCK_SNOW_LAYER) { glBegin(GL_QUADS); emit_snow_layer_block(x, y, z); glEnd(); glColor4f(1,1,1,1); return; }

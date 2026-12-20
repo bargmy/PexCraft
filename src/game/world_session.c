@@ -1590,7 +1590,8 @@ static int load_current_world_state(void) {
                 if (fread(&t,sizeof(t),1,f)!=1) break;
                 if (t.remaining>0 && t.remaining<=8 && t.y>=0 && t.y<FLAT_WORLD_HEIGHT &&
                     llabs((long long)t.x)<=30000000 && llabs((long long)t.z)<=30000000 &&
-                    (t.id==BLOCK_REDSTONE_LAMP_ON || t.id==BLOCK_REDSTONE_TORCH_ON ||
+                    (t.id==BLOCK_PISTON || t.id==BLOCK_STICKY_PISTON ||
+                     t.id==BLOCK_REDSTONE_LAMP_ON || t.id==BLOCK_REDSTONE_TORCH_ON ||
                      t.id==BLOCK_REDSTONE_TORCH_OFF || t.id==BLOCK_REDSTONE_REPEATER_ON ||
                      t.id==BLOCK_REDSTONE_REPEATER_OFF)) g_circuit_ticks[g_circuit_count++]=t;
             }

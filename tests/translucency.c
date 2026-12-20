@@ -145,7 +145,13 @@ static void test_placement_pixels(void) {
     const int states[][2] = {
         {BLOCK_STONE,0}, {BLOCK_PLANKS,BLOCK_META_WOOD_BIRCH}, {BLOCK_GRASS,0}, {BLOCK_GLASS,0},
         {BLOCK_SLAB,11}, {BLOCK_DOUBLE_SLAB,3}, {BLOCK_WOOD_STAIRS,5}, {BLOCK_JACK_O_LANTERN,0},
-        {BLOCK_DISPENSER,3}, {BLOCK_PISTON,3}, {BLOCK_SIGN_POST,2}, {BLOCK_WALL_SIGN,4},
+        {BLOCK_DISPENSER,3}, {BLOCK_SIGN_POST,2}, {BLOCK_WALL_SIGN,4},
+        {BLOCK_PISTON,0}, {BLOCK_PISTON,1}, {BLOCK_PISTON,2},
+        {BLOCK_PISTON,3}, {BLOCK_PISTON,4}, {BLOCK_PISTON,5},
+        {BLOCK_STICKY_PISTON,8}, {BLOCK_STICKY_PISTON,9}, {BLOCK_STICKY_PISTON,10},
+        {BLOCK_STICKY_PISTON,11}, {BLOCK_STICKY_PISTON,12}, {BLOCK_STICKY_PISTON,13},
+        {BLOCK_PISTON_EXTENSION,0}, {BLOCK_PISTON_EXTENSION,1}, {BLOCK_PISTON_EXTENSION,2},
+        {BLOCK_PISTON_EXTENSION,3}, {BLOCK_PISTON_EXTENSION,4}, {BLOCK_PISTON_EXTENSION,5},
         {BLOCK_BED,0}, {BLOCK_BED,8}, {BLOCK_BED,1}, {BLOCK_BED,9},
         {BLOCK_BED,2}, {BLOCK_BED,10}, {BLOCK_BED,3}, {BLOCK_BED,11}
     };
@@ -163,6 +169,19 @@ static void test_placement_pixels(void) {
         flat_direct_begin(&mesh);
         if (block_uses_special_model(id)) draw_special_block_model(id,0,64,0);
         else for (int face=0; face<6; ++face) emit_world_block_face(id,0,64,0,face);
+        if (piston_base(id) || id==BLOCK_PISTON_EXTENSION) {
+            assert(mesh.vcount==(id==BLOCK_PISTON_EXTENSION ? 40 : 24));
+            int d=states[j][1]&7;
+            for (int face=0;face<6;face++) {
+                if ((face>>1)==(d>>1)) continue;
+                for (int i=4*face;i<4*face+4;i++) for (int k=4*face;k<4*face+4;k++) {
+                    float advance=(mesh.v[i].x-mesh.v[k].x)*piston_dx[d]+
+                                  (mesh.v[i].y-mesh.v[k].y)*piston_dy[d]+
+                                  (mesh.v[i].z-mesh.v[k].z)*piston_dz[d];
+                    if (advance>0) assert(mesh.v[i].v<mesh.v[k].v);
+                }
+            }
+        }
         if (id == BLOCK_SLAB) {
             for (unsigned k=0; k<mesh.vcount; ++k) assert(mesh.v[k].y >= 64.5f);
         }
