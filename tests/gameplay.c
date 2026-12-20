@@ -28,6 +28,30 @@ static void test_dropped_items(void) {
     g_inventory[0] = make_stack(BLOCK_DIRT, 3, 0);
     inventory_drop_selected_one();
     assert(g_inventory[0].count == 3 && stack_same_item(&e->stack, &tagged));
+    g_game_mode=1;
+    assert(player_is_creative());
+    inventory_drop_selected_one();
+    assert(g_inventory[0].count==3); /* Full entity pool cannot consume the stack. */
+    memset(g_drops,0,sizeof(g_drops));
+    g_inventory[0]=tagged;
+    inventory_drop_selected_one();
+    assert(g_inventory[0].count==1 && stack_same_item(&g_inventory[0],&tagged));
+    inventory_drop_selected_one();
+    inventory_drop_selected_one();
+    assert(stack_empty(&g_inventory[0]) && !e[2].active);
+    for (int i=0;i<2;i++)
+        assert(e[i].active && e[i].stack.count==1 && stack_same_item(&e[i].stack,&tagged));
+    g_inventory[0]=make_stack(ITEM_PICKAXE_DIAMOND,1,17);
+    inventory_drop_selected_one();
+    assert(stack_empty(&g_inventory[0]) && e[2].active && e[2].stack.damage==17);
+    g_carried_stack=make_stack(BLOCK_WOOL,4,12);
+    creative_mouse_click(-1000,-1000,1);
+    assert(g_carried_stack.count==3 && e[3].stack.count==1 && e[3].stack.damage==12);
+    creative_mouse_click(-1000,-1000,0);
+    assert(stack_empty(&g_carried_stack) && e[4].stack.count==3 && e[4].stack.damage==12);
+    g_game_mode=0;
+    assert(!player_is_creative());
+    puts("Creative finite hotbar drops, full pool and cursor throws passed");
     memset(g_drops, 0, sizeof(g_drops));
     g_inventory[0] = make_stack(BLOCK_STONE, 1, 0);
     assert(inventory_add_stack_partial(&tagged) == 2);

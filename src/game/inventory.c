@@ -6169,7 +6169,8 @@ static void inventory_drop_selected_one(void) {
     one.count = 1;
     if (g_mp_connected) pex_net_send_drop_item(one);
     else if (!spawn_item_stack(g_player_x, g_player_y - 0.30f, g_player_z, one, 0)) return;
-    if (!player_is_creative() && --s->count <= 0) stack_clear(s);
+    /* Throwing transfers one item from the hotbar in both game modes. */
+    if (--s->count <= 0) stack_clear(s);
     pex_stats_add_general(PEX_STAT_DROPS, 1);
     restart_hand_swing();
 }
