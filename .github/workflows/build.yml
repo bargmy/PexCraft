@@ -814,8 +814,19 @@ jobs:
           rm -rf "$toolchain_root"
           mkdir -p "$toolchain_root"
 
-          curl -L "${{ matrix.toolchain_url }}" -o "$archive"
-          file "$archive" || true
+          # A redirect can return an HTML error page with HTTP 200.
+          for attempt in 1 2 3; do
+            if curl --fail --location --retry 2 --connect-timeout 30 "${{ matrix.toolchain_url }}" -o "$archive" &&
+               gzip -t "$archive"; then
+              break
+            fi
+            file "$archive" || true
+            if [ "$attempt" = 3 ]; then
+              echo "::error::Failed to download a valid webOS SDK archive"
+              exit 1
+            fi
+            sleep "$((attempt * 5))"
+          done
           tar -xaf "$archive" -C "$toolchain_root"
 
           echo "Extracted SDK layout:"
