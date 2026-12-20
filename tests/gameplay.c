@@ -842,6 +842,31 @@ static void test_neighbor_faces(void) {
         }
     }
     g_opts.sf_trees=trees;
+    /* Mesh order is top, bottom, north, south, west, east. Give each
+       vertical pair opposing sky and block gradients to catch packed max. */
+    const int offsets[][2]={{0,0},{0,-1},{0,1},{-1,0},{1,0}};
+    FlatDirectMeshBuilder mesh;
+    for (int id=8;id<=11;id++) {
+        /* Keep all samples within the allocated section at Y 80..95. */
+        flat_set_fluid(8,84,8,id,0);
+        flat_set_light_value_kind(FLAT_JAVA_LIGHT_KIND_SKY,8,83,8,6);
+        flat_set_light_value_kind(FLAT_JAVA_LIGHT_KIND_BLOCK,8,83,8,3);
+        for (int j=0;j<5;j++) {
+            int x=8+offsets[j][0], z=8+offsets[j][1];
+            flat_set_light_value_kind(FLAT_JAVA_LIGHT_KIND_SKY,x,84,z,2);
+            flat_set_light_value_kind(FLAT_JAVA_LIGHT_KIND_BLOCK,x,84,z,15-j);
+            flat_set_light_value_kind(FLAT_JAVA_LIGHT_KIND_SKY,x,85,z,8+j);
+            flat_set_light_value_kind(FLAT_JAVA_LIGHT_KIND_BLOCK,x,85,z,1);
+        }
+        flat_direct_begin(&mesh);
+        emit_liquid_block_faces(id,8,84,8);
+        flat_direct_end();
+        assert(mesh.vcount==24);
+        const unsigned expected[]={0x8000F0,0x6000F0,0x9000E0,0xA000D0,0xB000C0,0xC000B0};
+        for (int i=0;i<24;i++) assert(mesh.v[i].light==expected[i/4]);
+        flat_direct_free_builder(&mesh);
+    }
+    flat_set_block_raw(8,84,8,0);
     /* New World-4, translated from (-408,62,-192). A falling column
        feeds the covered level-2 flow, leaving a sloped exposed top. */
     flat_set_block_raw(8,81,8,BLOCK_COBBLESTONE);
@@ -849,11 +874,14 @@ static void test_neighbor_faces(void) {
     flat_set_fluid(9,80,8,BLOCK_STILL_LAVA,4);
     flat_set_fluid(8,80,9,BLOCK_STILL_LAVA,8);
     flat_set_fluid(8,81,9,BLOCK_STILL_LAVA,8);
-    FlatDirectMeshBuilder mesh;
+    flat_set_light_value_kind(FLAT_JAVA_LIGHT_KIND_BLOCK,8,80,8,15);
+    flat_set_light_value_kind(FLAT_JAVA_LIGHT_KIND_BLOCK,8,81,8,0);
     flat_direct_begin(&mesh);
     emit_liquid_block_faces(BLOCK_STILL_LAVA,8,80,8);
     flat_direct_end();
-    assert(mesh.vcount>=4 && mesh.v[0].y>80 && mesh.v[0].y<81);
+    assert(mesh.vcount>=4);
+    for (int i=0;i<4;i++) assert((mesh.v[i].light & 0xF0)==0xF0);
+    assert(mesh.v[0].y>80 && mesh.v[0].y<81);
     assert(mesh.v[1].y==81 && mesh.v[2].y==81 && mesh.v[3].y>80 && mesh.v[3].y<81);
     flat_direct_free_builder(&mesh);
     for (int y=80;y<=81;y++) for (int z=8;z<=9;z++) for (int x=8;x<=9;x++) flat_set_block_raw(x,y,z,0);

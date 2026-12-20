@@ -2155,11 +2155,6 @@ static int java_water_color_at(int x, int z) {
                         java_raw_water_color_at(x - 1, z + 1), java_raw_water_color_at(x, z + 1), java_raw_water_color_at(x + 1, z + 1));
 }
 
-static void world_set_liquid_shade(int is_water, int x, int z, float shade) {
-    if (is_water) world_set_color_shade(java_water_color_at(x, z), shade);
-    else world_set_shade(shade);
-}
-
 static int java_block_normal_cube_at(int x, int y, int z) {
     int id = flat_get_block(x, y, z);
     return id != 0 && flat_light_opacity_for_id(id) >= 255 && flat_block_is_solid(id);
@@ -7269,6 +7264,29 @@ static void liquid_side_uvs_source(int tile, float h_a, float h_b,
     *v_bottom = ((float)ty + (float)tile_h - 0.01f) / ah;
 }
 
+/* The surface starts at the fluid cell. Other faces start just outside
+   the block. Each light channel takes the brighter of two vertical samples. */
+static uint32_t liquid_face_light(int x, int y, int z, int face) {
+    if (face == 0) --y;
+    else if (face == 2) --z;
+    else if (face == 3) ++z;
+    else if (face == 4) --x;
+    else if (face == 5) ++x;
+    uint32_t a = flat_pack_sky_block_light(x,y,z,0);
+    uint32_t b = flat_pack_sky_block_light(x,y+1,z,0);
+    uint32_t sky = (a > b ? a : b) & 0xF00000u;
+    uint32_t block = (a & 0xF0u) > (b & 0xF0u) ? a : b;
+    return sky | (block & 0xF0u);
+}
+
+static void world_set_liquid_shade(int is_water, int x, int y, int z, int face) {
+    uint32_t light = g_force_fullbright_item_model ? item_model_light() : liquid_face_light(x,y,z,face);
+    int rgb = is_water ? java_water_color_at(x,z) : 0xFFFFFF;
+    float scale = world_face_base_shade(face) / 255.f;
+    flat_direct_set_color_light4f(((rgb >> 16) & 255)*scale, ((rgb >> 8) & 255)*scale,
+                                  (rgb & 255)*scale, 1.f, light);
+}
+
 static void emit_liquid_block_faces(int id, int x, int y, int z) {
     int is_water = (id == BLOCK_WATER || id == BLOCK_STILL_WATER);
     int top_tile = liquid_top_tile_for_block(id);
@@ -7285,8 +7303,7 @@ static void emit_liquid_block_faces(int id, int x, int y, int z) {
     world_style_set_pos(x, y, z);
 
     if (liquid_face_exposed(x, y, z, 1)) {
-        world_light_set_pos_for_face(x, y, z, 1);
-        world_set_liquid_shade(is_water, x, z, 1.0f);
+        world_set_liquid_shade(is_water, x, y, z, 1);
         float u00, v00, u01, v01, u11, v11, u10, v10;
         float flow_angle = liquid_flow_angle_at(x, y, z, is_water);
         int surface_tile = flow_angle > -999.0f ? side_tile : top_tile;
@@ -7299,8 +7316,7 @@ static void emit_liquid_block_faces(int id, int x, int y, int z) {
     }
 
     if (liquid_face_exposed(x, y, z, 0)) {
-        world_light_set_pos_for_face(x, y, z, 0);
-        world_set_liquid_shade(is_water, x, z, 0.5f);
+        world_set_liquid_shade(is_water, x, y, z, 0);
         terrain_tile_uv(top_tile, &u0, &v0, &u1, &v1);
         world_tex_vertex(x0, y0, z1, u0, v0);
         world_tex_vertex(x1, y0, z1, u1, v0);
@@ -7311,8 +7327,7 @@ static void emit_liquid_block_faces(int id, int x, int y, int z) {
     if (liquid_face_exposed(x, y, z, 2)) {
         float vu0, vu1, va, vb, vbot;
         liquid_side_uvs_source(side_tile, h10, h00, &vu0, &vu1, &va, &vb, &vbot);
-        world_light_set_pos_for_face(x, y, z, 2);
-        world_set_liquid_shade(is_water, x, z, 0.8f);
+        world_set_liquid_shade(is_water, x, y, z, 2);
         world_tex_vertex(x1, (float)y + h10, z0, vu0, va);
         world_tex_vertex(x0, (float)y + h00, z0, vu1, vb);
         world_tex_vertex(x0, y0, z0, vu1, vbot);
@@ -7321,8 +7336,7 @@ static void emit_liquid_block_faces(int id, int x, int y, int z) {
     if (liquid_face_exposed(x, y, z, 3)) {
         float vu0, vu1, va, vb, vbot;
         liquid_side_uvs_source(side_tile, h01, h11, &vu0, &vu1, &va, &vb, &vbot);
-        world_light_set_pos_for_face(x, y, z, 3);
-        world_set_liquid_shade(is_water, x, z, 0.8f);
+        world_set_liquid_shade(is_water, x, y, z, 3);
         world_tex_vertex(x0, (float)y + h01, z1, vu0, va);
         world_tex_vertex(x1, (float)y + h11, z1, vu1, vb);
         world_tex_vertex(x1, y0, z1, vu1, vbot);
@@ -7331,8 +7345,7 @@ static void emit_liquid_block_faces(int id, int x, int y, int z) {
     if (liquid_face_exposed(x, y, z, 4)) {
         float vu0, vu1, va, vb, vbot;
         liquid_side_uvs_source(side_tile, h00, h01, &vu0, &vu1, &va, &vb, &vbot);
-        world_light_set_pos_for_face(x, y, z, 4);
-        world_set_liquid_shade(is_water, x, z, 0.6f);
+        world_set_liquid_shade(is_water, x, y, z, 4);
         world_tex_vertex(x0, (float)y + h00, z0, vu0, va);
         world_tex_vertex(x0, (float)y + h01, z1, vu1, vb);
         world_tex_vertex(x0, y0, z1, vu1, vbot);
@@ -7341,8 +7354,7 @@ static void emit_liquid_block_faces(int id, int x, int y, int z) {
     if (liquid_face_exposed(x, y, z, 5)) {
         float vu0, vu1, va, vb, vbot;
         liquid_side_uvs_source(side_tile, h11, h10, &vu0, &vu1, &va, &vb, &vbot);
-        world_light_set_pos_for_face(x, y, z, 5);
-        world_set_liquid_shade(is_water, x, z, 0.6f);
+        world_set_liquid_shade(is_water, x, y, z, 5);
         world_tex_vertex(x1, (float)y + h11, z1, vu0, va);
         world_tex_vertex(x1, (float)y + h10, z0, vu1, vb);
         world_tex_vertex(x1, y0, z0, vu1, vbot);
@@ -7370,7 +7382,7 @@ static void draw_liquid_block(int id, float x, float y, float z) {
     world_style_set_pos(ix, iy, iz);
 
     if (liquid_face_exposed(ix, iy, iz, 1)) {
-        world_set_liquid_shade(is_water, ix, iz, 1.0f);
+        world_set_liquid_shade(is_water, ix, iy, iz, 1);
         float u00, v00, u01, v01, u11, v11, u10, v10;
         float flow_angle = liquid_flow_angle_at(ix, iy, iz, is_water);
         int surface_tile = flow_angle > -999.0f ? side_tile : top_tile;
@@ -7385,7 +7397,7 @@ static void draw_liquid_block(int id, float x, float y, float z) {
     }
 
     if (liquid_face_exposed(ix, iy, iz, 0)) {
-        world_set_liquid_shade(is_water, ix, iz, 0.5f);
+        world_set_liquid_shade(is_water, ix, iy, iz, 0);
         terrain_tile_uv(top_tile, &u0, &v0, &u1, &v1);
         glBegin(GL_QUADS);
         world_tex_vertex(x0, y0, z1, u0, v0); world_tex_vertex(x1, y0, z1, u1, v0); world_tex_vertex(x1, y0, z0, u1, v1); world_tex_vertex(x0, y0, z0, u0, v1);
@@ -7393,27 +7405,28 @@ static void draw_liquid_block(int id, float x, float y, float z) {
     }
 
     glBegin(GL_QUADS);
-    world_set_liquid_shade(is_water, ix, iz, 0.8f);
     if (liquid_face_exposed(ix, iy, iz, 2)) {
+        world_set_liquid_shade(is_water, ix, iy, iz, 2);
         float vu0, vu1, va, vb, vbot;
         liquid_side_uvs_source(side_tile, h10, h00, &vu0, &vu1, &va, &vb, &vbot);
         world_tex_vertex(x1,y+h10,z0,vu0,va); world_tex_vertex(x0,y+h00,z0,vu1,vb); world_tex_vertex(x0,y0,z0,vu1,vbot); world_tex_vertex(x1,y0,z0,vu0,vbot);
     }
     if (liquid_face_exposed(ix, iy, iz, 3)) {
+        world_set_liquid_shade(is_water, ix, iy, iz, 3);
         float vu0, vu1, va, vb, vbot;
         liquid_side_uvs_source(side_tile, h01, h11, &vu0, &vu1, &va, &vb, &vbot);
         world_tex_vertex(x0,y+h01,z1,vu0,va); world_tex_vertex(x1,y+h11,z1,vu1,vb); world_tex_vertex(x1,y0,z1,vu1,vbot); world_tex_vertex(x0,y0,z1,vu0,vbot);
     }
     if (liquid_face_exposed(ix, iy, iz, 4)) {
+        world_set_liquid_shade(is_water, ix, iy, iz, 4);
         float vu0, vu1, va, vb, vbot;
         liquid_side_uvs_source(side_tile, h00, h01, &vu0, &vu1, &va, &vb, &vbot);
-        world_set_liquid_shade(is_water, ix, iz, 0.6f);
         world_tex_vertex(x0,y+h00,z0,vu0,va); world_tex_vertex(x0,y+h01,z1,vu1,vb); world_tex_vertex(x0,y0,z1,vu1,vbot); world_tex_vertex(x0,y0,z0,vu0,vbot);
     }
     if (liquid_face_exposed(ix, iy, iz, 5)) {
+        world_set_liquid_shade(is_water, ix, iy, iz, 5);
         float vu0, vu1, va, vb, vbot;
         liquid_side_uvs_source(side_tile, h11, h10, &vu0, &vu1, &va, &vb, &vbot);
-        world_set_liquid_shade(is_water, ix, iz, 0.6f);
         world_tex_vertex(x1,y+h11,z1,vu0,va); world_tex_vertex(x1,y+h10,z0,vu1,vb); world_tex_vertex(x1,y0,z0,vu1,vbot); world_tex_vertex(x1,y0,z1,vu0,vbot);
     }
     glEnd();

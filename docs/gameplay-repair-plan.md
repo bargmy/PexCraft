@@ -161,3 +161,9 @@ Java 1.2.5 rejects a chest touching an existing double chest, including the gap 
 A level-2 lava flow under cobblestone at (-408, 62, -192) lost its sloped top. The mesh test recreates the flow beside a falling column. A solid ceiling can leave a gap above the liquid surface, so only liquid of the same family suppresses that top.
 
 Two Java runs gave identical face decisions. The comparison covered 67 terrain and liquid IDs against 125 neighbor IDs, six directions and both leaf modes. All 100,500 decisions matched at default metadata. This comparison excludes custom model geometry. The suite also checks the actual vertices of the covered lava slope.
+
+## Liquid surface brightness, 20 December
+
+The covered lava slope had a visible top but took its brightness only from the dark cobblestone above it. Java 1.2.5 samples the liquid cell for the top, the cell below for the bottom and the adjacent cell for each side. Each face combines that sample with the one directly above it, choosing the larger sky and block levels independently. The same rule now applies to chunk meshes and immediate rendering.
+
+The four liquid IDs matched Java for all 262,144 pairs of packed light samples in two comparisons. The mesh test checks all 24 vertices per liquid and verifies that the slope under cobblestone retains block light 15. These tests cover lighting inputs before the final lightmap and texture are applied.
