@@ -328,6 +328,53 @@ int main(void) {
         assert(try_release_texture(&tex_end_sky,"misc/tunnel.png",1));
         assert(try_release_texture(&tex_end_crystal,"mob/enderdragon/crystal.png",0));
         assert(try_release_texture(&tex_terrain,"terrain.png",1));
+        assert(try_release_texture(&tex_items,"gui/items.png",0));
+        Texture dial={0};
+        assert(try_release_texture(&dial,"misc/dial.png",0));
+        take_clock_dial(&dial);
+        assert(clock_dial_ready && tex_items.w==256 && tex_items.h==256);
+        unsigned char day[1024], night[1024], needle[1024];
+        glBindTexture(GL_TEXTURE_2D,tex_items.id);
+        draw_instrument_tile(ITEM_CLOCK,0,day,16);
+        draw_instrument_tile(ITEM_CLOCK,M_PI,night,16);
+        assert(memcmp(day,night,sizeof(day))!=0);
+        draw_instrument_tile(ITEM_COMPASS,0,needle,16);
+        assert(needle[4*(9*16+8)]==255 && needle[4*(9*16+8)+1]==20);
+        draw_instrument_tile(ITEM_COMPASS,M_PI/2,needle,16);
+        assert(needle[4*(7*16+13)]==255 && needle[4*(7*16+13)+1]==20);
+        unsigned char *atlas=malloc(256*256*4);
+        assert(atlas);
+        glGetTexImage(GL_TEXTURE_2D,0,GL_RGBA,GL_UNSIGNED_BYTE,atlas);
+        int masked=0;
+        for (int i=0;i<256*256;i++) {
+            int tile=(i/4096)*16+(i%256)/16;
+            unsigned char *base=tex_items.rgba+4*i, *gpu=atlas+4*i;
+            if (tile!=70 && tile!=54) assert(!memcmp(base,gpu,4));
+            if (tile==70 && base[0] && base[0]==base[2] && !base[1]) {
+                masked++;
+                assert(memcmp(base,gpu,4));
+            }
+        }
+        assert(masked>0);
+        long long old_time=g_world_time;
+        int old_ticks=g_ingame_ticks;
+        g_world_time=5999;
+        update_item_instruments();
+        glGetTexImage(GL_TEXTURE_2D,0,GL_RGBA,GL_UNSIGNED_BYTE,atlas);
+        for (int y=0;y<16;y++)
+            assert(!memcmp(atlas+4*((64+y)*256+96),day+64*y,64));
+        g_world_time=17999;
+        for (int i=0;i<120;i++) {
+            g_ingame_ticks++;
+            update_item_instruments();
+        }
+        glGetTexImage(GL_TEXTURE_2D,0,GL_RGBA,GL_UNSIGNED_BYTE,atlas);
+        for (int y=0;y<16;y++)
+            assert(!memcmp(atlas+4*((64+y)*256+96),night+64*y,64));
+        g_world_time=old_time;
+        g_ingame_ticks=old_ticks;
+        free(atlas);
+        puts("Clock mask, day/night, compass rotation and adjacent atlas cells passed");
         test_placement_pixels();
         /* Two ticks of translation, sampled halfway through each frame.
            The destination must be absent from static section geometry. */

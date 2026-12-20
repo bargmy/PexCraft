@@ -11373,8 +11373,97 @@ static void draw_flat_visual_edit_overlays(void) {
     glColor4f(1, 1, 1, 1);
 }
 
+/* Keep the original atlas immutable so the needle never leaves a trail. */
+typedef struct { double angle, velocity; } ItemDial;
+
+static void tick_item_dial(ItemDial *dial,double target) {
+    double delta=fmod(target-dial->angle,2*M_PI);
+    if (delta < -M_PI) delta+=2*M_PI;
+    if (delta >= M_PI) delta-=2*M_PI;
+    if (delta>1) delta=1;
+    if (delta< -1) delta=-1;
+    dial->velocity=(dial->velocity+delta*.1)*.8;
+    dial->angle+=dial->velocity;
+}
+
+static void draw_instrument_tile(int id,double angle,unsigned char *pixels,int size) {
+    int tile=item_icon_tile(id), left=(tile%16)*size, top=(tile/16)*size;
+    double s=sin(angle), c=cos(angle);
+    for (int y=0;y<size;y++)
+        memcpy(pixels+4*y*size,tex_items.rgba+4*((top+y)*tex_items.w+left),4*size);
+    if (id==ITEM_CLOCK) {
+        for (int y=0;y<size;y++) for (int x=0;x<size;x++) {
+            unsigned char *p=pixels+4*(y*size+x);
+            if (!p[0] || p[0]!=p[2] || p[1]) continue;
+            double dx=.5-(double)x/(size-1), dy=(double)y/(size-1)-.5;
+            int u=(int)((dx*c+dy*s+.5)*16)&15;
+            int v=(int)((dy*c-dx*s+.5)*16)&15;
+            int shade=p[0];
+            const unsigned char fallback[4]={v<8?90:18,v<8?176:25,v<8?255:60,255};
+            const unsigned char *color=clock_dial_ready ? clock_dial+4*(v*16+u) : fallback;
+            for (int k=0;k<3;k++) p[k]=color[k]*shade/255;
+            p[3]=color[3];
+        }
+    } else {
+        for (int arm=0;arm<2;arm++) for (int i=arm?-8:-4;i<=(arm?16:4);i++) {
+            int x=(int)(8.5+(arm?s:c)*i*.3);
+            int y=(int)(7.5+(arm?c:-s)*i*.15);
+            int red=arm && i>=0;
+            for (int j=y*size/16;j<(y+1)*size/16;j++)
+                for (int k=x*size/16;k<(x+1)*size/16;k++) {
+                    unsigned char *p=pixels+4*(j*size+k);
+                    p[0]=red?255:100;
+                    p[1]=p[2]=red?20:100;
+                    p[3]=255;
+                }
+        }
+    }
+    glTexSubImage2D(GL_TEXTURE_2D,0,left,top,size,size,GL_RGBA,GL_UNSIGNED_BYTE,pixels);
+}
+
+static void update_item_instruments(void) {
+    static ItemDial clock, compass;
+    static int last_tick=-1;
+    static unsigned int atlas;
+    static unsigned int noise=132741u;
+    if (!tex_items.id || !tex_items.rgba || tex_items.w!=tex_items.h ||
+        tex_items.w<256 || tex_items.w%16 || tex_items.w>4096) return;
+    if (last_tick==g_ingame_ticks && atlas==tex_items.id) return;
+    int size=tex_items.w/16;
+    unsigned char small[16*16*4];
+    unsigned char *pixels=size==16 ? small : malloc(4*size*size);
+    if (!pixels) return;
+    int steps=g_ingame_ticks-last_tick;
+    if (steps<1 || steps>20 || !atlas) steps=1;
+    last_tick=g_ingame_ticks;
+    atlas=tex_items.id;
+    double time=-2*M_PI*world_sun_angle(1.0f);
+    double x=0,z=0;
+    if (g_passive_spawn_point_seed==g_world_seed) {
+        x=floor(g_passive_spawn_point_x);
+        z=floor(g_passive_spawn_point_z);
+    }
+    double bearing=(g_player_yaw-90)*M_PI/180-atan2(z-g_player_z,x-g_player_x);
+    while (steps--) {
+        if (g_current_dimension) {
+            /* Cosmetic motion must not advance the simulation RNG. */
+            noise=noise*1664525u+1013904223u;
+            time=noise*(2*M_PI/4294967296.);
+            noise=noise*1664525u+1013904223u;
+            bearing=noise*(2*M_PI/4294967296.);
+        }
+        tick_item_dial(&clock,time);
+        tick_item_dial(&compass,bearing);
+    }
+    glBindTexture(GL_TEXTURE_2D,tex_items.id);
+    draw_instrument_tile(ITEM_CLOCK,clock.angle,pixels,size);
+    draw_instrument_tile(ITEM_COMPASS,compass.angle,pixels,size);
+    if (pixels!=small) free(pixels);
+}
+
 static void draw_flat_test_world(void) {
     if (!tex_terrain.id) return;
+    update_item_instruments();
     update_portal_texture_animation();
     update_liquid_texture_animation();
 #if defined(PEX_PLATFORM_PSP) && defined(PEX_PSP_FAST_WORLD) && PEX_PSP_FAST_WORLD

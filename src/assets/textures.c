@@ -1662,6 +1662,19 @@ static int load_xinput_hud_texture(void) {
 #endif
 }
 
+/* Only the CPU dial pixels are needed after loading a pack. */
+static unsigned char clock_dial[16*16*4];
+static int clock_dial_ready;
+static void take_clock_dial(Texture *dial) {
+    if (dial->rgba && dial->w>0 && dial->h>0) {
+        for (int y=0;y<16;y++) for (int x=0;x<16;x++)
+            memcpy(clock_dial+4*(y*16+x),
+                   dial->rgba+4*((y*dial->h/16)*dial->w+x*dial->w/16),4);
+        clock_dial_ready=1;
+    }
+    free_texture(dial);
+}
+
 static int load_release_textures_from_pack(void) {
     if (!pack_is_installed()) return 0;
     int ok = 1;
@@ -1701,6 +1714,11 @@ static int load_release_textures_from_pack(void) {
     try_release_texture(&tex_chest_entity, "item\\chest.png", 0);
     try_release_texture(&tex_large_chest_entity, "item\\largechest.png", 0);
     try_release_texture(&tex_items, "gui\\items.png", 0);
+    {
+        Texture dial={0};
+        try_release_texture(&dial, "misc\\dial.png", 0);
+        take_clock_dial(&dial);
+    }
     try_release_texture(&tex_xporb, "item\\xporb.png", 0);
     try_release_texture(&tex_arrows, "item\\arrows.png", 0);
     for (int m = 0; m < 5; m++) for (int l = 0; l < 2; l++) free_texture(&tex_armor[m][l]);
@@ -1793,6 +1811,7 @@ static int load_release_textures_from_pack(void) {
 }
 
 static int load_default_textures(void) {
+    clock_dial_ready=0;
 #if defined(PEX_PLATFORM_PSP) || defined(PEX_PLATFORM_WII)
     /* Console builds must never stop booting just because an embedded texture is missing.
        Log every asset, then create a tiny fallback texture so we can reach the
@@ -2199,6 +2218,11 @@ static void apply_texture_pack_index(int index) {
         try_pack_texture(e, &tex_arrows, "item\\arrows.png", 0);
         try_pack_texture(e, &tex_large_chest_entity, "item\\largechest.png", 0);
         try_pack_texture(e, &tex_items, "gui\\items.png", 0);
+        {
+            Texture dial={0};
+            try_pack_texture(e, &dial, "misc\\dial.png", 0);
+            take_clock_dial(&dial);
+        }
         try_pack_texture(e, &tex_armor[0][0], "armor\\cloth_1.png", 0);
         try_pack_texture(e, &tex_armor[0][1], "armor\\cloth_2.png", 0);
         try_pack_texture(e, &tex_armor[1][0], "armor\\chain_1.png", 0);
