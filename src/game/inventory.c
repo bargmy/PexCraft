@@ -3369,6 +3369,9 @@ static void flat_set_block_raw(int x, int y, int z, int id) {
     if (block_is_liquid(id)) fluid_check_for_harden(x, y, z);
 }
 
+typedef struct { int x,y,z,id,remaining; } GravityTick;
+static GravityTick *gravity_ticks;
+static size_t gravity_count, gravity_capacity;
 static void wake_falling_blocks_around(int x, int y, int z);
 
 static void drop_block_no_particles(int x, int y, int z, int drop_ok);
@@ -4248,6 +4251,7 @@ static void flat_world_reset_blocks(void) {
     torch_change_count=0;
     fluid_reset();
     fire_reset();
+    gravity_count=0;
     memset(g_falling_blocks, 0, sizeof(g_falling_blocks));
     memset(g_button_timers, 0, sizeof(g_button_timers));
     memset(g_pressure_plate_timers, 0, sizeof(g_pressure_plate_timers));
@@ -4310,6 +4314,7 @@ static void flat_world_unload_state(void) {
     torch_change_count=0;
     fluid_reset();
     fire_reset();
+    gravity_count=0;
     memset(g_falling_blocks, 0, sizeof(g_falling_blocks));
     memset(g_button_timers, 0, sizeof(g_button_timers));
     memset(g_pressure_plate_timers, 0, sizeof(g_pressure_plate_timers));
@@ -11034,7 +11039,7 @@ static int active_world_sim_radius(void) {
 }
 
 static int falling_block_can_fall_through(int id) {
-    return id == 0 || id == BLOCK_FIRE || block_is_liquid(id) || id == BLOCK_SNOW_LAYER;
+    return id == 0 || id == BLOCK_FIRE || block_is_liquid(id);
 }
 
 static int move_falling_block(FlatFallingBlock *fb) {
@@ -11097,20 +11102,64 @@ static int prime_tnt(int x, int y, int z, int chain) {
 }
 
 static void wake_falling_block_at(int x, int y, int z) {
-    if (g_mp_connected) return;
-    g_falling_wakeups_accum++;
-    if (!flat_in_bounds(x, y, z) || y <= FLAT_WORLD_Y_MIN) return;
-    int id = flat_get_block(x, y, z);
+    if (!flat_in_bounds(x,y,z)) return;
+    int id=flat_get_block(x,y,z);
     if (!block_is_falling_type(id)) return;
-    if (!falling_block_can_fall_through(flat_get_block(x, y - 1, z))) return;
-    spawn_falling_block_entity(x, y, z, id);
+    ++g_falling_wakeups_accum;
+    /* A second notification must not postpone the first scheduled check. */
+    for (size_t i=0;i<gravity_count;i++) {
+        GravityTick *t=&gravity_ticks[i];
+        if (t->x==x && t->y==y && t->z==z && t->id==id) return;
+    }
+    if (gravity_count==gravity_capacity) {
+        size_t capacity=gravity_capacity ? gravity_capacity*2 : 64;
+        GravityTick *ticks=realloc(gravity_ticks,capacity*sizeof(*ticks));
+        if (!ticks) return;
+        gravity_ticks=ticks;
+        gravity_capacity=capacity;
+    }
+    gravity_ticks[gravity_count++]=(GravityTick){x,y,z,id,3};
 }
 
 static void wake_falling_blocks_around(int x, int y, int z) {
     if (g_mp_connected) return;
-    /* Block updates wake gravity immediately.  There is no background scanner. */
-    wake_falling_block_at(x, y, z);
-    if (y < FLAT_WORLD_Y_MAX) wake_falling_block_at(x, y + 1, z);
+    wake_falling_block_at(x,y,z);
+    wake_falling_block_at(x-1,y,z);
+    wake_falling_block_at(x+1,y,z);
+    wake_falling_block_at(x,y-1,z);
+    wake_falling_block_at(x,y+1,z);
+    wake_falling_block_at(x,y,z-1);
+    wake_falling_block_at(x,y,z+1);
+}
+
+static void tick_gravity_updates(void) {
+    if (!gravity_count || g_mp_connected) return;
+    /* Decide support for the whole batch before removing any source.
+       New notifications from a falling block start their own three ticks. */
+    GravityTick ready[MAX_FALLING_BLOCK_ENTITIES];
+    int count=0;
+    size_t keep=0;
+    for (size_t i=0;i<gravity_count;i++) {
+        GravityTick t=gravity_ticks[i];
+        if (--t.remaining>0) { gravity_ticks[keep++]=t; continue; }
+        if (!flat_in_bounds(t.x,t.y,t.z) || flat_get_block(t.x,t.y,t.z)!=t.id ||
+            !falling_block_can_fall_through(flat_get_block(t.x,t.y-1,t.z))) continue;
+        if (count<MAX_FALLING_BLOCK_ENTITIES) ready[count++]=t;
+        else { t.remaining=1; gravity_ticks[keep++]=t; }
+    }
+    gravity_count=keep;
+    if (!count) return;
+    flat_begin_persistent_edit();
+    for (int i=0;i<count;i++) {
+        GravityTick t=ready[i];
+        if (spawn_falling_block_entity(t.x,t.y,t.z,t.id))
+            unsupported_block_neighbor_cleanup(t.x,t.y,t.z);
+        else {
+            /* The entity pool is shared with TNT. Retry when a slot opens. */
+            wake_falling_block_at(t.x,t.y,t.z);
+        }
+    }
+    flat_end_persistent_edit();
 }
 
 static void finish_falling_block_entity(FlatFallingBlock *fb) {
@@ -11119,8 +11168,10 @@ static void finish_falling_block_entity(FlatFallingBlock *fb) {
     int by = (int)floorf(fb->y);
     int bz = (int)floorf(fb->z);
     int target = flat_get_block(bx, by, bz);
-    if (flat_in_bounds(bx, by, bz) && falling_block_can_fall_through(target)) {
+    if (flat_in_bounds(bx, by, bz) && (falling_block_can_fall_through(target) || target==BLOCK_SNOW_LAYER)) {
+        flat_begin_persistent_edit();
         flat_set_block(bx, by, bz, fb->block_id);
+        flat_end_persistent_edit();
     } else {
         int drop = block_drop_id(fb->block_id);
         if (drop > 0) spawn_item_stack(fb->x, fb->y, fb->z, make_stack(drop, 1, 0), 1);
@@ -11129,9 +11180,7 @@ static void finish_falling_block_entity(FlatFallingBlock *fb) {
 }
 
 static void update_falling_blocks(void) {
-    /* Sand/gravel is event-driven only.  There is no background world scan here:
-       placing sand/gravel or changing the block below it wakes gravity directly
-       through flat_set_block()/flat_set_fluid(). */
+    tick_gravity_updates();
     int active_count = 0;
     unsigned char live[MAX_FALLING_BLOCK_ENTITIES];
     for (int i=0;i<MAX_FALLING_BLOCK_ENTITIES;i++) live[i]=g_falling_blocks[i].active;

@@ -2007,6 +2007,48 @@ static void test_layout_controls(void) {
     puts("Layout-independent movement, inventory, chat and UTF-8 input passed");
 }
 
+static void test_gravity_neighbors(void) {
+    g_game_mode=1;
+    const int dirs[][3]={{-1,0,0},{1,0,0},{0,-1,0},{0,1,0},{0,0,-1},{0,0,1}};
+    for (int i=0;i<6;i++) {
+        int id=i%2 ? BLOCK_GRAVEL : BLOCK_SAND;
+        int x=15,y=110,z=6;
+        g_break_x=x+dirs[i][0]; g_break_y=y+dirs[i][1]; g_break_z=z+dirs[i][2];
+        /* Raw terrain writes leave naturally generated overhangs undisturbed. */
+        flat_set_block_raw(x,y-4,z,BLOCK_STONE);
+        flat_set_block_raw(x,y-3,z,BLOCK_WATER);
+        flat_set_block_raw(x,y,z,id);
+        flat_set_block_raw(g_break_x,g_break_y,g_break_z,BLOCK_STONE);
+        break_target_block();
+        update_falling_blocks();
+        wake_falling_blocks_around(g_break_x,g_break_y,g_break_z);
+        update_falling_blocks();
+        assert(flat_get_block(x,y,z)==id);
+        update_falling_blocks();
+        assert(!flat_get_block(x,y,z) && g_falling_blocks[0].active);
+        for (int t=0;t<25;t++) update_falling_blocks();
+        assert(flat_get_block(x,y-3,z)==id && !g_falling_blocks[0].active);
+    }
+    flat_set_block_raw(6,110,6,BLOCK_SAND);
+    flat_set_block(7,110,7,BLOCK_STONE);
+    for (int i=0;i<4;i++) update_falling_blocks();
+    assert(flat_get_block(6,110,6)==BLOCK_SAND);
+    flat_set_block(7,110,6,BLOCK_STONE);
+    update_falling_blocks();
+    flat_set_block(6,109,6,BLOCK_STONE);
+    for (int i=0;i<4;i++) update_falling_blocks();
+    assert(flat_get_block(6,110,6)==BLOCK_SAND);
+    flat_set_block_raw(6,107,6,BLOCK_STONE);
+    flat_set_block_raw(6,111,6,BLOCK_GRAVEL);
+    flat_set_block(6,109,6,0);
+    for (int i=0;i<3;i++) update_falling_blocks();
+    assert(!flat_get_block(6,110,6) && flat_get_block(6,111,6)==BLOCK_GRAVEL);
+    for (int i=0;i<30;i++) update_falling_blocks();
+    assert(flat_get_block(6,108,6)==BLOCK_SAND && flat_get_block(6,109,6)==BLOCK_GRAVEL);
+    g_game_mode=0;
+    puts("Sand and gravel neighbor timing, cross-chunk breaks, water and stacks passed");
+}
+
 static void test_support_and_monsters(void) {
     int cx=flat_local_chunk_x(0), cz=flat_local_chunk_z(0);
     g_flat_world_chunk_generated[cz][cx]=1;
@@ -2030,6 +2072,7 @@ static void test_support_and_monsters(void) {
     g_flat_world_chunk_generated[cz][east]=1;
     g_flat_chunk_world_cx[cz][east]=1;
     g_flat_chunk_world_cz[cz][east]=0;
+    test_gravity_neighbors();
     flat_set_block(15,79,8,BLOCK_STONE);
     flat_set_block(16,80,8,BLOCK_STONE);
     flat_set_block(15,80,8,BLOCK_RAILS);

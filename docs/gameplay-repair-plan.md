@@ -199,3 +199,9 @@ Compared the local Java 1.2.5 rail, plant, player damage, arrow and monster meth
 - Skeletons measure range to the target's feet in three dimensions. The fixture checks ten-block range, the forward arrow origin, a blocked shot and reacquisition after cover clears. Arrow spread uses independent Gaussian samples. Spiders check two-block reach and vertical overlap. Slimes check vertical distance and play the contact sound on accepted hits.
 
 This is a focused comparison. Full neighbor ordering, unloaded chunk transitions, piston and rail power behavior, pathfinding, partial-block visibility, equipment effects and exact random sequences remain open.
+
+## Sand and gravel neighbor updates
+
+The Java 1.2.5 sand block schedules a check three ticks after placement or a neighbor change. Gravel inherits this behavior. The native local world previously checked only the edited cell and the cell above it immediately. It now queues the edited cell and all six face neighbors if they contain sand or gravel. The check uses the current support at the deadline. Air, fire, water and lava allow the fall to begin. Raw terrain writes still leave natural overhangs alone.
+
+The gameplay fixture breaks all six neighboring positions, including one across a loaded chunk boundary. It checks repeat notifications, diagonal edits, restored support, descent through water and a mixed stack. The queue is local to the loaded world. Pending gravity checks and moving sand are not serialized, and the shared entity pool can delay large collapses.
