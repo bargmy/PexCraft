@@ -2500,6 +2500,16 @@ enum { MAX_CIRCUIT_TICKS=1024 };
 typedef struct { int x,y,z,id,remaining; } CircuitTick;
 static CircuitTick g_circuit_ticks[MAX_CIRCUIT_TICKS];
 static int g_circuit_count;
+typedef struct { int x,y,z,id,meta,dir,extending,base,age; } PistonMotion;
+static PistonMotion piston_moves[MAX_CIRCUIT_TICKS];
+static int piston_count;
+static PistonMotion *piston_at(int x,int y,int z) {
+    for (int i=0;i<piston_count;i++) {
+        PistonMotion *p=&piston_moves[i];
+        if (p->x==x && p->y==y && p->z==z) return p;
+    }
+    return NULL;
+}
 static ButtonTimer g_button_timers[MAX_BUTTON_TIMERS];
 static PressurePlateTimer g_pressure_plate_timers[MAX_PRESSURE_PLATE_TIMERS];
 static FurnaceTile g_furnace_tiles[MAX_FURNACE_TILES];
@@ -2565,7 +2575,8 @@ typedef struct PexSaveSnapshot {
     int game_mode;
     int dimension;
     BedPosition home_bed;
-    int tnt_count, circuit_count;
+    int tnt_count, circuit_count, contact_count;
+    CircuitTick contacts[MAX_BUTTON_TIMERS+MAX_PRESSURE_PLATE_TIMERS];
     FlatFallingBlock tnt[MAX_FALLING_BLOCK_ENTITIES];
     CircuitTick circuits[MAX_CIRCUIT_TICKS];
     PexPlayerCapabilities player_capabilities;

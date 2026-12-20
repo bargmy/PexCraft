@@ -2787,6 +2787,7 @@ static int save_one_modified_flat_chunk(int lcx, int lcz) {
 
     char path[MAX_PATHBUF];
     flat_chunk_delta_path(cx, cz, path, sizeof(path));
+    snapshot_pistons(cx,cz,cur,cur_meta);
     int meta_nonzero = 0;
     for (int i = 0; i < FLAT_CHUNK_BLOCK_COUNT; i++) { if (cur_meta[i]) { meta_nonzero = 1; break; } }
     int ok;
@@ -3417,6 +3418,7 @@ static void flat_place_fluid_source(int x, int y, int z, int id) {
 
 static int block_is_rail_id(int id);
 
+static int redstone_receives_power(int,int,int,int);
 /* Shape bits describe the track axis, independently of the power flag. */
 static void rail_refresh_shape(int x, int y, int z) {
     int id = flat_get_block(x,y,z);
@@ -3436,6 +3438,15 @@ static void rail_refresh_shape(int x, int y, int z) {
         if (links == 6) shape = 7;
         if (links == 5) shape = 8;
         if (links == 9) shape = 9;
+        /* Three-way switches prefer south and east when unpowered.
+           A four-way crossing keeps the bend selected at placement. */
+        if (links==7 || links==11 || links==13 || links==14) {
+            int powered=redstone_receives_power(x,y,z,1);
+            if (links==7) shape=powered?8:7;
+            if (links==11) shape=powered?9:6;
+            if (links==13) shape=powered?8:9;
+            if (links==14) shape=powered?7:6;
+        } else if (links==15) shape=(old>=6 && old<=9) ? old : 6;
     }
     if (shape == 0 && (up & 3)) shape = (up & 2) ? 5 : 4;
     if (shape == 1 && (up & 12)) shape = (up & 4) ? 3 : 2;
@@ -3501,9 +3512,16 @@ static void flat_set_block(int x, int y, int z, int id) {
         int m=flat_get_meta(x,y,z), d=m&7;
         if ((m&8) && d<6) {
             int a=x+piston_dx[d], b=y+piston_dy[d], c=z+piston_dz[d];
-            if (flat_get_block(a,b,c)==BLOCK_PISTON_EXTENSION && (flat_get_meta(a,b,c)&7)==d)
+            int front=flat_get_block(a,b,c);
+            PistonMotion *moving=front==BLOCK_PISTON_MOVING ? piston_at(a,b,c) : NULL;
+            if ((front==BLOCK_PISTON_EXTENSION && (flat_get_meta(a,b,c)&7)==d) ||
+                (moving && moving->id==BLOCK_PISTON_EXTENSION && moving->dir==d))
                 flat_set_block(a,b,c,0);
         }
+    }
+    if (previous==BLOCK_PISTON_MOVING && previous!=id) {
+        PistonMotion *p=piston_at(x,y,z);
+        if (p) *p=piston_moves[--piston_count];
     }
     int rail_edit = block_is_rail_id(id) || block_is_rail_id(previous);
     flat_set_block_raw(x, y, z, id);
@@ -4258,7 +4276,7 @@ static void flat_world_reset_blocks(void) {
     g_next_map_id = 0;
     memset(g_projectiles, 0, sizeof(g_projectiles));
     memset(g_xp_orbs, 0, sizeof(g_xp_orbs));
-    g_circuit_count=0;
+    g_circuit_count=piston_count=0;
     torch_change_count=0;
     fluid_reset();
     fire_reset();
@@ -4321,7 +4339,7 @@ static void flat_world_unload_state(void) {
     g_next_map_id = 0;
     memset(g_projectiles, 0, sizeof(g_projectiles));
     memset(g_xp_orbs, 0, sizeof(g_xp_orbs));
-    g_circuit_count=0;
+    g_circuit_count=piston_count=0;
     torch_change_count=0;
     fluid_reset();
     fire_reset();
@@ -5260,8 +5278,26 @@ static FlatAABB piston_box(int d,int head,int extended,int rod) {
     return (FlatAABB){lo[0],lo[1],lo[2],hi[0],hi[1],hi[2]};
 }
 
+/* Moving collision clips the advancing face to the destination cell.
+   Entity displacement samples current progress, collision uses the prior tick. */
+static FlatAABB piston_swept_box(const PistonMotion *p,float cut) {
+    int d=p->dir;
+    float dx=cut*piston_dx[d],dy=cut*piston_dy[d],dz=cut*piston_dz[d];
+    return (FlatAABB){p->x-fminf(dx,0),p->y-fminf(dy,0),p->z-fminf(dz,0),
+                      p->x+1-fmaxf(dx,0),p->y+1-fmaxf(dy,0),p->z+1-fmaxf(dz,0)};
+}
+
 static void flat_block_add_collision_boxes(int id, int x, int y, int z, int state, const FlatAABB *query, FlatAABB *boxes, int *count, int max_boxes) {
     if (id <= 0 || block_is_liquid(id) || id == BLOCK_WEB || id == BLOCK_LADDER) return;
+    if (id==BLOCK_PISTON_MOVING) {
+        PistonMotion *p=piston_at(x,y,z);
+        if (!p) return;
+        float prev=p->age==2 ? .5f : 0;
+        FlatAABB box=piston_swept_box(p,p->extending ? 1-prev : prev);
+        flat_add_collision_box(boxes,count,max_boxes,query,box.minx,box.miny,box.minz,
+                               box.maxx,box.maxy,box.maxz);
+        return;
+    }
     if (piston_base(id) || id==BLOCK_PISTON_EXTENSION) {
         int head=id==BLOCK_PISTON_EXTENSION;
         for (int rod=0;rod<=head;rod++) {
@@ -7354,7 +7390,7 @@ static void redstone_update_near(int cx, int cy, int cz) {
     for (size_t i=0;i<count;i++) {
         PowerChange p=changes[i];
         int source=flat_get_block(p.x,p.y,p.z);
-        int signal=!source || source==BLOCK_LEVER || source==BLOCK_STONE_BUTTON ||
+        int signal=!source || block_is_liquid(source) || source==BLOCK_LEVER || source==BLOCK_STONE_BUTTON ||
             source==BLOCK_DETECTOR_RAIL || block_is_pressure_plate(source) ||
             source==BLOCK_REDSTONE_WIRE || source==BLOCK_REDSTONE_TORCH_ON ||
             source==BLOCK_REDSTONE_TORCH_OFF || source==BLOCK_REDSTONE_REPEATER_ON ||
@@ -7365,6 +7401,7 @@ static void redstone_update_near(int cx, int cy, int cz) {
                 int x=p.x+dx,y=p.y+dy,z=p.z+dz;
                 int distance=abs(dx)+abs(dy)+abs(dz);
                 int id=flat_get_block(x,y,z);
+                if (id==BLOCK_RAILS && signal && distance==1) rail_refresh_shape(x,y,z);
                 if (id==BLOCK_POWERED_RAIL && update_powered_rail(x,y,z))
                     power_change_append(&changes,local,&count,&capacity,x,y,z);
                 /* Powered rails propagate along track but emit no redstone. */
@@ -7378,6 +7415,26 @@ static void redstone_update_near(int cx, int cy, int cz) {
                     torch_support(flat_get_meta(x,y,z),&a,&b,&c);
                     if (!signal || abs(a-p.x)+abs(b-p.y)+abs(c-p.z)!=1) continue;
                 }
+                if (distance==2 && piston_base(id)) {
+                    /* Quasi-connectivity samples power above only when the
+                       piston actually receives a neighbor notification. */
+                    int reaches=source==BLOCK_REDSTONE_WIRE ||
+                        source==BLOCK_REDSTONE_TORCH_ON || source==BLOCK_REDSTONE_TORCH_OFF;
+                    for (int s=0;!reaches && s<6;s++) {
+                        int a=p.x+piston_dx[s],b=p.y+piston_dy[s],c=p.z+piston_dz[s];
+                        if (abs(a-x)+abs(b-y)+abs(c-z)!=1) continue;
+                        if (source==BLOCK_LEVER || source==BLOCK_STONE_BUTTON) {
+                            int u=p.x,v=p.y,w=p.z;
+                            torch_support(flat_get_meta(u,v,w),&u,&v,&w);
+                            reaches=u==a && v==b && w==c;
+                        } else if (block_is_pressure_plate(source) || source==BLOCK_DETECTOR_RAIL)
+                            reaches=s==0;
+                        else if (source==BLOCK_REDSTONE_REPEATER_ON || source==BLOCK_REDSTONE_REPEATER_OFF)
+                            reaches=repeater_points_to(p.x,p.y,p.z,a,b,c);
+                        else if (!source || block_is_liquid(source)) reaches=block_is_normal_cube_125(flat_get_block(a,b,c));
+                    }
+                    if (!reaches) continue;
+                }
                 int via_cube=(id==BLOCK_FENCE_GATE || id==BLOCK_TRAPDOOR || block_is_door_id(id)) &&
                     distance==2 && (
                     (dx && block_is_normal_cube_125(flat_get_block(p.x+(dx>0?1:-1),p.y,p.z))) ||
@@ -7390,6 +7447,7 @@ static void redstone_update_near(int cx, int cy, int cz) {
         }
     }
     if (changes!=local) free(changes);
+    piston_dispatch();
     flat_end_persistent_edit();
 }
 
@@ -7424,6 +7482,7 @@ static void update_circuits(void) {
        entry so later ticks still suppress duplicate neighbor requests.
        Anything appended during dispatch starts aging next game tick. */
     int pending=g_circuit_count;
+    piston_advance();
     for (int i=0;pending>0;--pending) {
         CircuitTick t=g_circuit_ticks[i];
         if (!flat_chunk_has_render_data_at_block(t.x,t.z) ||
@@ -7459,7 +7518,7 @@ static void update_circuits(void) {
     }
 }
 
-static void add_button_timer(int x, int y, int z) {
+static int add_button_timer(int x, int y, int z) {
     int slot = -1;
     for (int i = 0; i < MAX_BUTTON_TIMERS; i++) {
         if (g_button_timers[i].active && g_button_timers[i].x == x && g_button_timers[i].y == y && g_button_timers[i].z == z) {
@@ -7468,22 +7527,24 @@ static void add_button_timer(int x, int y, int z) {
         }
         if (slot < 0 && !g_button_timers[i].active) slot = i;
     }
-    if (slot < 0) slot = 0;
+    if (slot < 0) return 0;
     g_button_timers[slot].active = 1;
     g_button_timers[slot].x = x;
     g_button_timers[slot].y = y;
     g_button_timers[slot].z = z;
     g_button_timers[slot].ticks_left = 20;
+    return 1;
 }
 
 static void press_button_at(int x, int y, int z) {
     int id = flat_get_block(x, y, z);
     if (id != BLOCK_STONE_BUTTON) return;
     int meta = flat_get_meta(x, y, z);
-    if (meta & 8) return;
+    if ((meta & 8) || (!g_mp_connected && !add_button_timer(x,y,z))) return;
+    flat_begin_persistent_edit();
     flat_set_meta_raw(x, y, z, (meta & 7) | 8);
+    flat_end_persistent_edit();
     pex_sound_play_at("random.click", (float)x + 0.5f, (float)y + 0.5f, (float)z + 0.5f, 0.30f, 0.6f);
-    add_button_timer(x, y, z);
     redstone_update_near(x, y, z);
     if (g_mp_connected && !pex_net_send_block_interact(x, y, z, 1))
         pex_net_send_block_action(PEX_BLOCK_PLACE, x, y, z, 0, id);
@@ -7494,7 +7555,9 @@ static void toggle_lever_at(int x, int y, int z) {
     int id = flat_get_block(x, y, z);
     if (id != BLOCK_LEVER) return;
     int new_meta = flat_get_meta(x, y, z) ^ 8;
+    flat_begin_persistent_edit();
     flat_set_meta_raw(x, y, z, new_meta);
+    flat_end_persistent_edit();
     pex_sound_play_at("random.click", (float)x + 0.5f, (float)y + 0.5f, (float)z + 0.5f, 0.30f, (new_meta & 8) ? 0.6f : 0.5f);
     redstone_update_near(x, y, z);
     if (g_mp_connected && !pex_net_send_block_interact(x, y, z, 1))
@@ -7506,12 +7569,16 @@ static void plate_set_power(int x,int y,int z,int powered) {
     int meta=flat_get_meta(x,y,z);
     if (flat_get_block(x,y,z)==BLOCK_DETECTOR_RAIL) {
         if (!!(meta&8)==powered) return;
+        flat_begin_persistent_edit();
         flat_set_meta_raw(x,y,z,meta^8);
+        flat_end_persistent_edit();
         redstone_update_near(x,y,z);
         return;
     }
     if ((meta&1)==powered) return;
+    flat_begin_persistent_edit();
     flat_set_meta_raw(x,y,z,powered);
+    flat_end_persistent_edit();
     pex_sound_play_at("random.click",x+.5f,y+.1f,z+.5f,.3f,powered ? .6f : .5f);
     redstone_update_near(x,y,z);
 }
@@ -7556,12 +7623,14 @@ static void update_buttons_and_plates(void) {
     if (g_mp_connected) return;
     for (int i = 0; i < MAX_BUTTON_TIMERS; i++) {
         ButtonTimer *bt = &g_button_timers[i];
-        if (!bt->active) continue;
+        if (!bt->active || !flat_chunk_has_render_data_at_block(bt->x,bt->z)) continue;
         if (flat_get_block(bt->x, bt->y, bt->z) != BLOCK_STONE_BUTTON) { bt->active = 0; continue; }
         if (--bt->ticks_left <= 0) {
             int meta = flat_get_meta(bt->x, bt->y, bt->z);
             if (meta & 8) {
+                flat_begin_persistent_edit();
                 flat_set_meta_raw(bt->x, bt->y, bt->z, meta & 7);
+                flat_end_persistent_edit();
                 pex_sound_play_at("random.click", (float)bt->x + 0.5f, (float)bt->y + 0.5f, (float)bt->z + 0.5f, 0.30f, 0.5f);
                 redstone_update_near(bt->x, bt->y, bt->z);
                 if (g_mp_connected) pex_net_send_block_action(PEX_BLOCK_PLACE, bt->x, bt->y, bt->z, 0, BLOCK_STONE_BUTTON);
@@ -7573,7 +7642,7 @@ static void update_buttons_and_plates(void) {
     unsigned char occupied[MAX_PRESSURE_PLATE_TIMERS]={0};
     for (int i=0;i<MAX_PRESSURE_PLATE_TIMERS;i++) {
         PressurePlateTimer *pt=&g_pressure_plate_timers[i];
-        if (!pt->active) continue;
+        if (!pt->active || !flat_chunk_has_render_data_at_block(pt->x,pt->z)) continue;
         int id=flat_get_block(pt->x,pt->y,pt->z);
         if (!block_is_pressure_plate(id) && id!=BLOCK_DETECTOR_RAIL) pt->active=0;
         else pt->ticks_left--;
@@ -10411,6 +10480,10 @@ static void place_held_block(ItemStack *held, FlatRayHit hit, int target_id) {
         flat_set_meta_raw(hx,py,hz,dir | 8);
     }
     if (!g_mp_connected) flat_end_persistent_edit();
+    /* Placing a repeater onto a live input schedules its initial tick
+       before the normal delay checks from neighbor notifications. */
+    if (!g_mp_connected && place_id==BLOCK_REDSTONE_REPEATER_OFF && repeater_input(px,py,pz,meta))
+        circuit_schedule(px,py,pz,place_id,1);
     /* Ordinary blocks can carry power or block a wire climbing a step. */
     redstone_update_near(px,py,pz);
     if (g_mp_connected) {

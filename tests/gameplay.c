@@ -1415,6 +1415,24 @@ static void test_block_placement(void) {
     test_circuit_fluid();
     test_fire();
     test_block_audio(floor_hit);
+    float saved_yaw=g_player_yaw;
+    for (int d=0;d<4;d++) {
+        g_player_yaw=90.f*(d^2);
+        int x=8-circuit_dx[d],z=8-circuit_dz[d];
+        flat_set_block_raw(8,79,8,BLOCK_STONE);
+        flat_set_block_raw(8,80,8,0);
+        flat_set_block_raw(x,80,z,BLOCK_LEVER);
+        flat_set_meta_raw(x,80,z,13);
+        *held=make_stack(ITEM_REDSTONE_REPEATER,1,0);
+        place_held_block(held,floor_hit,BLOCK_STONE);
+        assert(flat_get_block(8,80,8)==BLOCK_REDSTONE_REPEATER_OFF);
+        assert(flat_get_meta(8,80,8)==d);
+        update_circuits();
+        assert(flat_get_block(8,80,8)==BLOCK_REDSTONE_REPEATER_ON);
+        flat_set_block_raw(x,80,z,0);
+        flat_set_block_raw(8,80,8,0);
+    }
+    g_player_yaw=saved_yaw;
     FlatRayHit wall_hit = {.hit=1,.bx=8,.by=80,.bz=9,.face=2};
     FlatRayHit ceiling = {.hit=1,.bx=8,.by=81,.bz=8,.face=0};
     for (size_t i=0; i<ARRAY_COUNT(g_creative_blocks_125); ++i) {
@@ -2050,6 +2068,17 @@ static void test_gravity_neighbors(void) {
 }
 
 static void test_piston_updates(void) {
+    /* Registry mobility, hardness and tile entity restrictions. */
+    const int fragile[]={6,8,9,10,11,18,26,30,31,32,37,38,39,40,50,51,55,59,64,65,
+                         69,70,71,72,75,76,77,78,81,83,86,91,92,93,94,103,104,105,106,111,115,122};
+    const int fixed[]={7,23,25,34,36,49,52,54,61,62,63,68,84,90,116,117,119,120};
+    for (int id=1;id<=124;id++) {
+        int expected=PUSH_MOVE;
+        for (int i=0;i<ARRAY_COUNT(fragile);i++) if (id==fragile[i]) expected=PUSH_BREAK;
+        for (int i=0;i<ARRAY_COUNT(fixed);i++) if (id==fixed[i]) expected=PUSH_STOP;
+        assert(piston_reaction(id,0)==expected);
+        assert(piston_reaction(id,8)==(piston_base(id)?PUSH_STOP:expected));
+    }
     /* Wooden plate, elbow, straight run into the back of a piston. */
     for (int x=4;x<=8;x++) for (int z=6;z<=9;z++)
         flat_set_block_raw(x,139,z,BLOCK_SAND);
@@ -2063,13 +2092,54 @@ static void test_piston_updates(void) {
     for (int on=1;on>=0;on--) {
         flat_set_meta_raw(5,140,9,on);
         redstone_update_near(5,140,9);
+        if (on) assert(g_player_x==9.5f);
         update_circuits();
-        assert(g_player_x==10.5f);
+        if (on) assert(g_player_x==10.0625f);
+        update_circuits();
+        update_circuits();
+        assert(g_player_x==10.625f);
         assert(flat_get_meta(7,140,7)==12*on);
         assert(flat_get_meta(8,140,7)==5+8*on);
         assert(flat_get_block(9,140,7)==(on?BLOCK_PISTON_EXTENSION:0));
     }
     g_player_x=px; g_player_y=py; g_player_z=pz;
+    /* Same plate and elbow, this time with a sticky piston and dyed wool.
+       Java leaves the wool behind for pulses shorter than three ticks. */
+    for (int pulse=1;pulse<=5;pulse++) {
+        flat_set_block_raw(8,140,7,BLOCK_STICKY_PISTON);
+        flat_set_meta_raw(8,140,7,5);
+        flat_set_block_raw(9,140,7,BLOCK_WOOL);
+        flat_set_meta_raw(9,140,7,12);
+        flat_set_meta_raw(5,140,9,1);
+        redstone_update_near(5,140,9);
+        for (int t=0;t<pulse;t++) {
+            assert(flat_get_meta(8,140,7)==13);
+            assert(flat_get_block(9,140,7)==(t<3?BLOCK_PISTON_MOVING:BLOCK_PISTON_EXTENSION));
+            assert(flat_get_block(10,140,7)==(t<3?BLOCK_PISTON_MOVING:BLOCK_WOOL));
+            if (t==1) {
+                static unsigned char blocks[FLAT_CHUNK_BLOCK_COUNT],meta[FLAT_CHUNK_BLOCK_COUNT];
+                int k=flat_chunk_buf_index(9,140,7);
+                blocks[k]=blocks[k+1]=BLOCK_PISTON_MOVING;
+                snapshot_pistons(0,0,blocks,meta);
+                assert(blocks[k]==BLOCK_PISTON_EXTENSION && meta[k]==13);
+                assert(blocks[k+1]==BLOCK_WOOL && meta[k+1]==12);
+                assert(piston_at(10,140,7)->age==1);
+            }
+            update_circuits();
+        }
+        flat_set_meta_raw(5,140,9,0);
+        redstone_update_near(5,140,9);
+        for (int t=0;t<3;t++) {
+            assert(flat_get_block(8,140,7)==BLOCK_PISTON_MOVING);
+            assert(flat_get_block(9,140,7)==(pulse<3?0:BLOCK_PISTON_MOVING));
+            assert(flat_get_block(10,140,7)==(pulse<3?BLOCK_WOOL:0));
+            update_circuits();
+        }
+        assert(!piston_count && flat_get_block(8,140,7)==BLOCK_STICKY_PISTON);
+        int target=pulse<3 ? 10 : 9;
+        assert(flat_get_block(target,140,7)==BLOCK_WOOL && flat_get_meta(target,140,7)==12);
+        flat_set_block_raw(target,140,7,0);
+    }
     for (int x=4;x<=8;x++) for (int z=6;z<=9;z++) for (int y=139;y<=140;y++)
         flat_set_block_raw(x,y,z,0);
     for (int d=0;d<6;d++) for (int sticky=0;sticky<=1;sticky++) {
@@ -2080,20 +2150,24 @@ static void test_piston_updates(void) {
         flat_set_block_raw(a,b,c,BLOCK_LEVER);
         flat_set_meta_raw(a,b,c,9);
         redstone_update_near(a,b,c);
-        update_circuits();
+        for (int tick=0;tick<3;tick++) update_circuits();
         assert(flat_get_meta(8,140,8)==d);
         flat_set_block_raw(a,b,c,BLOCK_WOOL);
         flat_set_meta_raw(a,b,c,12);
+        int sx=8-dx, sy=140-dy, sz=8-dz, mount=dy==1?5:dx?3:1;
+        torch_support(mount,&sx,&sy,&sz);
+        flat_set_block_raw(sx,sy,sz,BLOCK_STONE);
         flat_set_block_raw(8-dx,140-dy,8-dz,BLOCK_REDSTONE_TORCH_ON);
-        flat_set_meta_raw(8-dx,140-dy,8-dz,dy==1?5:dx?3:1);
+        flat_set_meta_raw(8-dx,140-dy,8-dz,mount);
         redstone_update_near(8,140,8);
-        update_circuits();
+        for (int tick=0;tick<3;tick++) update_circuits();
         assert(flat_get_block(a,b,c)==BLOCK_PISTON_EXTENSION);
         assert(flat_get_meta(a,b,c)==d+8*sticky);
         assert(flat_get_meta(a+dx,b+dy,c+dz)==12);
         flat_set_block_raw(8-dx,140-dy,8-dz,0);
+        flat_set_block_raw(sx,sy,sz,0);
         redstone_update_near(8,140,8);
-        update_circuits();
+        for (int tick=0;tick<3;tick++) update_circuits();
         assert(flat_get_meta(8,140,8)==d);
         assert(flat_get_block(a,b,c)==(sticky?BLOCK_WOOL:0));
         assert(flat_get_meta(a+dx,b+dy,c+dz)==(sticky?0:12));
@@ -2105,19 +2179,49 @@ static void test_piston_updates(void) {
     flat_set_meta_raw(8,140,8,5);
     flat_set_block_raw(7,140,8,BLOCK_LEVER);
     flat_set_meta_raw(7,140,8,9);
+    flat_set_block_raw(6,140,8,BLOCK_STONE);
     for (int x=9;x<=21;x++) flat_set_block_raw(x,140,8,BLOCK_STONE);
     for (int end=0;end<4;end++) {
         const int targets[]={BLOCK_STONE,BLOCK_OBSIDIAN,BLOCK_CHEST,0};
         flat_set_block_raw(21,140,8,targets[end]);
         redstone_update_near(8,140,8);
-        update_circuits();
+        for (int tick=0;tick<3;tick++) update_circuits();
         assert(flat_get_meta(8,140,8)==(end==3?13:5));
         assert(flat_get_block(21,140,8)==(end==3?BLOCK_STONE:targets[end]));
     }
     flat_set_block(8,140,8,0);
     assert(!flat_get_block(9,140,8));
-    for (int x=7;x<=21;x++) flat_set_block_raw(x,140,8,0);
-    puts("Piston pressure plate, facing, sticky pull and push limits passed");
+    for (int x=6;x<=21;x++) flat_set_block_raw(x,140,8,0);
+    for (int floor=0;floor<=1;floor++) {
+        flat_set_block_raw(8,140,7,BLOCK_PISTON);
+        flat_set_meta_raw(8,140,7,5);
+        flat_set_block_raw(6+floor,141-floor,7,BLOCK_STONE);
+        flat_set_block_raw(7,141,7,BLOCK_LEVER);
+        flat_set_meta_raw(7,141,7,floor?5:1);
+        for (int on=1;on>=0;on--) {
+            toggle_lever_at(7,141,7);
+            assert(flat_get_meta(8,140,7)==5+8*(floor?on:!on));
+            flat_set_block(8,140,6,on?BLOCK_STONE:0);
+            redstone_update_near(8,140,6);
+            assert(flat_get_meta(8,140,7)==5+8*on);
+            for (int t=0;t<3;t++) update_circuits();
+        }
+        flat_set_block_raw(8,140,7,0);
+        flat_set_block_raw(7,141,7,0);
+        flat_set_block_raw(6+floor,141-floor,7,0);
+    }
+    flat_set_block_raw(8,140,7,BLOCK_PISTON);
+    flat_set_meta_raw(8,140,7,5);
+    flat_set_block_raw(7,140,7,BLOCK_LEVER);
+    flat_set_meta_raw(7,140,7,13);
+    flat_set_block_raw(7,139,7,BLOCK_STONE);
+    redstone_update_near(7,140,7);
+    assert(piston_at(9,140,7));
+    flat_set_block(8,140,7,0);
+    assert(!piston_count && !flat_get_block(9,140,7));
+    flat_set_block_raw(7,140,7,0);
+    flat_set_block_raw(7,139,7,0);
+    puts("Piston pressure plate, pulses, quasi-connectivity, sticky pull and push limits passed");
 }
 
 static void test_two_torch_clock(void) {
@@ -2162,6 +2266,30 @@ static void test_two_torch_clock(void) {
     }
     torch_change_count=0;
     puts("Two-torch clock matched Java for 130 ticks on both axes");
+}
+
+static void test_rail_switches(void) {
+    const int cases[][3]={{7,7,8},{11,6,9},{13,9,8},{14,6,7},{15,6,6}};
+    const int dx[]={0,0,-1,1},dz[]={-1,1,0,0};
+    for (int i=0;i<ARRAY_COUNT(cases);i++) {
+        flat_set_block_raw(8,139,7,BLOCK_STONE);
+        flat_set_block_raw(7,141,7,BLOCK_STONE);
+        flat_set_block_raw(8,141,7,BLOCK_LEVER);
+        flat_set_meta_raw(8,141,7,1);
+        for (int d=0;d<4;d++) {
+            flat_set_block_raw(8+dx[d],139,7+dz[d],BLOCK_STONE);
+            flat_set_block_raw(8+dx[d],140,7+dz[d],(cases[i][0]&(1<<d))?BLOCK_RAILS:0);
+        }
+        flat_set_block(8,140,7,BLOCK_RAILS);
+        assert(flat_get_meta(8,140,7)==cases[i][1]);
+        toggle_lever_at(8,141,7);
+        assert(flat_get_meta(8,140,7)==cases[i][2]);
+        toggle_lever_at(8,141,7);
+        assert(flat_get_meta(8,140,7)==cases[i][1]);
+        for (int x=7;x<=9;x++) for (int z=6;z<=8;z++)
+            for (int y=139;y<=141;y++) flat_set_block_raw(x,y,z,0);
+    }
+    puts("Rail junction power transitions passed");
 }
 
 static void test_power_neighbors(void) {
@@ -2294,6 +2422,19 @@ static void test_support_and_monsters(void) {
     test_gravity_neighbors();
     test_two_torch_clock();
     test_piston_updates();
+    test_rail_switches();
+    /* Washing away the only powered wire is a falling edge for a gate. */
+    flat_set_block_raw(6,140,7,BLOCK_LEVER);
+    flat_set_meta_raw(6,140,7,13);
+    flat_set_block_raw(7,139,7,BLOCK_STONE);
+    flat_set_block_raw(7,140,7,BLOCK_REDSTONE_WIRE);
+    flat_set_block_raw(8,140,7,BLOCK_FENCE_GATE);
+    redstone_update_near(6,140,7);
+    assert(flat_get_meta(8,140,7)&4);
+    fluid_spread_to(7,140,7,1,1);
+    assert(block_is_water(flat_get_block(7,140,7)) && !(flat_get_meta(8,140,7)&4));
+    for (int x=6;x<=8;x++) flat_set_block_raw(x,140,7,0);
+    flat_set_block_raw(7,139,7,0);
     test_power_neighbors();
     flat_set_block(15,79,8,BLOCK_STONE);
     flat_set_block(16,80,8,BLOCK_STONE);

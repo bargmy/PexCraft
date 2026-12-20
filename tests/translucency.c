@@ -308,6 +308,25 @@ int main(void) {
         assert(try_release_texture(&tex_end_crystal,"mob/enderdragon/crystal.png",0));
         assert(try_release_texture(&tex_terrain,"terrain.png",1));
         test_placement_pixels();
+        /* Two ticks of translation, sampled halfway through each frame.
+           The destination must be absent from static section geometry. */
+        glMatrixMode(GL_PROJECTION); glLoadIdentity(); glOrtho(0,2,64,65,-2,2);
+        glMatrixMode(GL_MODELVIEW); glLoadIdentity();
+        flat_set_block_raw(0,64,0,0);
+        piston_move(1,64,0,BLOCK_WOOL,12,5,1,0);
+        for (int age=0;age<=2;age++) {
+            piston_moves[0].age=age;
+            glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+            draw_special_block_model(BLOCK_PISTON_MOVING,1,64,0);
+            draw_piston_motion(.5f);
+            float row[32];
+            glReadPixels(0,16,32,1,GL_DEPTH_COMPONENT,GL_FLOAT,row);
+            int start=age ? age*8-4 : 0;
+            for (int k=0;k<32;k++) assert((row[k]<1)==(k>=start && k<start+16));
+        }
+        piston_count=0;
+        flat_set_block_raw(1,64,0,0);
+        puts("Interpolated piston motion depth checks passed");
         g_current_dimension = PEX_DIM_END;
         g_render_w = g_render_h = 32;
         g_opts.fov = 70;

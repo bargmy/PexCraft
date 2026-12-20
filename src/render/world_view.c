@@ -6920,7 +6920,7 @@ static void draw_fence_block_model(int id, int x, int y, int z) {
 }
 
 static int block_uses_special_model(int id) {
-    if (piston_base(id) || id==BLOCK_PISTON_EXTENSION) return 1;
+    if (piston_base(id) || id==BLOCK_PISTON_EXTENSION || id==BLOCK_PISTON_MOVING) return 1;
     return id == BLOCK_CHEST || id == BLOCK_FURNACE || id == BLOCK_FURNACE_LIT || block_is_door_id(id) || id == BLOCK_LADDER || id == BLOCK_BED || id == BLOCK_SNOW_LAYER ||
            id == BLOCK_CAKE || id == BLOCK_TRAPDOOR || id == BLOCK_FENCE_GATE ||
            id == BLOCK_REDSTONE_REPEATER_OFF || id == BLOCK_REDSTONE_REPEATER_ON ||
@@ -7068,11 +7068,11 @@ static void draw_sign_post_board(int x, int y, int z, int rotation) {
 
 /* Side texture V runs from the working face to the back, even for
    horizontal pistons. Emit world vertices directly for the mesh builder. */
-static void draw_piston(int id,int x,int y,int z) {
+static void draw_piston(int id,int m,int x,int y,int z,float shorten) {
     static const int corners[6][4] = {
         {4,5,1,0},{2,3,7,6},{3,2,0,1},{6,7,5,4},{2,6,4,0},{7,3,1,5}
     };
-    int m=flat_get_meta(x,y,z), d=m&7, head=id==BLOCK_PISTON_EXTENSION;
+    int d=m&7, head=id==BLOCK_PISTON_EXTENSION;
     if (d>=6) d=1;
     int sticky=head ? (m&8) : id==BLOCK_STICKY_PISTON;
     int axis=d<2 ? 1 : d<4 ? 2 : 0;
@@ -7080,6 +7080,10 @@ static void draw_piston(int id,int x,int y,int z) {
     for (int rod=0;rod<=head;rod++) {
         FlatAABB box=piston_box(d,head,m&8,rod);
         float lo[]={box.minx,box.miny,box.minz}, hi[]={box.maxx,box.maxy,box.maxz};
+        if (rod) {
+            if (d&1) lo[axis]+=shorten;
+            else hi[axis]-=shorten;
+        }
         for (int f=0;f<6;f++) {
             int cap=(f>>1)==(d>>1);
             if (rod && cap) continue;
@@ -7105,6 +7109,36 @@ static void draw_piston(int id,int x,int y,int z) {
         }
     }
     glEnd();
+}
+
+static void draw_piston_motion(float partial) {
+    if (!piston_count || !tex_terrain.id) return;
+    glEnable(GL_TEXTURE_2D);
+    glBindTexture(GL_TEXTURE_2D,tex_terrain.id);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_BLEND);
+    glEnable(GL_DEPTH_TEST);
+    for (int i=0;i<piston_count;i++) {
+        PistonMotion p=piston_moves[i];
+        if (flat_get_block(p.x,p.y,p.z)!=BLOCK_PISTON_MOVING) continue;
+        int d=p.dir;
+        float progress=p.age ? (p.age-1+partial)*.5f : 0;
+        float offset=(p.extending?-1.f:1.f)*(1-progress);
+        world_style_set_pos(p.x,p.y,p.z);
+        world_light_set_pos(p.x,p.y,p.z);
+        if (p.base) draw_piston(p.id,d|8,p.x,p.y,p.z,0);
+        glPushMatrix();
+        glTranslatef(offset*piston_dx[d],offset*piston_dy[d],offset*piston_dz[d]);
+        if (p.base || p.id==BLOCK_PISTON_EXTENSION) {
+            int sticky=p.base ? p.id==BLOCK_STICKY_PISTON : !!(p.meta&8);
+            draw_piston(BLOCK_PISTON_EXTENSION,d|(sticky?8:0),p.x,p.y,p.z,
+                        p.base ? progress : 1-progress);
+        } else if (piston_base(p.id)) draw_piston(p.id,p.meta,p.x,p.y,p.z,0);
+        else if (block_uses_special_model(p.id)) draw_special_block_model(p.id,p.x,p.y,p.z);
+        else draw_cuboid_model_for_block_meta(p.id,p.meta,p.x,p.y,p.z,0,0,0,1,1,1);
+        glPopMatrix();
+    }
+    glColor4f(1,1,1,1);
 }
 
 static void draw_placed_bed(int x, int y, int z) {
@@ -7138,10 +7172,11 @@ static void draw_placed_bed(int x, int y, int z) {
 }
 
 static void draw_special_block_model(int id, int x, int y, int z) {
+    if (id==BLOCK_PISTON_MOVING) return;
     world_style_set_pos(x, y, z);
     world_light_set_pos(x, y, z);
     if (id == BLOCK_CHEST) { draw_connected_chest_block(x, y, z); return; }
-    if (piston_base(id) || id==BLOCK_PISTON_EXTENSION) { draw_piston(id,x,y,z); return; }
+    if (piston_base(id) || id==BLOCK_PISTON_EXTENSION) { draw_piston(id,flat_get_meta(x,y,z),x,y,z,0); return; }
     if (id == BLOCK_BED) { draw_placed_bed(x,y,z); return; }
     if (id == BLOCK_FURNACE || id == BLOCK_FURNACE_LIT) { draw_furnace_block_model(id, x, y, z); return; }
     if (id == BLOCK_SNOW_LAYER) { glBegin(GL_QUADS); emit_snow_layer_block(x, y, z); glEnd(); glColor4f(1,1,1,1); return; }
@@ -11439,6 +11474,7 @@ static void draw_flat_test_world(void) {
 
     entity_part = profile_begin();
     draw_falling_blocks(g_frame_partial);
+    draw_piston_motion(g_frame_partial);
     profile_add_time(PROF_ENTITY_FALLING_BLOCKS, entity_part);
 
     entity_part = profile_begin();

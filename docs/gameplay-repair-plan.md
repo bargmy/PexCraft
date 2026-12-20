@@ -222,6 +222,16 @@ The local scheduler now preserves insertion order for equal deadlines and evalua
 
 ## Piston and wooden pressure plate
 
-The bent four-dust run ends at strength 12. In the Java 1.2.5 probe the east-facing base changes from metadata 5 to 13, with a moving block in front followed by a head. Releasing the plate returns it to 5. PexCraft checks the input on the next circuit tick and installs the final geometry in one step. The intermediate animation, precise short pulses, moving-block collisions and simultaneous piston events remain open.
+The bent four-dust run ends at strength 12. In the Java 1.2.5 probe the east-facing base changes from metadata 5 to 13, with a moving block in front followed by a head. Releasing the plate returns it to 5. PexCraft now dispatches piston events after the neighbor pass. The moving block advances by half a block per tick and settles on the third tick.
 
 The gameplay regression covers the plate and elbow, front input exclusion, all six directions, sticky pulls, wool metadata, player displacement, an obstruction, a cross-chunk 12-block push and a rejected 13-block push. The OpenGL regression compares placement previews with cached meshes and checks the side texture direction for the body and head.
+
+## Piston timing and redstone updates
+
+The Java 1.2.5 plate fixture with a sticky piston and dyed wool leaves the wool two cells ahead for one- and two-tick pulses. Pulses of three to five ticks return it to the adjacent cell. Tests check the intermediate block IDs, end positions and wool color. A centered entity 0.6 blocks wide moves from X 9.5 to 10.0625 and then 10.625. The OpenGL test samples the moving payload's depth at three points and checks for a duplicate at its destination.
+
+A wall lever one cell above and beside the piston changes the sampled input without notifying the piston. An adjacent edit then triggers motion. A lever on the floor above an adjacent support notifies the piston directly through that support. The tests exercise both edges of both layouts.
+
+The rail fixture uses a lever overhead and checks all four three-way junctions and a four-way crossing. The placement suite checks a repeater placed on live input in all four directions. The neighbor suite checks that water replacing powered dust closes a gate. Button and plate release timers now survive a save and reload, including detector rails that share the plate timer pool.
+
+The local chunk format saves moving blocks at their destinations. It does not resume a fractional stroke. Remaining comparisons include simultaneous overlapping pistons, moving partial-block shapes and lighting, chunk eviction during movement, complex rail topology, dispenser timing across saves, and arbitrary update order in large circuits.

@@ -386,6 +386,20 @@ static int pex_save_chunk_buf_index(int lx, int y, int lz) {
     return pex_save_flat_y_index(y) * (FLAT_RENDER_CHUNK * FLAT_RENDER_CHUNK) + lz * FLAT_RENDER_CHUNK + lx;
 }
 
+/* Neither chunk format stores piston tile entities. Snapshot destinations
+   without mutating the live animation or leaving an orphan block 36. */
+static void snapshot_pistons(int cx,int cz,unsigned char *blocks,unsigned char *meta) {
+    for (int i=0;i<piston_count;i++) {
+        PistonMotion p=piston_moves[i];
+        int x=p.x-cx*16,z=p.z-cz*16;
+        if ((unsigned)x>=16 || (unsigned)z>=16) continue;
+        int k=pex_save_chunk_buf_index(x,p.y,z);
+        if (blocks[k]!=BLOCK_PISTON_MOVING) continue;
+        blocks[k]=p.id;
+        meta[k]=p.meta;
+    }
+}
+
 static size_t pex_save_flat_array_index(int yi, int z, int x) {
     return ((size_t)yi * (size_t)FLAT_WORLD_SIZE + (size_t)z) * (size_t)FLAT_WORLD_SIZE + (size_t)x;
 }
@@ -432,6 +446,7 @@ static int save_snapshot_add_chunk(PexSaveSnapshot *ss, int lcx, int lcz) {
         }
     }
 
+    snapshot_pistons(cs->cx,cs->cz,cs->blocks,cs->meta);
     ss->chunk_count++;
     return 1;
 }
@@ -454,6 +469,14 @@ static PexSaveSnapshot *pex_save_snapshot_metadata(int write_world_state) {
         for (int i=0;i<MAX_FALLING_BLOCK_ENTITIES;i++) {
             FlatFallingBlock *fb=&g_falling_blocks[i];
             if (fb->active && fb->block_id==BLOCK_TNT) ss->tnt[ss->tnt_count++]=*fb;
+        }
+        for (int i=0;i<MAX_BUTTON_TIMERS;i++) {
+            ButtonTimer b=g_button_timers[i];
+            if (b.active) ss->contacts[ss->contact_count++]=(CircuitTick){b.x,b.y,b.z,BLOCK_STONE_BUTTON,b.ticks_left};
+        }
+        for (int i=0;i<MAX_PRESSURE_PLATE_TIMERS;i++) {
+            PressurePlateTimer p=g_pressure_plate_timers[i];
+            if (p.active) ss->contacts[ss->contact_count++]=(CircuitTick){p.x,p.y,p.z,BLOCK_WOOD_PRESSURE_PLATE,p.ticks_left};
         }
         ss->circuit_count=g_circuit_count;
         memcpy(ss->circuits,g_circuit_ticks,g_circuit_count*sizeof(CircuitTick));
@@ -958,7 +981,7 @@ static int save_snapshot_world_state(PexSaveSnapshot *ss) {
         fwrite("BED1", 1, 4, f);
         fwrite(&ss->home_bed, sizeof(BedPosition), 1, f);
     }
-    if (ss->tnt_count || ss->circuit_count) {
+    if (ss->tnt_count || ss->circuit_count || ss->contact_count) {
         fwrite("SIM1",1,4,f);
         fwrite(&ss->tnt_count,sizeof(int),1,f);
         for (int i=0;i<ss->tnt_count;i++) {
@@ -969,6 +992,11 @@ static int save_snapshot_world_state(PexSaveSnapshot *ss) {
         }
         fwrite(&ss->circuit_count,sizeof(int),1,f);
         fwrite(ss->circuits,sizeof(CircuitTick),ss->circuit_count,f);
+        if (ss->contact_count) {
+            fwrite("BTN1",1,4,f);
+            fwrite(&ss->contact_count,sizeof(int),1,f);
+            fwrite(ss->contacts,sizeof(CircuitTick),ss->contact_count,f);
+        }
     }
     int ok = fflush(f) == 0 && !ferror(f) && save_previous_level(path);
     if (!save_finish_file(f, tmp, path, ok)) return 0;
@@ -1569,7 +1597,9 @@ static int load_current_world_state(void) {
         have_tag=fread(tag,1,4,f)==4;
     }
     memset(g_falling_blocks,0,sizeof(g_falling_blocks));
-    g_circuit_count=0;
+    memset(g_button_timers,0,sizeof(g_button_timers));
+    memset(g_pressure_plate_timers,0,sizeof(g_pressure_plate_timers));
+    g_circuit_count=piston_count=0;
     int count;
     if (have_tag && !memcmp(tag,"SIM1",4) && fread(&count,sizeof(int),1,f)==1 &&
         count>=0 && count<=65536) {
@@ -1595,6 +1625,20 @@ static int load_current_world_state(void) {
                      t.id==BLOCK_REDSTONE_TORCH_OFF || t.id==BLOCK_REDSTONE_REPEATER_ON ||
                      t.id==BLOCK_REDSTONE_REPEATER_OFF)) g_circuit_ticks[g_circuit_count++]=t;
             }
+        }
+    }
+    if (fread(tag,1,4,f)==4 && !memcmp(tag,"BTN1",4) &&
+        fread(&count,sizeof(int),1,f)==1 && count>=0 && count<=65536) {
+        int buttons=0,plates=0;
+        for (int i=0;i<count;i++) {
+            CircuitTick t;
+            if (fread(&t,sizeof(t),1,f)!=1) break;
+            if (t.remaining<1 || t.remaining>20 || t.y<0 || t.y>=FLAT_WORLD_HEIGHT ||
+                llabs((long long)t.x)>30000000 || llabs((long long)t.z)>30000000) continue;
+            if (t.id==BLOCK_STONE_BUTTON && buttons<MAX_BUTTON_TIMERS)
+                g_button_timers[buttons++]=(ButtonTimer){1,t.x,t.y,t.z,t.remaining};
+            if (t.id==BLOCK_WOOD_PRESSURE_PLATE && plates<MAX_PRESSURE_PLATE_TIMERS)
+                g_pressure_plate_timers[plates++]=(PressurePlateTimer){1,t.x,t.y,t.z,t.remaining};
         }
     }
     g_passive_mobs_need_initial_spawn = (version < 16) ? 1 : 0;
