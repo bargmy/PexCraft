@@ -1307,6 +1307,47 @@ static void test_light_removal(void) {
     }
     while (flat_lighting_pending_dirty()) flat_flush_pending_lighting();
     assert(!flat_get_block_light(16,79,15));
+    flat_set_block_raw(14,77,22,BLOCK_STONE);
+    /* An enclosed corridor crosses the chunk seam. Neither light channel
+       can take a detour around the block at the doorway. */
+    for (int x=12; x<=28; ++x) for (int z=21; z<=23; ++z) for (int y=78; y<=80; ++y)
+        flat_set_block_raw(x,y,z,(x==12 || x==28 || z!=22 || y!=79) ? BLOCK_STONE : 0);
+    while (flat_lighting_pending_dirty()) flat_flush_pending_lighting();
+    /* Java 1.2.5 saved light, X=13..27, one hex digit per cell. */
+    const char *dark="000000000000000", *torch="dedcba987654321", *sun="efedcba98765432";
+    const struct { int x,y,id; const char *block,*sky; } edits[] = {
+        {14,79,BLOCK_TORCH,torch,dark},
+        {15,79,BLOCK_STONE,"de0000000000000",dark},
+        {15,79,0,torch,dark},
+        {15,79,BLOCK_GLASS,torch,dark},
+        {15,79,BLOCK_ICE,"deba98765432100",dark},
+        {15,79,0,torch,dark},
+        {14,78,0,dark,dark}, /* Floor removal also dislodges the torch. */
+        {14,78,BLOCK_STONE,dark,dark},
+        {14,80,0,dark,sun},
+        {14,80,BLOCK_STONE,dark,dark},
+        {14,80,BLOCK_GLASS,dark,sun},
+        {14,80,BLOCK_ICE,dark,"aba987654321000"},
+        {14,80,BLOCK_STONE,dark,dark}
+    };
+    for (int i=0;i<ARRAY_COUNT(edits);i++) {
+        flat_set_block(edits[i].x,edits[i].y,22,edits[i].id);
+        if (edits[i].id==BLOCK_TORCH) flat_set_meta_raw(14,79,22,5);
+        if (edits[i].y==78 && !edits[i].id) {
+            unsupported_block_neighbor_cleanup(14,78,22);
+            assert(!flat_get_block(14,79,22));
+        }
+        while (flat_lighting_pending_dirty()) flat_flush_pending_lighting();
+        char block[16]={0},sky[16]={0};
+        for (int x=13;x<=27;x++) {
+            block[x-13]="0123456789abcdef"[flat_get_block_light(x,79,22)];
+            sky[x-13]="0123456789abcdef"[flat_get_sky_light(x,79,22)];
+        }
+        printf("Tunnel edit %d block %s sky %s\n",i,block,sky);
+        fflush(stdout);
+        assert(!strcmp(block,edits[i].block));
+        assert(!strcmp(sky,edits[i].sky));
+    }
     flat_end_persistent_edit();
     flat_lighting_worker_shutdown();
     puts("Block light removal passed");

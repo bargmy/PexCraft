@@ -826,7 +826,8 @@ static int flat_sky_light_after_block(int incoming, int id) {
     if (incoming <= 0) return 0;
     if (incoming > 15) incoming = 15;
     int opacity = flat_light_opacity_for_id(id);
-    if (opacity <= 0) return incoming;
+    /* Only unfiltered sky travels down through air without decay. */
+    if (opacity <= 0) return incoming == 15 ? 15 : incoming - 1;
     if (opacity >= 255) return 0;
     incoming -= opacity;
     if (incoming < 0) incoming = 0;
@@ -929,7 +930,8 @@ static int flat_sample_sky_light(int x, int y, int z, int use_neighbor) {
     if (!use_neighbor || !flat_uses_neighbor_brightness(flat_get_block(x, y, z))) {
         return flat_saved_sky_light(x, y, z);
     }
-    int best = flat_saved_sky_light(x, y + 1, z);
+    int id = flat_get_block(x,y,z);
+    int best = flat_sky_light_after_block(flat_saved_sky_light(x, y + 1, z),id);
     int v = flat_saved_sky_light(x + 1, y, z); if (v > best) best = v;
     v = flat_saved_sky_light(x - 1, y, z); if (v > best) best = v;
     v = flat_saved_sky_light(x, y, z + 1); if (v > best) best = v;
@@ -1237,6 +1239,12 @@ static void flat_relight_region(int rx0, int rz0, int rx1, int rz1, int margin, 
                     int idx = (((y - y0) * d) + (z - z0)) * w + (x - x0);
                     int v = sky[idx] & 15;
                     if (v <= 1) continue;
+                    /* Open air dominates a full-height solve. A sky cell
+                       cannot brighten a neighbor already at v-1 or higher. */
+                    int stride = w*d;
+                    if ((x==x0 || sky[idx-1]>=v-1) && (x==x1 || sky[idx+1]>=v-1) &&
+                        (z==z0 || sky[idx-w]>=v-1) && (z==z1 || sky[idx+w]>=v-1) &&
+                        (y==y0 || sky[idx-stride]>=v-1) && (y==y1 || sky[idx+stride]>=v-1)) continue;
                     int bid = flat_get_block(x, y, z);
                     if (flat_light_opacity_for_id(bid) >= 255 && flat_block_light_value_for_id(bid) <= 0) continue;
                     flat_light_enqueue(q, &tail, cap, x, y, z, x0, y0, z0);
@@ -1433,12 +1441,8 @@ static void flat_relight_region(int rx0, int rz0, int rx1, int rz1, int margin, 
 }
 
 static void flat_recalculate_lighting_region(int rx0, int rz0, int rx1, int rz1) {
-    /* Latency bound: dirty regions are already expanded to their real influence
-       radius by the caller (torches use radius 15; ordinary opacity edits use a
-       tiny column/neighbor repair).  Adding another 16-block margin makes one
-       click become a ~1M-cell solve and produced the observed light_worker
-       900-1200ms spikes.  Keep only a 1-cell import border so boundary light can
-       enter the private solve without exploding the work size. */
+    /* The edit already includes its influence radius. Import one more
+       ring for light arriving from unaffected neighbors. */
     flat_relight_region(rx0, rz0, rx1, rz1, 1, 1);
 }
 
@@ -1956,12 +1960,14 @@ static void flat_seed_edit_visual_block_light(int x, int y, int z, int old_light
 static int flat_estimate_neighbor_sky_light(int x, int y, int z) {
     /* Only the column above can supply direct sun. Starting at 15
        made every underground edit briefly look like open sky. */
-    int best = flat_saved_sky_light(x, y + 1, z);
+    int id = flat_get_block(x,y,z);
+    int best = flat_sky_light_after_block(flat_saved_sky_light(x, y + 1, z),id);
     int side = flat_saved_sky_light(x + 1, y, z);
     int v = flat_saved_sky_light(x - 1, y, z); if (v > side) side = v;
     v = flat_saved_sky_light(x, y, z + 1); if (v > side) side = v;
     v = flat_saved_sky_light(x, y, z - 1); if (v > side) side = v;
-    if (flat_light_opacity_for_id(flat_get_block(x, y, z)) == 0) --side;
+    int opacity = flat_light_opacity_for_id(id);
+    side -= opacity > 0 ? opacity : 1;
     if (side > best) best = side;
     return best;
 }
@@ -1973,8 +1979,7 @@ static void flat_seed_edit_visual_sky_light(int x, int y, int z, int old_opacity
     /* Do not run the full Java sky flood here.  Keep the edited mesh from going
        black by seeding the cells that its faces/AO sample, then let the worker
        do the exact column/sideways propagation. */
-    int open_sky = flat_estimate_neighbor_sky_light(x, y, z);
-    int self_sky = flat_sky_light_after_block(open_sky, flat_get_block(x, y, z));
+    int self_sky = flat_estimate_neighbor_sky_light(x, y, z);
     flat_set_preview_light_kind(FLAT_JAVA_LIGHT_KIND_SKY, x, y, z, self_sky, 0);
 
     static const int ox[6] = {0, 0, 0, 0, -1, 1};
@@ -1984,14 +1989,15 @@ static void flat_seed_edit_visual_sky_light(int x, int y, int z, int old_opacity
         int nx = x + ox[i], ny = y + oy[i], nz = z + oz[i];
         if (!flat_in_bounds(nx, ny, nz)) continue;
         int v = flat_estimate_neighbor_sky_light(nx, ny, nz);
-        int id = flat_get_block(nx, ny, nz);
-        v = flat_sky_light_after_block(v, id);
+
         /* Brightening is urgent; darkening can settle later.  When placing an
            opaque block, only force the edited cell darker and leave neighboring
            cells at their old value if that is brighter. */
         flat_set_preview_light_kind(FLAT_JAVA_LIGHT_KIND_SKY, nx, ny, nz, v, new_opacity >= old_opacity);
     }
 }
+
+enum { FLAT_EDIT_LIGHT_RADIUS = 14, FLAT_EDIT_LIGHT_SPAN = 2*FLAT_EDIT_LIGHT_RADIUS+3 };
 
 static int flat_update_edit_light_now(int x, int y, int z, int old_id, int new_id) {
     if (g_stream_remap_in_progress) return 0;
@@ -2008,11 +2014,10 @@ static int flat_update_edit_light_now(int x, int y, int z, int old_id, int new_i
     flat_seed_edit_visual_sky_light(x, y, z, old_opacity, new_opacity);
     flat_seed_edit_visual_block_light(x, y, z, old_light, new_light);
 
-    /* Exact repair stays async, but ordinary opaque/transparent edits must not
-       queue a 31x31 full-height solve.  Direct sunlight is column-local; the
-       immediate visual seed already handles the clicked area.  Only real light
-       emitters/removals require the 15-block influence radius. */
-    int radius = (old_light > 0 || new_light > 0) ? 15 : 1;
+    /* A doorway can redirect either light channel. After 15 lateral
+       steps even full sunlight is exhausted. Keep the whole affected
+       area together so its import border lies outside the old path. */
+    int radius = FLAT_EDIT_LIGHT_RADIUS;
     flat_mark_light_dirty_region(x - radius, z - radius, x + radius, z + radius);
     return 1;
 }
@@ -2079,6 +2084,11 @@ static int flat_lighting_pending_dirty(void) {
     return pending;
 }
 
+static int flat_light_edit_sized(int x0, int z0, int x1, int z1) {
+    return x1-x0 >= 2*FLAT_EDIT_LIGHT_RADIUS && x1-x0 < FLAT_EDIT_LIGHT_SPAN &&
+           z1-z0 >= 2*FLAT_EDIT_LIGHT_RADIUS && z1-z0 < FLAT_EDIT_LIGHT_SPAN;
+}
+
 static void flat_mark_light_dirty_region(int x0, int z0, int x1, int z1) {
     if (x1 < x0) { int t = x0; x0 = x1; x1 = t; }
     if (z1 < z0) { int t = z0; z0 = z1; z1 = t; }
@@ -2088,6 +2098,12 @@ static void flat_mark_light_dirty_region(int x0, int z0, int x1, int z1) {
     for (int i = 0; i < g_flat_light_dirty; ++i) {
         FlatLightDirtyRegion *r = &g_flat_light_dirty_regions[i];
         if (flat_light_regions_touch_or_overlap(r, x0, z0, x1, z1)) {
+            /* Don't split an edit across jobs by merging it into a large
+               streaming repair. Adjacent edits can share a bounded solve. */
+            int merged_w = (x1 > r->x1 ? x1 : r->x1) - (x0 < r->x0 ? x0 : r->x0) + 1;
+            int merged_d = (z1 > r->z1 ? z1 : r->z1) - (z0 < r->z0 ? z0 : r->z0) + 1;
+            if ((merged_w > FLAT_EDIT_LIGHT_SPAN || merged_d > FLAT_EDIT_LIGHT_SPAN) &&
+                (flat_light_edit_sized(x0,z0,x1,z1) || flat_light_edit_sized(r->x0,r->z0,r->x1,r->z1))) continue;
             if (x0 < r->x0) r->x0 = x0;
             if (z0 < r->z0) r->z0 = z0;
             if (x1 > r->x1) r->x1 = x1;
@@ -2190,11 +2206,9 @@ static int flat_take_pending_light_region(int *x0, int *z0, int *x1, int *z1) {
     }
     g_flat_light_dirty--;
 
-    /* Hard latency cap: one worker pass may only solve a small X/Z tile.  A
-       31x31 emitter repair is automatically split into several jobs, and a bad
-       self-heal/runtime merge can no longer turn into one 900ms+ full-height
-       lighting pass. */
-    const int max_span = 16;
+    /* Keep an edit with its full influence radius intact. Larger
+       streaming repairs still yield between 16x16 tiles. */
+    const int max_span = flat_light_edit_sized(r.x0,r.z0,r.x1,r.z1) ? FLAT_EDIT_LIGHT_SPAN : 16;
     *x0 = r.x0;
     *z0 = r.z0;
     *x1 = r.x1 < r.x0 + max_span - 1 ? r.x1 : r.x0 + max_span - 1;

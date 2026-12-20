@@ -147,3 +147,9 @@ A left press on the sleep overlay stays consumed until release, even if the play
 The repair queue splits lighting work into 16×16 tiles. When a torch disappeared, each tile could import light left in the next tile by the same torch. A test using the real queue still measured level 11 beside the removed torch after the queue drained. The old whole-region test bypassed the split.
 
 When emission decreases, the game now rebuilds block light within the old source's reach before queuing the full-height repair. Each step costs at least one light level, so the outside boundary cannot contain light from that source. Other emitters inside the volume contribute normally. The renderer refreshes nearby sections and workers reject stale calculations that started before the removal. The gameplay suite includes a separate `--light` case.
+
+## Light through doors and roofs, 20 December
+
+A 15-cell stone tunnel at X 13 through 27 crosses a chunk boundary. In a disposable Java 1.2.5 world, I recorded both light channels after 13 edits involving a floor torch, its support, stone, glass, ice and air. The same edits in the gameplay test now match all 390 values. The test compares settled light after draining the queue. It does not measure when a new mesh appears on screen.
+
+The old 3×3 repair left the far end dark when a doorway reopened. Each player edit now keeps its 14-block lateral reach together with one extra ring for boundary input. Filtered sunlight loses a level per air block below ice. The worker skips sky cells whose neighbors are already too bright to benefit. Default opacity and emission matched all 124 registered Java blocks.
