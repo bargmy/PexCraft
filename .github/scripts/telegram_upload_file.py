@@ -7,6 +7,8 @@ This avoids GitHub Actions artifact storage entirely. Configure with:
 import mimetypes
 import os
 import sys
+import time
+import urllib.error
 import uuid
 import urllib.request
 
@@ -82,8 +84,22 @@ def send_document(token: str, chat_id: str, path: str, caption: str) -> None:
         data=data,
         headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
     )
-    with urllib.request.urlopen(req, timeout=300) as resp:
-        print(resp.read().decode("utf-8", "replace"))
+    for attempt in range(3):
+        try:
+            response = urllib.request.urlopen(req, timeout=300)
+        except urllib.error.URLError as exc:
+            # A response timeout can mean the document was already sent.
+            # Only retry a timeout while writing the multipart request.
+            if (attempt == 2 or not isinstance(exc.reason, TimeoutError)
+                    or "write operation timed out" not in str(exc.reason).lower()):
+                raise
+            delay = 5 * (attempt + 1)
+            print(f"Upload write timed out. Retrying in {delay}s.", flush=True)
+            time.sleep(delay)
+            continue
+        with response:
+            print(response.read().decode("utf-8", "replace"))
+        return
 
 
 def main() -> int:

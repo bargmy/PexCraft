@@ -289,13 +289,16 @@ jobs:
 
       - name: Download llvm-mingw ARM32 toolchain
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euxo pipefail
           mkdir -p toolchains
           python3 - <<'PY' > toolchains/llvm-mingw.env
-          import json, urllib.request
+          import json, os, urllib.request
           api = 'https://api.github.com/repos/mstorsjo/llvm-mingw/releases/latest'
-          with urllib.request.urlopen(api) as r:
+          req = urllib.request.Request(api, headers={'Authorization': 'Bearer ' + os.environ['GH_TOKEN']})
+          with urllib.request.urlopen(req, timeout=60) as r:
               release = json.load(r)
           assets = release.get('assets', [])
           candidates = []
