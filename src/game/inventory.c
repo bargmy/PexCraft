@@ -3964,15 +3964,7 @@ static void stream_reset_initial_batch(void) {
     g_stream_initial_batch_total_units = 0;
 }
 
-static void flat_begin_initial_generation(void) {
-    stream_generation_queue_clear();
-    g_stream_generation_keep_completed = 1;
-    g_stream_initial_light_settle_requested = 0;
-    g_stream_initial_light_settle_running = 0;
-    g_stream_initial_light_settle_done = 0;
-    g_stream_initial_light_settle_progress = 0;
-    stream_reset_initial_batch();
-
+static void queue_initial_terrain(void) {
     int base_cx = floor_div16(g_flat_world_origin_x);
     int base_cz = floor_div16(g_flat_world_origin_z);
     int player_wcx = floor_div16((int)floorf(g_player_x));
@@ -3983,6 +3975,17 @@ static void flat_begin_initial_generation(void) {
     if (pcz < 0) pcz = 0;
     if (pcx >= FLAT_RENDER_CHUNKS) pcx = FLAT_RENDER_CHUNKS - 1;
     if (pcz >= FLAT_RENDER_CHUNKS) pcz = FLAT_RENDER_CHUNKS - 1;
+
+    /* Local respawn requests 128 blocks in each direction, independent of
+       view distance. Smaller terrain windows must still fit a complete square. */
+    if (g_dimension_loading == TRAVEL_RESPAWN) {
+        int radius = 128 / FLAT_RENDER_CHUNK;
+        if (radius >= FLAT_RENDER_CHUNKS / 2) radius = FLAT_RENDER_CHUNKS / 2 - 1;
+        for (int dx = -radius; dx <= radius; ++dx)
+            for (int dz = -radius; dz <= radius; ++dz)
+                stream_queue_add_chunk(player_wcx + dx, player_wcz + dz);
+        return;
+    }
 
     int target_radius = stream_initial_load_radius();
     /* Keep the complete 128-block portal search area available even on Tiny. */
@@ -4006,6 +4009,18 @@ static void flat_begin_initial_generation(void) {
             }
         }
     }
+}
+
+static void flat_begin_initial_generation(void) {
+    stream_generation_queue_clear();
+    g_stream_generation_keep_completed = 1;
+    g_stream_initial_light_settle_requested = 0;
+    g_stream_initial_light_settle_running = 0;
+    g_stream_initial_light_settle_done = 0;
+    g_stream_initial_light_settle_progress = 0;
+    stream_reset_initial_batch();
+
+    queue_initial_terrain();
 
     /* Java 1.2.5 preloads chunks while repeatedly updating the loading screen.
        PexCraft keeps the same visible-progress behavior without moving terrain

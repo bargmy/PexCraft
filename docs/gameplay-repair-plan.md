@@ -183,3 +183,9 @@ Redstone tests cover all 16 flat dust connection masks, three wire meshes, four 
 Local water and lava updates are due 5 and 30 ticks after scheduling. A cell deferred by the per-tick change limit can run on the next tick. The tests cover staggered starts, displacement across 125 block IDs, water removing powered wire, falling flow and water meeting lava.
 
 These checks cover specific inputs. The engine uses independent random streams, selection geometry for blast exposure, bounded queues and a limited circuit update region. Exact particle and drop sequences, piston and rail behavior, and complex circuit ordering remain unverified. Liquid deadlines and torch burnout history are temporary. Multiplayer simulation remains server-controlled.
+
+## Distant local respawns
+
+Java 1.2.5 checks terrain in 16-block steps from −128 through +128 along each horizontal axis. A distant local respawn now queues that 17×17 square regardless of view distance, within the platform's terrain window. Normal world entry and portal search keep their existing preload rules. When the destination is already loaded, the local shortcut still skips the loading screen.
+
+The respawn screen uses the localized terrain label without the internal generation counters. Its progress bar measures work in the native terrain batch. The last status uses the Java simulation message as the game finishes loading. The regression test checks all 289 coordinates at four view distances, normal entry at distance 16, and the complete missing-bed fallback in a disposable world.

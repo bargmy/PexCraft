@@ -2134,14 +2134,21 @@ static void worldgen_tick(void) {
         g_worldgen.terrain_total = flat_initial_generation_total();
         g_worldgen.terrain_done = flat_initial_generation_done();
         if (g_worldgen.terrain_total <= 0) g_worldgen.terrain_total = 1;
-        int terrain_p = (g_worldgen.terrain_done * 82) / g_worldgen.terrain_total;
-        g_worldgen.progress = 5 + terrain_p;
-        if (g_worldgen.progress > 87) g_worldgen.progress = 87;
-        snprintf(g_worldgen.status, sizeof(g_worldgen.status), "Building terrain %d/%d",
-                 g_worldgen.terrain_done, g_worldgen.terrain_total);
+        int respawn = g_dimension_loading == TRAVEL_RESPAWN;
+        if (respawn) {
+            g_worldgen.progress = g_worldgen.terrain_done * 100 / g_worldgen.terrain_total;
+            snprintf(g_worldgen.status, sizeof(g_worldgen.status), "Building terrain");
+        } else {
+            int terrain_p = (g_worldgen.terrain_done * 82) / g_worldgen.terrain_total;
+            g_worldgen.progress = 5 + terrain_p;
+            if (g_worldgen.progress > 87) g_worldgen.progress = 87;
+            snprintf(g_worldgen.status, sizeof(g_worldgen.status), "Building terrain %d/%d",
+                     g_worldgen.terrain_done, g_worldgen.terrain_total);
+        }
         if (!flat_initial_generation_active()) {
             flat_begin_initial_light_settle();
             if (!flat_initial_light_settle_done()) {
+                if (respawn) return;
                 int light_p = flat_initial_light_settle_progress();
                 g_worldgen.progress = 87 + (light_p * 5) / 100;
                 if (g_worldgen.progress > 92) g_worldgen.progress = 92;
@@ -2155,8 +2162,9 @@ static void worldgen_tick(void) {
                entry, but renderer rebuilds are queued/updated after the world is
                active instead of being a blocking "Preparing chunks" phase. */
             g_worldgen.phase = 3;
-            g_worldgen.progress = 100;
-            snprintf(g_worldgen.status, sizeof(g_worldgen.status), "Entering world");
+            g_worldgen.progress = respawn ? -1 : 100;
+            snprintf(g_worldgen.status, sizeof(g_worldgen.status), "%s",
+                     respawn ? "Simulating the world for a bit" : "Entering world");
         }
         return;
     }

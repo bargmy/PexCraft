@@ -1598,6 +1598,8 @@ static void draw_world_type_screen(void) {
 
 static const char *worldgen_translated_line(const char *src, char *out, size_t cap) {
     if (!src || !*src) return "";
+    if (!strcmp(src, "Respawning")) return tr_key_default("menu.respawning", src);
+    if (!strcmp(src, "Simulating the world for a bit")) return tr_key_default("menu.simulating", src);
     if (!strcmp(src, "Generating level")) return tr_key_default("menu.generatingLevel", "Generating level");
     if (!strcmp(src, "Generating RAM world")) return tr_key_default("menu.generatingLevel", "Generating level");
     if (!strcmp(src, "Loading level")) return tr_key_default("menu.loadingLevel", "Loading level");
@@ -1657,9 +1659,12 @@ static void draw_generating_screen(void) {
     char title[128], status[128];
     if (p < 0) p = 0;
     if (p > 100) p = 100;
-    draw_rect(x, y, x + bar_w, y + bar_h, 8421504);
-    draw_rect(x, y, x + p, y + bar_h, 8454016);
-    draw_centered_text(worldgen_translated_line(g_worldgen.title, title, sizeof(title)), g_gui_w / 2, g_gui_h / 2 - 20, 16777215);
+    if (g_worldgen.progress >= 0) {
+        draw_rect(x, y, x + bar_w, y + bar_h, 8421504);
+        draw_rect(x, y, x + p, y + bar_h, 8454016);
+    }
+    int title_offset = g_dimension_loading == TRAVEL_RESPAWN ? 16 : 20;
+    draw_centered_text(worldgen_translated_line(g_worldgen.title, title, sizeof(title)), g_gui_w / 2, g_gui_h / 2 - title_offset, 16777215);
     draw_centered_text(worldgen_translated_line(g_worldgen.status, status, sizeof(status)), g_gui_w / 2, g_gui_h / 2 + 8, 16777215);
 }
 

@@ -1839,6 +1839,46 @@ static void test_sleep_and_portals(void) {
     assert(g_dimension_request==TRAVEL_RESPAWN && !g_dimension_loading && !g_worldgen.active);
     worldgen_tick();
     assert(g_player_dead && !g_home_bed.valid && g_screen==SCREEN_GENERATING);
+    dimension_begin_loading();
+    assert(g_dimension_loading==TRAVEL_RESPAWN);
+    assert(g_worldgen.progress==-1 && !strcmp(g_worldgen.status,"Building terrain"));
+    memset(g_flat_world_chunk_generated,0,sizeof(g_flat_world_chunk_generated));
+    g_player_x=-407.5f;
+    g_player_z=2400.5f;
+    flat_center_origin_near(g_player_x,g_player_z);
+    for (int distance=2;distance<=16;distance*=2) {
+        g_opts.render_distance=distance;
+        stream_generation_queue_clear();
+        queue_initial_terrain();
+        assert(g_stream_gen_queue_count==17*17);
+        for (int i=0;i<17*17;i++) {
+            assert(g_stream_gen_queue_cx[i]==-26-8+i/17);
+            assert(g_stream_gen_queue_cz[i]==150-8+i%17);
+        }
+    }
+    stream_generation_queue_clear();
+    g_dimension_loading=0;
+    queue_initial_terrain();
+    assert(g_stream_gen_queue_count==33*33);
+    /* Complete the pending fallback from the missing bed in a disposable world. */
+    g_dimension_loading=TRAVEL_RESPAWN;
+    assert(g_worldgen.phase==-1);
+    g_world_type=1;
+    g_world_seed=42;
+    assert(!g_loaded_world_dir[0]);
+    double start=now_seconds();
+    worldgen_tick();
+    assert(g_stream_gen_queue_count==289);
+    while(g_worldgen.phase==1 && now_seconds()-start<45) {
+        worldgen_tick();
+        if(g_worldgen.phase==1) assert(!strcmp(g_worldgen.status,"Building terrain"));
+        Sleep(5);
+    }
+    assert(g_worldgen.phase==3 && !strcmp(g_worldgen.status,"Simulating the world for a bit"));
+    worldgen_tick();
+    assert(!g_player_dead && g_screen==SCREEN_INGAME && flat_chunk_generated_at_block(0,0));
+    printf("Respawn completed in %.3fs at %.1f %.1f %.1f\n",now_seconds()-start,g_player_x,g_player_y,g_player_z);
+    world_stream_service_shutdown();
     puts("Beds, portal activation and respawn screen passed");
 }
 

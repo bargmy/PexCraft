@@ -398,7 +398,7 @@ static void dimension_begin_loading(void) {
     ingame_tick_async_shutdown();
     g_worldgen.active = 1;
     g_worldgen.phase = -1;
-    g_worldgen.progress = 0;
+    g_worldgen.progress = g_dimension_loading == TRAVEL_RESPAWN ? -1 : 0;
     g_worldgen.terrain_done = g_worldgen.terrain_total = 0;
     const char *title = g_dimension_loading == TRAVEL_RESPAWN ? "Respawning" :
         g_dimension_loading == TRAVEL_NETHER ? "Entering the Nether" :
@@ -475,7 +475,7 @@ static void dimension_prepare_destination(void) {
     flat_prepare_initial_generation();
     flat_begin_initial_generation();
     g_worldgen.phase = 1;
-    g_worldgen.progress = 5;
+    g_worldgen.progress = g_dimension_loading == TRAVEL_RESPAWN ? 0 : 5;
 }
 
 static void dimension_finish_destination(void) {
