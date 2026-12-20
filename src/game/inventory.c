@@ -3371,6 +3371,8 @@ static void flat_set_block_raw(int x, int y, int z, int id) {
 
 static void wake_falling_blocks_around(int x, int y, int z);
 
+static void drop_block_no_particles(int x, int y, int z, int drop_ok);
+
 static void flat_set_fluid(int x, int y, int z, int id, int level) {
     if (!flat_in_bounds(x, y, z)) return;
     int yi = flat_y_index(y), zi = flat_storage_z_index(z), xi = flat_storage_index(x);
@@ -3397,6 +3399,9 @@ static void flat_set_fluid(int x, int y, int z, int id, int level) {
             g_save_dirty = 1;
         }
     }
+    if (!g_mp_connected && (want_level || !block_is_water(id)) &&
+        flat_get_block(x,y+1,z) == BLOCK_LILY_PAD)
+        drop_block_no_particles(x,y+1,z,1);
     fluid_schedule(x,y,z,id);
     fluid_check_for_harden(x, y, z);
     wake_falling_blocks_around(x, y, z);
@@ -3476,6 +3481,8 @@ static void play_note_block(int x, int y, int z, int tune) {
                       3.0f, powf(2.0f, (pitch-12)/12.0f));
 }
 
+static void update_rail_and_plant_support(int x, int y, int z, int id);
+
 static void flat_set_block(int x, int y, int z, int id) {
     if (!flat_in_bounds(x, y, z)) return;
 
@@ -3483,8 +3490,10 @@ static void flat_set_block(int x, int y, int z, int id) {
         int i = note_index(x,y,z);
         if (i >= 0) g_notes[i] = g_notes[--g_note_count];
     }
-    int rail_edit = block_is_rail_id(id) || block_is_rail_id(flat_get_block(x,y,z));
+    int previous = flat_get_block(x,y,z);
+    int rail_edit = block_is_rail_id(id) || block_is_rail_id(previous);
     flat_set_block_raw(x, y, z, id);
+    if (!g_mp_connected && previous != id) update_rail_and_plant_support(x,y,z,id);
     if (rail_edit && !g_mp_connected) {
         rail_refresh_shape(x,y,z);
         for (int h = y-1; h <= y+1; ++h) {
@@ -7478,23 +7487,34 @@ static void drop_block_no_particles(int x, int y, int z, int drop_ok) {
     if (drop_ok && id != BLOCK_SNOW_LAYER) drop_harvest_at(x,y,z,id,meta,NULL);
 }
 
+/* Check the old slope before removing the upper rail can flatten it.
+   A rail needs both its floor and the block beneath its uphill end. */
+static void update_rail_and_plant_support(int x, int y, int z, int id) {
+    static const int dx[] = {-1,1,0,0}, dz[] = {0,0,1,-1};
+    int solid = block_is_normal_cube_125(id);
+    for (int i=0; i<4; ++i) {
+        int nx=x+dx[i], nz=z+dz[i], side=flat_get_block(nx,y,nz);
+        if (!solid && block_is_rail_id(side)) {
+            int shape=flat_get_meta(nx,y,nz);
+            if (side != BLOCK_RAILS) shape &= 7;
+            if (shape == i+2) drop_block_no_particles(nx,y,nz,1);
+        } else if (side == BLOCK_CACTUS && placement_solid_material(id)) {
+            drop_block_no_particles(nx,y,nz,1);
+        }
+    }
+    int above=flat_get_block(x,y+1,z);
+    if ((!solid && block_is_rail_id(above)) ||
+        (above == BLOCK_CACTUS && !cactus_can_stay_at(x,y+1,z)) ||
+        (above == BLOCK_REEDS && !reeds_can_stay_at(x,y+1,z)) ||
+        (above == BLOCK_LILY_PAD && (!block_is_water(id) || flat_get_level(x,y,z))))
+        drop_block_no_particles(x,y+1,z,1);
+}
+
 static void unsupported_block_neighbor_cleanup(int x, int y, int z) {
     int above = flat_get_block(x, y + 1, z);
     if (block_is_door_id(above) && !door_meta_is_upper(flat_get_meta(x,y+1,z)) &&
         !block_is_normal_cube_125(flat_get_block(x,y,z))) {
         door_break_at(x, y + 1, z, 1);
-    }
-
-    /* Vertical stacks that depend on their root/support. */
-    for (int yy = y + 1; yy <= FLAT_WORLD_Y_MAX; yy++) {
-        int id = flat_get_block(x, yy, z);
-        if (id == BLOCK_CACTUS) {
-            if (!cactus_can_stay_at(x, yy, z)) drop_block_no_particles(x, yy, z, 1);
-            else break;
-        } else if (id == BLOCK_REEDS) {
-            if (!reeds_can_stay_at(x, yy, z)) drop_block_no_particles(x, yy, z, 1);
-            else break;
-        } else break;
     }
 
     const int dirs[6][3] = {{0,1,0},{0,-1,0},{1,0,0},{-1,0,0},{0,0,1},{0,0,-1}};
@@ -8763,6 +8783,8 @@ static int pex_spawn_projectile(int type, int damage) {
 }
 
 
+static float passive_rand_gaussian_125(void);
+
 static int pex_spawn_projectile_from_entity(int type, int owner_mob_type, int owner_mob_index, float sx, float sy, float sz,
                                             float tx, float ty, float tz, float speed, int damage) {
     int slot = -1;
@@ -8778,7 +8800,17 @@ static int pex_spawn_projectile_from_entity(int type, int owner_mob_type, int ow
     if (len < 0.0001f) { lx = 0.0f; ly = 0.0f; lz = 1.0f; len = 1.0f; }
     lx /= len; ly /= len; lz /= len;
     float inaccuracy = (type == FLAT_PROJECTILE_ARROW || type == FLAT_PROJECTILE_SNOWBALL) ? 12.0f : 1.0f;
-    if (inaccuracy > 0.0f) {
+    if (type == FLAT_PROJECTILE_ARROW && owner_mob_type == PASSIVE_MOB_SKELETON) {
+        /* Aim from the shooter's center, then move the origin one block forward. */
+        if (horiz > 0.0001f) {
+            sx += (tx-sx)/horiz;
+            sz += (tz-sz)/horiz;
+        }
+        float spread = 0.0075f * inaccuracy;
+        lx += passive_rand_gaussian_125()*spread;
+        ly += passive_rand_gaussian_125()*spread;
+        lz += passive_rand_gaussian_125()*spread;
+    } else if (inaccuracy > 0.0f) {
         float spread = 0.0075f * inaccuracy;
         lx += (pex_rand_float01() + pex_rand_float01() + pex_rand_float01() - 1.5f) * spread;
         ly += (pex_rand_float01() + pex_rand_float01() + pex_rand_float01() - 1.5f) * spread;
@@ -9078,9 +9110,9 @@ static int pex_projectile_player_hit(const FlatProjectile *p, float x0, float y0
 
 static int pex_difficulty_scaled_mob_damage(int base) {
     int d = g_opts.difficulty & 3;
-    if (d == 0) return 0;
-    if (d == 1) return (base + 1) / 2;
-    if (d == 3) return (base * 3 + 1) / 2;
+    if (d == 0 || base <= 0) return 0;
+    if (d == 1) return base / 2 + 1;
+    if (d == 3) return base * 3 / 2;
     return base;
 }
 

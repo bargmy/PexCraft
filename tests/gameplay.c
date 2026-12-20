@@ -2007,10 +2007,122 @@ static void test_layout_controls(void) {
     puts("Layout-independent movement, inventory, chat and UTF-8 input passed");
 }
 
+static void test_support_and_monsters(void) {
+    int cx=flat_local_chunk_x(0), cz=flat_local_chunk_z(0);
+    g_flat_world_chunk_generated[cz][cx]=1;
+    g_flat_chunk_world_cx[cz][cx]=g_flat_chunk_world_cz[cz][cx]=0;
+    int rails[]={BLOCK_RAILS,BLOCK_POWERED_RAIL,BLOCK_DETECTOR_RAIL};
+    int dx[]={1,-1,0,0}, dz[]={0,0,-1,1};
+    for (int r=0;r<3;r++) for (int i=0;i<4;i++) {
+        int x=8+dx[i], z=8+dz[i];
+        flat_set_block(8,79,8,BLOCK_STONE);
+        flat_set_block(x,80,z,BLOCK_STONE);
+        flat_set_block(8,80,8,rails[r]);
+        flat_set_block(x,81,z,rails[r]);
+        assert(flat_get_meta(8,80,8)==2+i);
+        if (r) flat_set_meta_raw(8,80,8,10+i);
+        flat_set_block(x,80,z,BLOCK_DIRT);
+        assert(flat_get_block(8,80,8)==rails[r]);
+        flat_set_block(x,80,z,0);
+        assert(!flat_get_block(8,80,8) && !flat_get_block(x,81,z));
+    }
+    int east=flat_local_chunk_x(16);
+    g_flat_world_chunk_generated[cz][east]=1;
+    g_flat_chunk_world_cx[cz][east]=1;
+    g_flat_chunk_world_cz[cz][east]=0;
+    flat_set_block(15,79,8,BLOCK_STONE);
+    flat_set_block(16,80,8,BLOCK_STONE);
+    flat_set_block(15,80,8,BLOCK_RAILS);
+    flat_set_block(16,81,8,BLOCK_RAILS);
+    assert(flat_get_meta(15,80,8)==2);
+    flat_set_block(16,80,8,BLOCK_GLASS);
+    assert(!flat_get_block(15,80,8) && !flat_get_block(16,81,8));
+    flat_set_block(12,79,8,BLOCK_DIRT);
+    flat_set_block(13,79,8,BLOCK_WATER);
+    flat_set_block(12,80,8,BLOCK_REEDS);
+    flat_set_block(12,81,8,BLOCK_REEDS);
+    flat_set_block(13,80,8,BLOCK_LILY_PAD);
+    flat_set_block(12,79,8,0);
+    assert(!flat_get_block(12,80,8) && !flat_get_block(12,81,8));
+    flat_set_fluid(13,79,8,BLOCK_WATER,0);
+    assert(flat_get_block(13,80,8)==BLOCK_LILY_PAD);
+    flat_set_fluid(13,79,8,BLOCK_WATER,1);
+    assert(!flat_get_block(13,80,8));
+    flat_set_block(8,79,8,BLOCK_SAND);
+    for (int y=80;y<83;y++) flat_set_block(8,y,8,BLOCK_CACTUS);
+    flat_set_block(9,81,8,BLOCK_GLASS);
+    assert(flat_get_block(8,80,8)==BLOCK_CACTUS);
+    assert(!flat_get_block(8,81,8) && !flat_get_block(8,82,8));
+
+    PassiveMob *m=g_passive_mobs;
+    *m=(PassiveMob){.active=1,.entity_id=1,.type=PASSIVE_MOB_ZOMBIE,
+                    .height=1.8f,.width=.6f,.x=2.5f,.y=90,.z=2.5f};
+    int even[]={0,3,4,6},odd[]={0,2,3,4};
+    for(int d=0;d<4;d++) {
+        g_opts.difficulty=d;
+        assert(passive_mob_scaled_attack_damage(m,4)==even[d]);
+        assert(pex_difficulty_scaled_mob_damage(3)==odd[d]);
+        assert(!pex_difficulty_scaled_mob_damage(0));
+    }
+    g_player_dead=g_game_mode=g_hearts_life=0;
+    g_player_health=20;
+    g_player_x=8.5f; g_player_z=2.5f; g_player_y=100.62f;
+    m->type=PASSIVE_MOB_SKELETON;
+    passive_ai_combat_update(m);
+    assert(!g_projectiles[0].active);
+    g_player_y=99.62f; /* 6 horizontal and 8 vertical, exactly ten blocks */
+    ++g_ingame_ticks;
+    passive_ai_combat_update(m);
+    assert(g_projectiles[0].active && m->species.ranged_cooldown==60);
+    assert(g_projectiles[0].x==3.5f && fabsf(g_projectiles[0].y-91.43f)<.001f);
+    g_player_y=91.62f;
+    flat_set_block(5,91,2,BLOCK_STONE);
+    for (int i=0;i<60;i++) { ++g_ingame_ticks; passive_ai_combat_update(m); }
+    assert(!g_projectiles[1].active && !m->species.ranged_visible_ticks);
+    flat_set_block(5,91,2,0);
+    ++g_ingame_ticks;
+    passive_ai_combat_update(m);
+    assert(g_projectiles[1].active);
+    m->type=PASSIVE_MOB_MAGMA_CUBE;
+    m->species.slime_size=1;
+    g_player_x=2.8f;
+    g_player_y=94.62f;
+    passive_ai_combat_update(m);
+    assert(g_player_health==20);
+    g_player_y=91.62f;
+    ++g_ingame_ticks;
+    passive_ai_combat_update(m);
+    assert(g_player_health==17);
+    m->type=PASSIVE_MOB_SPIDER;
+    m->width=1.4f; m->height=.9f;
+    m->attack_time=0;
+    g_player_x=4.5f;
+    passive_ai_combat_update(m);
+    assert(!m->attack_time);
+    g_player_x=2.8f;
+    g_player_y=92.62f;
+    passive_ai_combat_update(m);
+    assert(!m->attack_time);
+    g_player_y=91.62f;
+    m->type=PASSIVE_MOB_CAVE_SPIDER;
+    m->width=.7f; m->height=.5f;
+    g_player_x=4.25f;
+    ++g_ingame_ticks;
+    m->attack_time=0;
+    g_player_natural_armor_rating=20;
+    passive_ai_combat_update(m);
+    assert(!player_has_potion(PEX_POTION_POISON));
+    m->attack_time=g_hearts_life=0;
+    passive_ai_combat_update(m);
+    assert(player_has_potion(PEX_POTION_POISON));
+    puts("Rail and plant support, difficulty, ranged AI and contact damage passed");
+}
+
 int main(int argc, char **argv) {
     char dir[] = "/tmp/pex-gameplay-XXXXXX";
     assert(mkdtemp(dir) && !chdir(dir));
     g_opts.sound = 0;
+    if (argc == 2 && !strcmp(argv[1], "--updates")) { test_support_and_monsters(); return 0; }
     if (argc == 2 && !strcmp(argv[1], "--place")) { test_block_placement(); return 0; }
     if (argc == 2 && !strcmp(argv[1], "--swim")) { test_swimming_and_chests(); return 0; }
     if (argc == 2 && !strcmp(argv[1], "--travel")) { test_travel_and_hits(); return 0; }

@@ -3046,76 +3046,30 @@ static int passive_mob_teleport_random_125(PassiveMob *m, float range) {
 }
 
 static int passive_mob_scaled_attack_damage(const PassiveMob *m, int base) {
-    int d = g_opts.difficulty & 3;
-    if (d == 0) return 0;
-    if (m && m->type == PASSIVE_MOB_WOLF) {
-        /* EntityWolf.attackEntityAsMob: 4 tamed, 2 wild/angry. */
-        base = passive_mob_is_owned_by_player(m) ? 4 : 2;
-    } else if (passive_mob_is_slime_family(m ? m->type : PASSIVE_MOB_NONE)) {
-        base = m && m->fleece_color > 0 ? m->fleece_color : 1;
-    }
-    if (d == 1) return (base + 1) / 2;
-    if (d == 3) return (base * 3 + 1) / 2;
-    (void)m;
-    return base;
+    /* Only EntityMob subclasses and arrows use difficulty scaling. */
+    if (m && m->type == PASSIVE_MOB_WOLF) return passive_mob_is_owned_by_player(m) ? 4 : 2;
+    if (m && (passive_mob_is_slime_family(m->type) || m->type == PASSIVE_MOB_IRON_GOLEM ||
+              m->type == PASSIVE_MOB_ENDER_DRAGON)) return base;
+    return pex_difficulty_scaled_mob_damage(base);
 }
 
 static float passive_mob_melee_reach_sq_125(const PassiveMob *m) {
+    /* Spiders use the older EntityMob contact attack. */
+    if (m && (m->type == PASSIVE_MOB_SPIDER || m->type == PASSIVE_MOB_CAVE_SPIDER)) return 4.f;
     /* EntityAIAttackOnCollide uses (attacker.width * 2)^2. */
     float reach = m ? m->width * 2.0f : 1.0f;
     return reach * reach;
 }
 
-static void passive_mob_attack_player(PassiveMob *m, int ranged) {
+static void passive_mob_attack_player(PassiveMob *m) {
     const PexMobInfo *info = passive_mob_info(m->type);
     if (!info || info->attack_damage <= 0 || g_player_dead || g_player_health <= 0) return;
     if (m->attack_time > 0) return;
-    int dmg = ranged ? info->attack_damage : passive_mob_scaled_attack_damage(m, info->attack_damage);
+    int dmg = passive_mob_scaled_attack_damage(m, info->attack_damage);
     if (dmg <= 0) return;
-    if (ranged) {
-        float sx = m->x;
-        float sy = m->y + m->height * 0.72f;
-        float sz = m->z;
-        float tx = g_player_x;
-        float ty = g_player_y - 0.85f;
-        float tz = g_player_z;
-        int owner_idx = (int)(m - g_passive_mobs);
-        if (m->type == PASSIVE_MOB_SKELETON) {
-            /* EntityAIArrowAttack: bow every 60 ticks, moveSpeed 0.25. */
-            if (pex_spawn_projectile_from_entity(FLAT_PROJECTILE_ARROW, m->type, owner_idx, sx, sy, sz, tx, ty, tz, 1.60f, 2)) {
-                pex_sound_play_at("random.bow", m->x, m->y, m->z, 1.0f, 1.0f);
-                passive_owned_wolves_defend_player_125(m);
-                m->attack_time = 60;
-            }
-            return;
-        }
-        if (m->type == PASSIVE_MOB_BLAZE) {
-            if (pex_spawn_projectile_from_entity(FLAT_PROJECTILE_SMALL_FIREBALL, m->type, owner_idx, sx, sy, sz, tx, ty, tz, 0.75f, dmg)) {
-                pex_sound_play_at("mob.blaze.hit", m->x, m->y, m->z, 1.0f, 1.0f);
-                passive_owned_wolves_defend_player_125(m);
-                m->attack_time = 30;
-            }
-            return;
-        }
-        if (m->type == PASSIVE_MOB_GHAST) {
-            if (pex_spawn_projectile_from_entity(FLAT_PROJECTILE_LARGE_FIREBALL, m->type, owner_idx, sx, sy, sz, tx, ty, tz, 0.45f, dmg)) {
-                pex_sound_play_at("mob.ghast.fireball", m->x, m->y, m->z, 10.0f, pex_living_sound_pitch_125());
-                passive_owned_wolves_defend_player_125(m);
-                m->attack_time = 60;
-            }
-            return;
-        }
-        if (m->type == PASSIVE_MOB_SNOWMAN) {
-            if (pex_spawn_projectile_from_entity(FLAT_PROJECTILE_SNOWBALL, m->type, owner_idx, sx, sy, sz, tx, ty, tz, 1.60f, 0)) {
-                pex_sound_play_at("random.bow", m->x, m->y, m->z, 1.0f, 1.2f);
-                m->attack_time = 20;
-            }
-            return;
-        }
-    }
-    (void)player_attack_entity_from(pex_damage_source_mob(m), dmg);
-    passive_owned_wolves_defend_player_125(m);
-    if (m->type == PASSIVE_MOB_CAVE_SPIDER && (g_opts.difficulty & 3) > 1) {
+    int accepted = player_attack_entity_from(pex_damage_source_mob(m), dmg);
+    if (accepted) passive_owned_wolves_defend_player_125(m);
+    if (accepted && m->type == PASSIVE_MOB_CAVE_SPIDER && (g_opts.difficulty & 3) > 1) {
         player_apply_potion_effect(PEX_POTION_POISON, ((g_opts.difficulty & 3) == 3) ? 15 * 20 : 7 * 20, 0, 1.0f);
     }
     m->attack_time = 20;
@@ -7088,17 +7042,18 @@ static int passive_mob_target_position_125(PassiveMob *m, float *tx, float *ty, 
 
 static void passive_skeleton_ranged_update_125(PassiveMob *m) {
     float tx,ty,tz,th; if (!passive_mob_target_position_125(m,&tx,&ty,&tz,&th)) return;
-    float dx=tx-m->x, dz=tz-m->z, d2=dx*dx+dz*dz;
-    int visible = m->target_entity_id==0 ? passive_senses_can_see_player(m) : passive_ray_clear_blocks_125(m->x,m->y+m->height*0.85f,m->z,tx,ty+th*0.85f,tz);
+    float dx=tx-m->x, dy=ty-m->y, dz=tz-m->z, d2=dx*dx+dy*dy+dz*dz;
+    float eye = m->target_entity_id == 0 ? g_player_y + .12f : ty + th*.85f;
+    int visible = m->target_entity_id==0 ? passive_senses_can_see_player(m) : passive_ray_clear_blocks_125(m->x,m->y+m->height*0.85f,m->z,tx,eye,tz);
     if (visible) ++m->species.ranged_visible_ticks; else m->species.ranged_visible_ticks=0;
     if (d2<=100.0f && m->species.ranged_visible_ticks>=20) passive_navigation_clear(m);
     else passive_navigation_set_goal(m,tx,ty,tz,0.25f);
-    passive_look_helper_set_look(m,tx,ty+th*0.85f,tz,30.0f,30.0f);
+    passive_look_helper_set_look(m,tx,eye,tz,30.0f,30.0f);
     if (m->species.ranged_cooldown>0) --m->species.ranged_cooldown;
     m->attack_time=m->species.ranged_cooldown;
     if (m->species.ranged_cooldown<=0 && d2<=100.0f && visible) {
         int owner=passive_mob_index_of(m);
-        if (pex_spawn_projectile_from_entity(FLAT_PROJECTILE_ARROW,m->type,owner,m->x,m->y+m->height*0.72f,m->z,tx,ty+th*0.45f,tz,1.60f,2)) {
+        if (pex_spawn_projectile_from_entity(FLAT_PROJECTILE_ARROW,m->type,owner,m->x,m->y+m->height*.85f-.1f,m->z,tx,eye-.7f,tz,1.60f,2)) {
             pex_sound_play_at("random.bow",m->x,m->y,m->z,1.0f,1.0f/(pex_rand_float01()*0.4f+0.8f));
             m->species.ranged_cooldown=60; m->attack_time=60;
         }
@@ -7113,7 +7068,7 @@ static void passive_blaze_attack_update_125(PassiveMob *m) {
     if (d2<4.0f && fabsf(dy)<m->height+th) {
         if (m->attack_time<=0) {
             m->attack_time=20;
-            if (m->target_entity_id==0) passive_mob_attack_player(m,0);
+            if (m->target_entity_id==0) passive_mob_attack_player(m);
             else { PassiveMob *t=passive_mob_by_entity_id(m->target_entity_id); if (t) passive_mob_attack_other_mob(m,t,0); }
         }
         return;
@@ -7179,14 +7134,14 @@ static void passive_ghast_update_125(PassiveMob *m) {
 static void passive_slime_combat_update_125(PassiveMob *m) {
     int size=m->species.slime_size>0?m->species.slime_size:m->fleece_color;
     if (g_player_dead || g_player_health <= 0 || player_is_creative()) return;
-    float dx=g_player_x-m->x,dz=g_player_z-m->z; float d=sqrtf(dx*dx+dz*dz);
-    if (d < 16.0f) passive_mob_face_point(m, g_player_x, g_player_z, 10.0f);
-    int can_damage=(m->type==PASSIVE_MOB_MAGMA_CUBE)||(size>1);
-    if (can_damage && d<0.6f*(float)size && passive_senses_can_see_player(m) && m->attack_time<=0) {
-        int dmg=m->type==PASSIVE_MOB_MAGMA_CUBE?size+2:size;
-        (void)player_attack_entity_from(pex_damage_source_mob(m),passive_mob_scaled_attack_damage(m,dmg));
-        pex_sound_play_at("mob.slimeattack",m->x,m->y,m->z,1.0f,(pex_rand_float01()-pex_rand_float01())*0.2f+1.0f);
-        m->attack_time=10;
+    float d2 = passive_mob_player_distance2(m);
+    if (d2 < 256.f) passive_mob_face_point(m, g_player_x, g_player_z, 10.0f);
+    float reach = .6f * size;
+    if ((m->type == PASSIVE_MOB_MAGMA_CUBE || size > 1) && d2 < reach*reach &&
+        passive_senses_can_see_player(m)) {
+        int damage = m->type == PASSIVE_MOB_MAGMA_CUBE ? size+2 : size;
+        if (player_attack_entity_from(pex_damage_source_mob(m),damage))
+            pex_sound_play_at("mob.slimeattack",m->x,m->y,m->z,1.0f,(pex_rand_float01()-pex_rand_float01())*0.2f+1.0f);
     }
 }
 
@@ -7210,15 +7165,17 @@ static void passive_ai_combat_update(PassiveMob *m) {
         if (m->type == PASSIVE_MOB_GIANT) reach_sq = 36.0f;
         if (m->type == PASSIVE_MOB_ENDER_DRAGON) reach_sq = 64.0f;
         if (m->type == PASSIVE_MOB_SPIDER || m->type == PASSIVE_MOB_CAVE_SPIDER) {
+            if (!passive_senses_can_see_player(m)) return;
             if (d2 > 4.0f && d2 < 36.0f && (rand() % 10) == 0 && m->on_ground) {
                 float dx = g_player_x - m->x, dz = g_player_z - m->z;
                 float len = sqrtf(dx * dx + dz * dz); if (len < 0.001f) len = 0.001f;
                 m->mx = dx / len * 0.4f + m->mx * 0.2f;
                 m->mz = dz / len * 0.4f + m->mz * 0.2f;
                 m->my = 0.4f;
-            } else if (d2 < reach_sq) passive_mob_attack_player(m, 0);
+            } else if (d2 < reach_sq && g_player_y-1.62f < m->y+m->height &&
+                       g_player_y-1.62f+1.8f > m->y) passive_mob_attack_player(m);
         } else if (d2 < reach_sq) {
-            passive_mob_attack_player(m, 0);
+            passive_mob_attack_player(m);
         }
         if (m->type == PASSIVE_MOB_ENDERMAN) {
             if (passive_player_looking_at_mob_125(m)) {
@@ -7237,6 +7194,8 @@ static void passive_ai_combat_update(PassiveMob *m) {
         if (m->type == PASSIVE_MOB_SNOWMAN && d2 < 100.0f) passive_mob_attack_other_mob(m, t, 1);
         else {
             float reach_sq = (m->type == PASSIVE_MOB_IRON_GOLEM) ? 9.0f : passive_mob_melee_reach_sq_125(m);
+            if ((m->type == PASSIVE_MOB_SPIDER || m->type == PASSIVE_MOB_CAVE_SPIDER) &&
+                (t->y >= m->y+m->height || t->y+t->height <= m->y || !passive_senses_can_see_mob(m,t))) return;
             if (d2 < reach_sq) passive_mob_attack_other_mob(m, t, 0);
         }
     }

@@ -189,3 +189,13 @@ These checks cover specific inputs. The engine uses independent random streams, 
 Java 1.2.5 checks terrain in 16-block steps from −128 through +128 along each horizontal axis. A distant local respawn now queues that 17×17 square regardless of view distance, within the platform's terrain window. Normal world entry and portal search keep their existing preload rules. When the destination is already loaded, the local shortcut still skips the loading screen.
 
 The respawn screen uses the localized terrain label without the internal generation counters. Its progress bar measures work in the native terrain batch. The last status uses the Java simulation message as the game finishes loading. The regression test checks all 289 coordinates at four view distances, normal entry at distance 16, and the complete missing-bed fallback in a disposable world.
+
+## 20 December block updates, combat and mob AI
+
+Compared the local Java 1.2.5 rail, plant, player damage, arrow and monster methods with the native simulation. The Linux gameplay target now runs a separate `--updates` fixture in a temporary directory.
+
+- All four uphill directions require support under the high end. The test removes that support for ordinary, powered and detector rails, including a powered metadata bit and a loaded chunk boundary. Cactus stacks respond to solid neighbors, reeds lose unsupported upper segments and lily pads require source water.
+- Easy damage for applicable attackers uses integer division by two followed by adding one. Hard uses three times the damage divided by two, rounded down. Slime contact uses its size, magma cubes add two, and rejected cave spider hits leave poison unchanged.
+- Skeletons measure range to the target's feet in three dimensions. The fixture checks ten-block range, the forward arrow origin, a blocked shot and reacquisition after cover clears. Arrow spread uses independent Gaussian samples. Spiders check two-block reach and vertical overlap. Slimes check vertical distance and play the contact sound on accepted hits.
+
+This is a focused comparison. Full neighbor ordering, unloaded chunk transitions, piston and rail power behavior, pathfinding, partial-block visibility, equipment effects and exact random sequences remain open.

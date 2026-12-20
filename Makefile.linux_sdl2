@@ -43,6 +43,7 @@ test-gameplay: $(BUILD_INFO_HEADER)
 	./build/test-gameplay --beds
 	./build/test-gameplay --light
 	./build/test-gameplay --place
+	./build/test-gameplay --updates
 
 # Requires an OpenGL display (a hidden SDL window is used).
 .PHONY: test-translucency
