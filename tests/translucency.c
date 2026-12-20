@@ -15,7 +15,7 @@ static int sample_ice(int below, int both, int reverse) {
     FlatDirectMeshBuilder mesh;
     flat_direct_begin(&mesh);
     if (both == 2) {
-        assert(!liquid_face_exposed(0,63,0,1));
+        assert(liquid_face_exposed(0,63,0,1));
         emit_liquid_block_faces(BLOCK_STILL_WATER,0,63,0);
         emit_ice_faces(0,64,0);
     } else {
@@ -324,6 +324,7 @@ int main(void) {
             }
             assert(dead || lit>0);
         }
+        assert(try_release_texture(&tex_chest_entity,"item/chest.png",0));
         assert(try_release_texture(&tex_large_chest_entity,"item/largechest.png",0));
         glEnable(GL_DEPTH_TEST);
         glDepthMask(GL_TRUE);
@@ -346,21 +347,38 @@ int main(void) {
                 BlockBounds crack = block_overlay_bounds(BLOCK_CHEST,x,64,z,0);
                 assert(crack.x0>=x && crack.x1<=x+1 && crack.z0>=z && crack.z1<=z+1);
             }
-            glLoadIdentity();
-            if (south) glRotatef(-90,0,1,0);
-            glTranslatef(-5.f+.5f*south,-64.5f,-4.5f-.5f*south);
-            glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-            draw_world_chests();
-            float depth[32];
-            glReadPixels(0,16,32,1,GL_DEPTH_COMPONENT,GL_FLOAT,depth);
-            for (int x=1;x<31;++x) {
-                float expected = (x==15 || x==16) ? .375f : .390625f;
-                assert(fabsf(depth[x]-expected)<.001f);
+            for (int reverse=0; reverse<=1; ++reverse) {
+                int facing=(south ? 5 : 3)-reverse;
+                flat_set_meta_raw(4,64,4,facing);
+                flat_set_meta_raw(5-south,64,4+south,facing);
+                glLoadIdentity();
+                glRotatef(180.f*reverse-90.f*south,0,1,0);
+                glTranslatef(-5.f+.5f*south,-64.5f,-4.5f-.5f*south);
+                glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+                draw_world_chests();
+                float depth[32];
+                glReadPixels(0,16,32,1,GL_DEPTH_COMPONENT,GL_FLOAT,depth);
+                for (int x=1;x<31;++x) {
+                    float expected = (x==15 || x==16) ? .375f : .390625f;
+                    assert(fabsf(depth[x]-expected)<.001f);
+                }
             }
             flat_set_block(5-south,64,4+south,0);
             BlockBounds single = block_overlay_bounds(BLOCK_CHEST,4,64,4,1);
             assert(single.x0==4.0625f && single.x1==4.9375f && single.z0==4.0625f &&
                    single.z1==4.9375f && single.y1==64.875f);
+        }
+        for (int face=2;face<=5;face++) {
+            const float camera[]={180,0,90,-90};
+            flat_set_meta_raw(4,64,4,face);
+            glLoadIdentity();
+            glRotatef(camera[face-2],0,1,0);
+            glTranslatef(-4.5f,-64.5f,-4.5f);
+            glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+            draw_world_chests();
+            float latch;
+            glReadPixels(16,16,1,1,GL_DEPTH_COMPONENT,GL_FLOAT,&latch);
+            assert(fabsf(latch-.375f)<.001f);
         }
         puts("Fire overlay and double chest depth checks passed");
         puts("End sky and animated fire checks passed");

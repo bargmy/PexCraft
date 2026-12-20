@@ -804,6 +804,105 @@ static void test_block_audio(FlatRayHit floor_hit) {
     puts("Verified SDL samples for nine placement/break pairs and a mining tap");
 }
 
+static void test_neighbor_faces(void) {
+    /* Measured opaque neighbors for a stone cube in Java 1.2.5. */
+    const int opaque[]={1,2,3,4,5,7,12,13,14,15,16,17,18,19,21,22,23,24,25,35,41,42,43,
+        45,46,47,48,49,56,57,58,61,62,73,74,80,82,84,86,87,88,89,91,95,97,98,99,100,
+        103,110,112,121,123,124};
+    unsigned char solid[125]={0};
+    for (int i=0;i<ARRAY_COUNT(opaque);i++) solid[opaque[i]]=1;
+    int trees=g_opts.sf_trees;
+    flat_begin_persistent_edit();
+    for (int fancy=0;fancy<=1;fancy++) {
+        g_opts.sf_trees=fancy ? SF_FANCY : SF_FAST;
+        solid[BLOCK_LEAVES]=!fancy;
+        for (int n=0;n<=124;n++) {
+            assert(block_opaque_cube_125(n)==(solid[n] || n==BLOCK_LEAVES));
+            for (int face=0;face<6;face++) {
+                int x=8+(face==5)-(face==4), y=80+(face==1)-(face==0), z=8+(face==3)-(face==2);
+                unsigned char *cell=&g_flat_blocks[flat_y_index(y)][flat_storage_z_index(z)][flat_storage_index(x)];
+                unsigned char old=*cell;
+                *cell=n;
+                for (int id=1;id<=124;id++) {
+                    if (block_uses_special_model(id) || block_uses_cross_plant_model(id)) continue;
+                    int mask=solid[n] ? 0 : 63;
+                    if (id==20 || id==79) { if (n==id) mask=0; }
+                    if (id==60 || id==116) mask|=2;
+                    if (id==43) mask|=n==43 ? 2 : 3;
+                    if (id>=8 && id<=11) {
+                        mask|=2;
+                        if (n==79) mask=2;
+                        if ((n==8 || n==9) && id<=9) mask=0;
+                        if ((n==10 || n==11) && id>=10) mask=0;
+                    }
+                    assert(flat_face_exposed_for_block(id,8,80,8,face)==((mask>>face)&1));
+                }
+                *cell=old;
+            }
+        }
+    }
+    g_opts.sf_trees=trees;
+    /* New World-4, translated from (-408,62,-192). A falling column
+       feeds the covered level-2 flow, leaving a sloped exposed top. */
+    flat_set_block_raw(8,81,8,BLOCK_COBBLESTONE);
+    flat_set_fluid(8,80,8,BLOCK_STILL_LAVA,2);
+    flat_set_fluid(9,80,8,BLOCK_STILL_LAVA,4);
+    flat_set_fluid(8,80,9,BLOCK_STILL_LAVA,8);
+    flat_set_fluid(8,81,9,BLOCK_STILL_LAVA,8);
+    FlatDirectMeshBuilder mesh;
+    flat_direct_begin(&mesh);
+    emit_liquid_block_faces(BLOCK_STILL_LAVA,8,80,8);
+    flat_direct_end();
+    assert(mesh.vcount>=4 && mesh.v[0].y>80 && mesh.v[0].y<81);
+    assert(mesh.v[1].y==81 && mesh.v[2].y==81 && mesh.v[3].y>80 && mesh.v[3].y<81);
+    flat_direct_free_builder(&mesh);
+    for (int y=80;y<=81;y++) for (int z=8;z<=9;z++) for (int x=8;x<=9;x++) flat_set_block_raw(x,y,z,0);
+    flat_end_persistent_edit();
+    puts("Terrain face matrix and covered lava slope passed");
+}
+
+static void test_chest_placement(void) {
+    /* Java 1.2.5 results indexed by first yaw, then second yaw.
+       The second chest is placed at (8,80,8) in every case. */
+    const char *pairs[2][4] = {
+        {"2232233323332333","2232223222322232","2333233323332333","2232233323332333"},
+        {"5554555455544544","4544454445444544","5554555455545554","5554555455544544"}
+    };
+    const int offsets[][2]={{-1,0},{1,0},{0,-1},{0,1}};
+    ItemStack held=make_stack(BLOCK_CHEST,1,0);
+    flat_begin_persistent_edit();
+    for (int d=0; d<4; ++d) for (int side=0; side<2; ++side)
+    for (int wall=0; wall<4; ++wall) for (int a=0; a<4; ++a) for (int b=0; b<4; ++b) {
+        int dx=offsets[d][0], dz=offsets[d][1];
+        int x=8+dx, z=8+dz;
+        FlatRayHit hit={.hit=1,.bx=x,.by=79,.bz=z,.face=1};
+        flat_set_block_raw(x,79,z,BLOCK_STONE);
+        flat_set_block_raw(8,79,8,BLOCK_STONE);
+        for (int k=0;k<2;k++) if (wall & (1<<k))
+            flat_set_block_raw(8+side*dx+(1-2*k)*abs(dz),80,8+side*dz+(1-2*k)*abs(dx),BLOCK_STONE);
+        g_player_yaw=90.f*a;
+        place_held_block(&held,hit,BLOCK_STONE);
+        assert(flat_get_meta(x,80,z)=="2534"[a]-'0');
+        hit.bx=hit.bz=8;
+        g_player_yaw=90.f*b;
+        place_held_block(&held,hit,BLOCK_STONE);
+        int expected=pairs[d/2][wall][4*a+b]-'0';
+        assert(flat_get_meta(x,80,z)==expected && flat_get_meta(8,80,8)==expected);
+        for (int i=7;i<=9;i++) for (int j=7;j<=9;j++) flat_set_block_raw(i,80,j,0);
+        chest_clear_all_tiles();
+    }
+    flat_set_block_raw(6,80,8,BLOCK_CHEST);
+    flat_set_block_raw(7,80,8,BLOCK_CHEST);
+    flat_set_block_raw(8,80,7,BLOCK_CHEST);
+    flat_set_block_raw(9,80,7,BLOCK_CHEST);
+    assert(!chest_can_place_at(8,80,8) && !chest_can_place_at(5,80,8));
+    assert(chest_can_place_at(10,80,8));
+    for (int x=6;x<=9;x++) for (int z=7;z<=8;z++) flat_set_block_raw(x,80,z,0);
+    g_player_yaw=0;
+    flat_end_persistent_edit();
+    puts("Chest facing and adjacency passed for 512 placement pairs");
+}
+
 static void test_block_placement(void) {
     int cx = flat_local_chunk_x(0), cz = flat_local_chunk_z(0);
     g_flat_world_chunk_generated[cz][cx] = 1;
@@ -831,6 +930,8 @@ static void test_block_placement(void) {
     assert(!g_note_count);
     ItemStack *held = &g_inventory[0];
     FlatRayHit floor_hit = {.hit=1,.bx=8,.by=79,.bz=8,.face=1};
+    test_neighbor_faces();
+    test_chest_placement();
     test_block_audio(floor_hit);
     FlatRayHit wall_hit = {.hit=1,.bx=8,.by=80,.bz=9,.face=2};
     FlatRayHit ceiling = {.hit=1,.bx=8,.by=81,.bz=8,.face=0};

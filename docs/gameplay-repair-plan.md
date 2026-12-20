@@ -153,3 +153,11 @@ When emission decreases, the game now rebuilds block light within the old source
 A 15-cell stone tunnel at X 13 through 27 crosses a chunk boundary. In a disposable Java 1.2.5 world, I recorded both light channels after 13 edits involving a floor torch, its support, stone, glass, ice and air. The same edits in the gameplay test now match all 390 values. The test compares settled light after draining the queue. It does not measure when a new mesh appears on screen.
 
 The old 3×3 repair left the far end dark when a doorway reopened. Each player edit now keeps its 14-block lateral reach together with one extra ring for boundary input. Filtered sunlight loses a level per air block below ice. The worker skips sky cells whose neighbors are already too bright to benefit. Default opacity and emission matched all 124 registered Java blocks.
+
+## Chest placement and covered liquids, 20 December
+
+Java 1.2.5 rejects a chest touching an existing double chest, including the gap between two pairs. Diagonal contact is allowed. Single chests now use the placement yaw. Both halves of a pair share the new facing when it fits the join. Placement from an end also considers the first chest and walls beside either half. The placement suite covers 512 combinations. OpenGL depth checks locate the latch in all four directions.
+
+A level-2 lava flow under cobblestone at (-408, 62, -192) lost its sloped top. The mesh test recreates the flow beside a falling column. A solid ceiling can leave a gap above the liquid surface, so only liquid of the same family suppresses that top.
+
+Two Java runs gave identical face decisions. The comparison covered 67 terrain and liquid IDs against 125 neighbor IDs, six directions and both leaf modes. All 100,500 decisions matched at default metadata. This comparison excludes custom model geometry. The suite also checks the actual vertices of the covered lava slope.

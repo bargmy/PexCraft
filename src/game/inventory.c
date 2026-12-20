@@ -5695,13 +5695,6 @@ static int chest_can_place_at(int x, int y, int z) {
     return 1;
 }
 
-static void chest_on_block_placed(int x, int y, int z) {
-    if (flat_get_block(x, y, z) == BLOCK_CHEST) {
-        chest_alloc_tile(x, y, z);
-        g_save_dirty = 1;
-    }
-}
-
 static int chest_blocked_above(int x, int y, int z) {
     if (y >= FLAT_WORLD_Y_MAX) return 0;
     return flat_block_blocks_chest(flat_get_block(x, y + 1, z));
@@ -6714,6 +6707,42 @@ static int furnace_facing_from_yaw(void) {
     if (d == 1) return 5;
     if (d == 2) return 3;
     return 4;
+}
+
+/* The release opaque cube registry differs from attachment support.
+   Chest placement uses the registry default even with fancy leaves. */
+static int block_opaque_cube_125(int id) {
+    if (id == BLOCK_LEAVES || id == BLOCK_GLOWSTONE || id == BLOCK_TNT) return 1;
+    return id != BLOCK_MOB_SPAWNER && block_is_normal_cube_125(id);
+}
+
+static int chest_wall_at(int x, int y, int z) {
+    return block_opaque_cube_125(flat_get_block(x,y,z));
+}
+
+static void chest_on_block_placed(int x, int y, int z) {
+    if (flat_get_block(x,y,z) != BLOCK_CHEST) return;
+    chest_alloc_tile(x,y,z);
+    g_save_dirty = 1;
+    int facing = furnace_facing_from_yaw();
+    static const int offsets[4][2] = {{-1,0},{1,0},{0,-1},{0,1}};
+    for (int i=0; i<4; ++i) {
+        int nx=x+offsets[i][0], nz=z+offsets[i][1];
+        if (flat_get_block(nx,y,nz) != BLOCK_CHEST) continue;
+        /* A pair can only face across the join. When placing from an
+           end, keep the first latch direction unless a wall forces it. */
+        int dx = nx == x, dz = nz == z;
+        int negative = dx ? 4 : 2, positive = negative+1;
+        if (facing != negative && facing != positive) {
+            int neg_wall = chest_wall_at(x-dx,y,z-dz) || chest_wall_at(nx-dx,y,nz-dz);
+            int pos_wall = chest_wall_at(x+dx,y,z+dz) || chest_wall_at(nx+dx,y,nz+dz);
+            if (neg_wall != pos_wall) facing = pos_wall ? negative : positive;
+            else facing = flat_get_meta(nx,y,nz) == negative ? negative : positive;
+        }
+        flat_set_meta_raw(nx,y,nz,facing);
+        break;
+    }
+    flat_set_meta_raw(x,y,z,facing);
 }
 
 static void door_toggle_at_ex(int x, int y, int z, int player_action) {

@@ -4858,26 +4858,15 @@ static void draw_block_selection_border(void) {
 }
 
 static int block_occludes_render_face(int id) {
-    if (id == 0) return 0;
-    if (block_is_liquid(id)) return flat_separate_liquid_pass_enabled() ? 0 : 1;
-    if (id == BLOCK_BED || id == BLOCK_CHEST) return 0; /* partial model is smaller than a full cube; never cull neighboring faces behind it */
-    if (id == BLOCK_SLAB || id == BLOCK_WOOD_STAIRS || id == BLOCK_COBBLE_STAIRS ||
-        id == BLOCK_BRICK_STAIRS || id == BLOCK_STONE_BRICK_STAIRS || id == BLOCK_NETHER_BRICK_STAIRS ||
-        id == BLOCK_FENCE || id == BLOCK_NETHER_BRICK_FENCE || id == BLOCK_GLASS_PANE ||
-        id == BLOCK_IRON_BARS || id == BLOCK_CACTUS || block_is_door_id(id) ||
-        id == BLOCK_LADDER || id == BLOCK_RAILS || id == BLOCK_POWERED_RAIL || id == BLOCK_DETECTOR_RAIL ||
-        id == BLOCK_STONE_PRESSURE_PLATE || id == BLOCK_WOOD_PRESSURE_PLATE || id == BLOCK_STONE_BUTTON ||
-        id == BLOCK_LEVER || id == BLOCK_TORCH || id == BLOCK_REDSTONE_TORCH_OFF || id == BLOCK_REDSTONE_TORCH_ON ||
-        id == BLOCK_WEB || id == BLOCK_LILY_PAD || id == BLOCK_END_PORTAL || id == BLOCK_END_PORTAL_FRAME || id == BLOCK_PORTAL) return 0;
-    if (id == BLOCK_LEAVES) return flat_fancy_cutout_terrain_enabled() ? 0 : 1;
-    if (id == BLOCK_GLASS || id == BLOCK_ICE || id == BLOCK_SAPLING ||
-        id == BLOCK_YELLOW_FLOWER || id == BLOCK_RED_ROSE ||
-        id == BLOCK_BROWN_MUSHROOM || id == BLOCK_RED_MUSHROOM ||
-        id == BLOCK_TORCH || id == BLOCK_FIRE || id == BLOCK_REDSTONE_WIRE ||
-        id == BLOCK_REDSTONE_TORCH_OFF || id == BLOCK_REDSTONE_TORCH_ON ||
-        id == BLOCK_REEDS || id == BLOCK_TALL_GRASS || id == BLOCK_DEAD_BUSH ||
-        id == BLOCK_VINE || id == BLOCK_NETHER_WART || id == BLOCK_SNOW_LAYER) return 0;
-    return 1;
+    if (id == BLOCK_LEAVES) return !flat_fancy_leaf_texture_enabled();
+    return block_opaque_cube_125(id);
+}
+
+static int liquid_boundary_visible(int id, int neighbor, int face) {
+    if (block_is_water(id) ? block_is_water(neighbor) : block_is_lava(neighbor)) return 0;
+    /* Flowing surfaces can sit below a solid ceiling. Sides against ice
+       belong to the ice, but the liquid top is still visible from below. */
+    return face == 1 || (neighbor != BLOCK_ICE && !block_occludes_render_face(neighbor));
 }
 
 static int neighbor_for_face(int x, int y, int z, int face) {
@@ -5017,18 +5006,6 @@ static int flat_face_exposed_for_block(int id, int x, int y, int z, int face) {
     if (face == 0 && y <= FLAT_WORLD_Y_MIN) return 0; /* bottom of bedrock never needs drawing */
     int n = neighbor_for_face(x, y, z, face);
 
-    /* Java BlockLeavesBase:
-       - Fast leaves hide faces against the same block.
-       - Fancy leaves render through neighboring leaf blocks because leaves are
-         not opaque.  This renderer is two-sided on the terrain path, so keep
-         one canonical quad for each leaf/leaf boundary instead of two coplanar
-         quads.  That preserves the Java fancy-leaf visible interior without
-         z-fighting or texture overlap. */
-    if (id == BLOCK_LEAVES && n == BLOCK_LEAVES) {
-        if (!flat_fancy_cutout_terrain_enabled()) return 0;
-        return (face == 1 || face == 3 || face == 5);
-    }
-
     /* BlockBreakable.shouldSideBeRendered() hides the shared face between
        adjacent glass blocks.  Treating glass as merely non-occluding made every
        block in a glass wall keep all six faces, including pairs of coplanar
@@ -5036,27 +5013,9 @@ static int flat_face_exposed_for_block(int id, int x, int y, int z, int face) {
        testing, overdraw, and connected-texture neighbour checks. */
     if ((id == BLOCK_GLASS || id == BLOCK_ICE) && n == id) return 0;
 
-    /* A snow layer sits directly on the top face of the supporting block.
-       Rendering the covered grass/dirt/stone top doubles the visible-surface
-       cost across snowy biomes and creates unnecessary overdraw/z pressure.
-       Java batches snow through RenderBlocks' standard path; in this C port we
-       explicitly skip the hidden support top to keep snow fields cheap. */
-    if (face == 1 && n == BLOCK_SNOW_LAYER) return 0;
-
-    /* Liquids use their own occlusion rule.  Even in Fast graphics, do not draw
-       faces between water blocks; otherwise oceans become stacks of internal
-       opaque quads and look broken from underwater. */
-    if (block_is_liquid(id)) {
-        if (block_is_water(id) && n == BLOCK_ICE) return 0;
-        if (block_is_liquid(n)) return 0;
-        return !block_occludes_render_face(n);
-    }
-
-    /* Solid terrain touching water must keep its face.  In Fast graphics water
-       itself is opaque, but the player can stand inside it; if the terrain face
-       is culled, going underwater turns the water volume into an x-ray hole. */
-    if (block_is_liquid(n)) return 1;
-
+    if (block_is_liquid(id)) return liquid_boundary_visible(id,n,face);
+    if (id == BLOCK_DOUBLE_SLAB && face < 2) return face == 1 || n != BLOCK_DOUBLE_SLAB;
+    if (face == 1 && (id == BLOCK_FARMLAND || id == BLOCK_ENCHANTMENT_TABLE)) return 1;
     return !block_occludes_render_face(n);
 }
 
@@ -5065,10 +5024,7 @@ static int flat_face_exposed(int x, int y, int z, int face) {
 }
 
 static int liquid_face_exposed(int x, int y, int z, int face) {
-    int n = neighbor_for_face(x, y, z, face);
-    if (n == BLOCK_ICE && block_is_water(flat_get_block(x, y, z))) return 0;
-    if (block_is_liquid(n)) return 0;
-    return !block_occludes_render_face(n);
+    return liquid_boundary_visible(flat_get_block(x,y,z),neighbor_for_face(x,y,z,face),face);
 }
 
 static float world_face_base_shade(int face) {
@@ -5906,13 +5862,21 @@ static void emit_grass_side_overlay_face(int x, int y, int z, int face) {
     }
 }
 
+static float terrain_face_height(int id) {
+    if (id == BLOCK_FARMLAND) return 15.f/16.f;
+    if (id == BLOCK_ENCHANTMENT_TABLE) return .75f;
+    return 1.f;
+}
+
 static void emit_world_block_face_at(int id, int x, int y, int z, int face) {
     float x0 = (float)x, x1 = (float)x + 1.0f;
-    float y0 = (float)y, y1 = (float)y + 1.0f;
+    float y0 = (float)y, y1 = (float)y + terrain_face_height(id);
     float z0 = (float)z, z1 = (float)z + 1.0f;
     float u0,v0,u1,v1;
     int tile = 2;
     if (id == BLOCK_LEAVES && flat_fancy_cutout_terrain_enabled() && neighbor_for_face(x, y, z, face) == BLOCK_LEAVES) {
+        /* One two-sided quad represents both visible sides of the join. */
+        if (!(face & 1)) return;
         /* For the single canonical fancy-leaf interior quad, keep the local
            block light sample instead of sampling from the neighboring leaf.
            That keeps connected leaf faces the same color/brightness family as
@@ -5923,6 +5887,7 @@ static void emit_world_block_face_at(int id, int x, int y, int z, int face) {
     int base_tile = tile;
     tile = stivufine_connected_texture_tile(id, x, y, z, face, tile);
     terrain_tile_uv(tile, &u0, &v0, &u1, &v1);
+    if (face >= 2) v0 += (1.f-terrain_face_height(id))*(v1-v0);
     float sfuv[8]; stivufine_natural_uv(tile, x, y, z, face, u0, v0, u1, v1, sfuv);
     if (smooth_block_lighting_enabled(id)) {
         float ao[4];
@@ -5980,7 +5945,7 @@ static void emit_world_block_face_at(int id, int x, int y, int z, int face) {
 
 static void emit_world_block_face_float(int id, float x, float y, float z, int face) {
     float x0 = x, x1 = x + 1.0f;
-    float y0 = y, y1 = y + 1.0f;
+    float y0 = y, y1 = y + terrain_face_height(id);
     float z0 = z, z1 = z + 1.0f;
     float u0,v0,u1,v1;
     int tile = 2;
@@ -5990,6 +5955,7 @@ static void emit_world_block_face_float(int id, float x, float y, float z, int f
     world_face_style_at(id, bx, by, bz, face, &tile);
     tile = stivufine_connected_texture_tile(id, bx, by, bz, face, tile);
     terrain_tile_uv(tile, &u0, &v0, &u1, &v1);
+    if (face >= 2) v0 += (1.f-terrain_face_height(id))*(v1-v0);
     float sfuv[8]; stivufine_natural_uv(tile, bx, by, bz, face, u0, v0, u1, v1, sfuv);
     if (face == 1) { /* top */
         world_tex_vertex(x0, y1, z0, sfuv[0], sfuv[1]); world_tex_vertex(x1, y1, z0, sfuv[2], sfuv[3]); world_tex_vertex(x1, y1, z1, sfuv[4], sfuv[5]); world_tex_vertex(x0, y1, z1, sfuv[6], sfuv[7]);
