@@ -322,8 +322,9 @@ static void dispense_item(ChestTile *tile) {
 static void update_dispensers(void) {
     for (int i=0;i<MAX_CHEST_TILES;++i) {
         if (!dispenser_due[i] || dispenser_due[i]>g_ingame_ticks) continue;
-        dispenser_due[i]=0;
         ChestTile *tile=&g_chest_tiles[i];
+        if (tile->active && !flat_chunk_has_render_data_at_block(tile->x,tile->z)) continue;
+        dispenser_due[i]=0;
         if (!tile->active || flat_get_block(tile->x,tile->y,tile->z)!=BLOCK_DISPENSER) continue;
         dispenser_powered[i]=redstone_receives_power(tile->x,tile->y,tile->z,2);
         if (dispenser_powered[i]) dispense_item(tile);

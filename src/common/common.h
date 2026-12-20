@@ -2489,6 +2489,8 @@ static ItemStack g_workbench_grid[9];
 static ItemStack g_chest_slots[27];
 static int g_legacy_global_chest_pending = 0;
 static ChestTile g_chest_tiles[MAX_CHEST_TILES];
+static int dispenser_due[MAX_CHEST_TILES];
+static unsigned char dispenser_powered[MAX_CHEST_TILES];
 /* Visual state is transient and must not change the save layout. */
 typedef struct ChestLid { float prev, current; } ChestLid;
 static ChestLid g_chest_lids[MAX_CHEST_TILES];
@@ -2576,6 +2578,8 @@ typedef struct PexSaveSnapshot {
     int dimension;
     BedPosition home_bed;
     int tnt_count, circuit_count, contact_count;
+    int dispenser_count;
+    int dispensers[MAX_CHEST_TILES][3]; /* packed tile index, delay, power */
     CircuitTick contacts[MAX_BUTTON_TIMERS+MAX_PRESSURE_PLATE_TIMERS];
     FlatFallingBlock tnt[MAX_FALLING_BLOCK_ENTITIES];
     CircuitTick circuits[MAX_CIRCUIT_TICKS];

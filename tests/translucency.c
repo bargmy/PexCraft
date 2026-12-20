@@ -142,6 +142,27 @@ static void test_placement_pixels(void) {
     glClearColor(1,0,1,1);
     glDisable(GL_FOG);
     glShadeModel(GL_FLAT);
+    for (int sticky=0;sticky<2;sticky++) for (int damage=0;damage<16;damage++) {
+        int id=sticky ? BLOCK_STICKY_PISTON : BLOCK_PISTON;
+        assert(render_item_as_block_id(id));
+        FlatDirectMeshBuilder held;
+        flat_direct_begin(&held);
+        draw_block_item_model_with_meta(id,damage,-.5f,-.5f,-.5f,-1);
+        flat_direct_end();
+        assert(held.vcount==24);
+        for (int f=0;f<6;f++) {
+            int tile=f==0 ? 109 : f==1 ? (sticky ? 106 : 107) : 108;
+            float u0,v0,u1,v1;
+            terrain_tile_uv_subrect(tile,0,0,1,1,&u0,&v0,&u1,&v1);
+            for (int i=4*f;i<4*f+4;i++) {
+                assert(fabsf(held.v[i].u-u0)<.0001f || fabsf(held.v[i].u-u1)<.0001f);
+                float v=f<2 ? (i%4<2 ? v0 : v1) : (held.v[i].y>0 ? v0 : v1);
+                assert(fabsf(held.v[i].v-v)<.0001f);
+            }
+        }
+        flat_direct_free_builder(&held);
+    }
+    puts("Held piston and sticky piston face checks passed");
     const int states[][2] = {
         {BLOCK_STONE,0}, {BLOCK_PLANKS,BLOCK_META_WOOD_BIRCH}, {BLOCK_GRASS,0}, {BLOCK_GLASS,0},
         {BLOCK_SLAB,11}, {BLOCK_DOUBLE_SLAB,3}, {BLOCK_WOOD_STAIRS,5}, {BLOCK_JACK_O_LANTERN,0},

@@ -6201,6 +6201,8 @@ static void draw_cuboid_model_tile(float x, float y, float z,
     glEnd();
 }
 
+static int java125_inventory_model_meta(int id, int damage);
+
 static void draw_block_item_model_with_meta(int id, int meta, float x, float y, float z, int light) {
     int previous_light = g_item_model_light;
     g_item_model_light = light;
@@ -6216,6 +6218,12 @@ static void draw_block_item_model_with_meta(int id, int meta, float x, float y, 
        held/dropped block items, and OpenGL culling makes their faces disappear
        or appear inverted while D3D looks fine. */
     glDisable(GL_CULL_FACE);
+    /* Held and dropped pistons use the upright, retracted inventory model. */
+    if (piston_base(id)) {
+        draw_cuboid_model_for_block_meta(id, java125_inventory_model_meta(id, meta),
+                                        x, y, z, 0, 0, 0, 1, 1, 1);
+        goto done;
+    }
     /* Wool is a damageable block item: its ItemStack damage is the color
        metadata.  Rendering it as metadata zero made every held stack use the
        port's default black wool texture. */

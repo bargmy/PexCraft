@@ -172,7 +172,7 @@ The four liquid IDs matched Java for all 262,144 pairs of packed light samples i
 
 The placement suite checks Java 1.2.5 fire support over block IDs 0 through 124, light level 15, zero opacity, no collision or drop, and five floor and attached flame meshes. The mesh checks compare vertex order, positions rounded to 1/80 block and UVs rounded to atlas pixels. The two sets of 256 seeded updates cover a mixed-fuel fire and still lava. Their digests describe the tested arrangements only.
 
-Local interaction tests cover occupied and empty targets, tool wear, charge consumption, TNT priming, punching fire, contact damage, wetness, immunity, all nine dispenser slots and shots in four directions. Pending fire and dispenser delays do not survive reload. Multiplayer authority stays with the server.
+Local interaction tests cover occupied and empty targets, tool wear, charge consumption, TNT priming, punching fire, contact damage, wetness, immunity, all nine dispenser slots and shots in four directions. Pending fire delays do not survive reload. Dispensers save the remaining delay and the powered state separately. Multiplayer authority stays with the server.
 
 ## Local explosions, circuits and liquid updates
 
@@ -234,4 +234,10 @@ A wall lever one cell above and beside the piston changes the sampled input with
 
 The rail fixture uses a lever overhead and checks all four three-way junctions and a four-way crossing. The placement suite checks a repeater placed on live input in all four directions. The neighbor suite checks that water replacing powered dust closes a gate. Button and plate release timers now survive a save and reload, including detector rails that share the plate timer pool.
 
-The local chunk format saves moving blocks at their destinations. It does not resume a fractional stroke. Remaining comparisons include simultaneous overlapping pistons, moving partial-block shapes and lighting, chunk eviction during movement, complex rail topology, dispenser timing across saves, and arbitrary update order in large circuits.
+The local chunk format saves moving blocks at their destinations. It does not resume a fractional stroke. Remaining comparisons include simultaneous overlapping pistons, moving partial-block shapes and lighting, chunk eviction during movement, complex rail topology, and arbitrary update order in large circuits.
+
+## Piston items and dispenser reload
+
+Held and dropped piston items use the same upright facing as inventory icons. The OpenGL regression captures the item mesh for both piston types at all 16 metadata values and checks the cap, bottom and side textures and vertical orientation.
+
+The optional DSP1 save record refers to the packed container list. A reload test uses sparse tile slots and advances the game clock between saving and loading. It checks both a pending shot after power was removed and a powered dispenser with no pending shot. A due shot waits for its chunk to be available before checking power.

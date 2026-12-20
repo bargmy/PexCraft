@@ -5763,11 +5763,6 @@ static float chest_lid_angle(int i, float partial) {
     return -90.f * (1 - remaining * remaining * remaining);
 }
 
-/* Local dispensers use nine slots in the existing coordinate-keyed save
-   record. Pending redstone ticks are runtime state, separate from facing. */
-static int dispenser_due[MAX_CHEST_TILES];
-static unsigned char dispenser_powered[MAX_CHEST_TILES];
-
 static void chest_clear_all_tiles(void) {
     memset(dispenser_due,0,sizeof(dispenser_due));
     memset(dispenser_powered,0,sizeof(dispenser_powered));

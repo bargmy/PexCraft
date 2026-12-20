@@ -478,6 +478,19 @@ static PexSaveSnapshot *pex_save_snapshot_metadata(int write_world_state) {
             PressurePlateTimer p=g_pressure_plate_timers[i];
             if (p.active) ss->contacts[ss->contact_count++]=(CircuitTick){p.x,p.y,p.z,BLOCK_WOOD_PRESSURE_PLATE,p.ticks_left};
         }
+        /* The chest writer packs active slots in ascending order. */
+        int packed=0;
+        for (int i=0;i<MAX_CHEST_TILES;i++) {
+            if (!g_chest_tiles[i].active) continue;
+            if (dispenser_due[i] || dispenser_powered[i]) {
+                int *record=ss->dispensers[ss->dispenser_count++];
+                record[0]=packed;
+                record[1]=dispenser_due[i] ? dispenser_due[i]-g_ingame_ticks : 0;
+                if (dispenser_due[i] && record[1]<1) record[1]=1;
+                record[2]=dispenser_powered[i];
+            }
+            packed++;
+        }
         ss->circuit_count=g_circuit_count;
         memcpy(ss->circuits,g_circuit_ticks,g_circuit_count*sizeof(CircuitTick));
     }
@@ -981,7 +994,7 @@ static int save_snapshot_world_state(PexSaveSnapshot *ss) {
         fwrite("BED1", 1, 4, f);
         fwrite(&ss->home_bed, sizeof(BedPosition), 1, f);
     }
-    if (ss->tnt_count || ss->circuit_count || ss->contact_count) {
+    if (ss->tnt_count || ss->circuit_count || ss->contact_count || ss->dispenser_count) {
         fwrite("SIM1",1,4,f);
         fwrite(&ss->tnt_count,sizeof(int),1,f);
         for (int i=0;i<ss->tnt_count;i++) {
@@ -992,10 +1005,15 @@ static int save_snapshot_world_state(PexSaveSnapshot *ss) {
         }
         fwrite(&ss->circuit_count,sizeof(int),1,f);
         fwrite(ss->circuits,sizeof(CircuitTick),ss->circuit_count,f);
-        if (ss->contact_count) {
+        if (ss->contact_count || ss->dispenser_count) {
             fwrite("BTN1",1,4,f);
             fwrite(&ss->contact_count,sizeof(int),1,f);
             fwrite(ss->contacts,sizeof(CircuitTick),ss->contact_count,f);
+        }
+        if (ss->dispenser_count) {
+            fwrite("DSP1",1,4,f);
+            fwrite(&ss->dispenser_count,sizeof(int),1,f);
+            fwrite(ss->dispensers,sizeof(ss->dispensers[0]),ss->dispenser_count,f);
         }
     }
     int ok = fflush(f) == 0 && !ferror(f) && save_previous_level(path);
@@ -1639,6 +1657,18 @@ static int load_current_world_state(void) {
                 g_button_timers[buttons++]=(ButtonTimer){1,t.x,t.y,t.z,t.remaining};
             if (t.id==BLOCK_WOOD_PRESSURE_PLATE && plates<MAX_PRESSURE_PLATE_TIMERS)
                 g_pressure_plate_timers[plates++]=(PressurePlateTimer){1,t.x,t.y,t.z,t.remaining};
+        }
+    }
+    if (fread(tag,1,4,f)==4 && !memcmp(tag,"DSP1",4) &&
+        fread(&count,sizeof(int),1,f)==1 && count>=0 && count<=MAX_CHEST_TILES) {
+        for (int i=0;i<count;i++) {
+            int record[3];
+            if (fread(record,sizeof(int),3,f)!=3) break;
+            int idx=record[0], delay=record[1], power=record[2];
+            if (idx<0 || idx>=MAX_CHEST_TILES || !g_chest_tiles[idx].active ||
+                delay<0 || delay>4 || (power!=0 && power!=1)) continue;
+            dispenser_due[idx]=delay ? g_ingame_ticks+delay : 0;
+            dispenser_powered[idx]=power;
         }
     }
     g_passive_mobs_need_initial_spawn = (version < 16) ? 1 : 0;
