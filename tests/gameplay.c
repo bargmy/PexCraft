@@ -931,6 +931,270 @@ static void test_chest_placement(void) {
     puts("Chest facing and adjacency passed for 512 placement pairs");
 }
 
+static void test_fire_dispenser(void) {
+    int tick=g_ingame_ticks;
+    flat_set_block_raw(8,130,8,BLOCK_DISPENSER);
+    int idx=chest_alloc_tile(8,130,8);
+    assert(idx>=0);
+    ChestTile *tile=&g_chest_tiles[idx];
+    g_screen=SCREEN_CHEST;
+    g_open_chest_indices[0]=idx;
+    g_open_chest_count=g_open_chest_rows=1;
+    assert(chest_open_slot_count()==9);
+    int left=(g_gui_w-176)/2, top=(g_gui_h-166)/2;
+    for (int i=0;i<9;i++)
+        assert(inventory_slot_at(left+70+18*(i%3),top+25+18*(i/3))==200+i);
+    assert(inventory_slot_at(left+16,top+25)<0);
+    g_screen=SCREEN_INGAME;
+    g_open_chest_count=0;
+    g_open_chest_rows=3;
+    g_open_chest_indices[0]=-1;
+    tile->slots[8]=make_stack(ITEM_FIREBALL_CHARGE,4,0);
+    for (int face=2;face<=5;face++) {
+        int dx=(face==5)-(face==4),dz=(face==3)-(face==2);
+        flat_set_meta_raw(8,130,8,face);
+        flat_set_block_raw(8+dx*3,130,8+dz*3,BLOCK_PLANKS);
+        flat_set_block_raw(8,131,8,BLOCK_LEVER);
+        flat_set_meta_raw(8,131,8,13);
+        redstone_update_near(8,131,8);
+        assert(dispenser_due[idx]==g_ingame_ticks+4);
+        g_ingame_ticks+=3;
+        update_dispensers();
+        assert(!g_projectiles[0].active);
+        ++g_ingame_ticks;
+        update_dispensers();
+        FlatProjectile *p=&g_projectiles[0];
+        assert(p->active && p->owner_type==3 && p->damage==5);
+        assert(fabsf(p->x-8.5f-dx*.9f)<.001f && fabsf(p->z-8.5f-dz*.9f)<.001f);
+        assert(p->mx*dx+p->mz*dz>0);
+        /* Remove Gaussian scatter to force the center of the test face. */
+        p->mx=dx*.095f; p->my=0; p->mz=dz*.095f;
+        for (int n=0;n<12 && p->active;++n) update_projectiles();
+        assert(!p->active && flat_get_block(8+2*dx,130,8+2*dz)==BLOCK_FIRE);
+        assert(!flat_get_block(8+3*dx,131,8+3*dz));
+        flat_set_block_raw(8+2*dx,130,8+2*dz,0);
+        flat_set_block_raw(8+3*dx,130,8+3*dz,0);
+        flat_set_block_raw(8,131,8,0);
+        redstone_update_near(8,131,8);
+    }
+    assert(stack_empty(&tile->slots[8]));
+    tile->slots[0]=make_stack(ITEM_FLINT_AND_IRON,1,7);
+    dispense_item(tile);
+    assert(stack_empty(&tile->slots[0]));
+    int found=0;
+    for (int i=0;i<MAX_DROP_ENTITIES;++i) {
+        if (g_drops[i].active && g_drops[i].stack.id==ITEM_FLINT_AND_IRON && g_drops[i].stack.damage==7) {
+            g_drops[i].active=0;
+            found++;
+        }
+    }
+    assert(found==1);
+    chest_remove_tile_index(idx);
+    flat_set_block_raw(8,130,8,0);
+    g_ingame_ticks=tick;
+    fire_reset();
+}
+
+static void test_fire_mesh(void) {
+    /* Java tessellator vertex order, positions in 1/80 blocks and UVs in atlas pixels. */
+    const uint64_t expected[]={
+        UINT64_C(0xe4226d21ee838000), UINT64_C(0x985c2e3499507600),
+        UINT64_C(0xda91ba974b211600), UINT64_C(0x641aa92519507600), UINT64_C(0xa6503587cb211600)
+    };
+    for (int k=0;k<5;k++) {
+        int x=k ? 7+k : 8;
+        for (int i=0;i<6;i++) {
+            const int *d=fire_dirs[i];
+            flat_set_block_raw(x+d[0],130+d[1],8+d[2],(d[1]==-1)==(k==0) ? BLOCK_PLANKS : 0);
+        }
+        FlatDirectMeshBuilder mesh;
+        flat_direct_begin(&mesh);
+        emit_fire_125(x,130,8);
+        flat_direct_end();
+        assert(mesh.vcount==(k ? 40 : 32));
+        uint64_t h=0;
+        for (unsigned i=0;i<mesh.vcount;i++) {
+            h=h*31+lroundf((mesh.v[i].x-x)*80);
+            h=h*31+lroundf((mesh.v[i].y-130)*80);
+            h=h*31+lroundf((mesh.v[i].z-8)*80);
+            h=h*31+lroundf(mesh.v[i].u*256);
+            h=h*31+lroundf(mesh.v[i].v*256);
+        }
+        assert(h==expected[k]);
+        flat_direct_free_builder(&mesh);
+        for (int i=0;i<6;i++) {
+            const int *d=fire_dirs[i];
+            flat_set_block_raw(x+d[0],130+d[1],8+d[2],0);
+        }
+    }
+}
+
+static void test_lava_and_rain(void) {
+    uint64_t digest=0;
+    for (int k=0;k<256;k++) {
+        fire_reset();
+        for (int x=7;x<=9;x++) for (int z=7;z<=9;z++) flat_set_block_raw(x,129,z,BLOCK_PLANKS);
+        flat_set_block_raw(8,129,8,BLOCK_STILL_LAVA);
+        flat_set_block_raw(7,130,7,BLOCK_STONE);
+        flat_set_block_raw(9,130,8,BLOCK_LOG);
+        flat_set_block_raw(8,131,9,BLOCK_WOOL);
+        JavaRandom r;
+        jr_set_seed(&r,k);
+        lava_fire_tick(8,129,8,&r);
+        for (int y=130;y<=131;y++) for (int x=6;x<=10;x++) for (int z=6;z<=10;z++) {
+            digest=digest*31+(flat_get_block(x,y,z)==BLOCK_FIRE);
+            flat_set_block_raw(x,y,z,0);
+        }
+    }
+    assert(digest==UINT64_C(0x2ce3a0c07421a791));
+    for (int x=7;x<=9;x++) for (int z=7;z<=9;z++) flat_set_block_raw(x,129,z,0);
+    int rain=g_local_downfall, type=g_world_type;
+    g_local_downfall=1;
+    g_world_type=0;
+    fire_reset();
+    flat_set_block_raw(8,129,8,BLOCK_STONE);
+    flat_set_block_raw(8,130,8,BLOCK_FIRE);
+    assert(fire_rain_at(8,130,8));
+    fire_tick(8,130,8,&fire_clock,0,NULL);
+    assert(!flat_get_block(8,130,8));
+    flat_set_block_raw(8,129,8,BLOCK_NETHERRACK);
+    flat_set_block_raw(8,130,8,BLOCK_FIRE);
+    fire_tick(8,130,8,&fire_clock,0,NULL);
+    assert(flat_get_block(8,130,8)==BLOCK_FIRE);
+    flat_set_block_raw(8,131,8,BLOCK_GLASS);
+    assert(!fire_rain_at(8,130,8) && fire_wet(8,130,8,8));
+    for (int y=129;y<=131;y++) flat_set_block_raw(8,y,8,0);
+    g_local_downfall=rain;
+    g_world_type=type;
+}
+
+static void test_fire(void) {
+    fire_reset();
+    for (int i=0;i<4096;i++) fire_schedule(i,130,-i);
+    for (int i=4095;i>=0;i-=2) fire_unschedule(i);
+    assert(fire_count==2048);
+    for (int i=0;i<4096;i++) {
+        int link=*fire_link(i,130,-i);
+        if (i%2) assert(!link);
+        else assert(link && fire_updates[link-1].x==i);
+    }
+    fire_reset();
+    PassiveMob *mob=&g_passive_mobs[0];
+    PassiveMob saved=*mob;
+    FlatProjectile shot={.active=1,.type=FLAT_PROJECTILE_SMALL_FIREBALL,.owner_type=3,.owner_mob_index=-1,.damage=5};
+    flat_set_block_raw(8,130,8,BLOCK_FIRE);
+    for (int immune=0;immune<=1;immune++) {
+        int type=immune ? PASSIVE_MOB_BLAZE : PASSIVE_MOB_COW;
+        passive_mob_init(mob,type,8.5f,130.f,8.5f);
+        int hp=mob->health;
+        passive_mob_tick_environment_125(mob);
+        assert(mob->health==hp-(immune ? 0 : 1) && mob->burn_time==(immune ? 0 : 160));
+        mob->in_water=1;
+        passive_mob_tick_environment_125(mob);
+        assert(!mob->burn_time);
+        passive_mob_init(mob,type,8.5f,130.f,8.5f);
+        assert(pex_projectile_damage_passive_mob(0,&shot,7.f,8.f)==!immune);
+        assert(mob->health==hp-(immune ? 0 : 5) && mob->burn_time==(immune ? 0 : 100));
+    }
+    *mob=saved;
+    flat_set_block_raw(8,130,8,0);
+    test_lava_and_rain();
+    test_fire_mesh();
+    test_fire_dispenser();
+    assert(!flat_block_is_solid(BLOCK_FIRE) && !block_drop_id(BLOCK_FIRE));
+    assert(!flat_light_opacity_for_id(BLOCK_FIRE) && flat_block_light_value_for_id(BLOCK_FIRE)==15);
+    /* BlockFire.canPlaceBlockAt with each 1.2.5 block directly below. */
+    const char support[]="01111101000011111111011111000001000100000111011111001100111001100000000001100000101011111001000101111001001000101000000001011";
+    for (int id=0;id<125;++id) {
+        flat_set_block_raw(8,129,8,id);
+        assert(fire_supported_125(8,130,8)==support[id]-'0');
+    }
+    flat_set_block_raw(8,129,8,0);
+    FlatRayHit hit={.hit=1,.bx=4,.by=79,.bz=4,.face=1};
+    flat_set_block(4,79,4,BLOCK_STONE);
+    fire_reset();
+    for (int creative=0; creative<=1; ++creative) for (int charge=0; charge<=1; ++charge) {
+        g_game_mode=creative;
+        ItemStack held=make_stack(charge ? ITEM_FIREBALL_CHARGE : ITEM_FLINT_AND_IRON,charge ? 3 : 1,0);
+        for (int uses=1; uses<=2; ++uses) {
+            assert(try_use_nonblock_item(&held,&hit,BLOCK_STONE));
+            assert(flat_get_block(4,80,4)==BLOCK_FIRE && fire_count==1);
+            if (charge) assert(held.count==3-uses*(1-creative));
+            else assert(held.damage==uses*(1-creative));
+        }
+        mine_target(hit,1);
+        assert(!flat_get_block(4,80,4) && flat_get_block(4,79,4)==BLOCK_STONE);
+        world_left_mouse_released();
+        update_fire();
+        assert(!fire_count);
+    }
+    g_game_mode=0;
+    ItemStack tool=make_stack(ITEM_FLINT_AND_IRON,1,64);
+    flat_set_block(4,79,4,BLOCK_TNT);
+    assert(try_use_nonblock_item(&tool,&hit,BLOCK_TNT));
+    assert(!flat_get_block(4,79,4) && tool.damage==64);
+    assert(g_falling_blocks[0].active && g_falling_blocks[0].fuse==80);
+    memset(g_falling_blocks,0,sizeof(g_falling_blocks));
+    flat_set_block(4,79,4,BLOCK_STONE);
+    assert(try_use_nonblock_item(&tool,&hit,BLOCK_STONE) && stack_empty(&tool));
+    assert(fire_count==1 && fire_updates[0].due>=g_ingame_ticks+30 && fire_updates[0].due<=g_ingame_ticks+39);
+    flat_set_meta_raw(4,80,4,4);
+    int tick=g_ingame_ticks;
+    g_ingame_ticks=fire_updates[0].due;
+    update_fire();
+    assert(!flat_get_block(4,80,4));
+    g_ingame_ticks=tick;
+    flat_set_block(4,79,4,0);
+    g_game_mode=1;
+    /* Identical arrangement and java.util.Random seeds in an isolated 1.2.5 world. */
+    uint64_t digest=0;
+    for (int k=0;k<256;k++) {
+        fire_reset();
+        for(int y=129;y<=134;y++)for(int x=7;x<=9;x++)for(int z=7;z<=9;z++) flat_set_block_raw(x,y,z,0);
+        flat_set_block_raw(8,129,8,BLOCK_NETHERRACK);
+        flat_set_block_raw(9,130,8,BLOCK_PLANKS);
+        flat_set_block_raw(7,130,8,BLOCK_WOOL);
+        flat_set_block_raw(8,131,8,BLOCK_LOG);
+        flat_set_block_raw(8,130,7,BLOCK_BOOKSHELF);
+        flat_set_block_raw(8,130,9,BLOCK_LEAVES);
+        flat_set_block_raw(8,130,8,BLOCK_FIRE);
+        flat_set_meta_raw(8,130,8,k%16);
+        JavaRandom r;
+        jr_set_seed(&r,k);
+        fire_tick(8,130,8,&r,0,NULL);
+        uint64_t h=0;
+        for(int y=129;y<=134;y++)for(int x=7;x<=9;x++)for(int z=7;z<=9;z++)
+            h=31*h+flat_get_block(x,y,z)*16+flat_get_meta(x,y,z);
+        digest=digest*31+h;
+    }
+    for(int y=129;y<=134;y++)for(int x=7;x<=9;x++)for(int z=7;z<=9;z++) flat_set_block_raw(x,y,z,0);
+    fire_reset();
+    assert(digest==UINT64_C(0xc0aad278c6fd3610));
+    float px=g_player_x, py=g_player_y, pz=g_player_z;
+    g_player_y=81.62f; g_player_z=4.5f;
+    flat_set_block_raw(4,81,4,BLOCK_FIRE);
+    g_player_x=3.7f;
+    assert(!player_touches_fire());
+    g_player_x=3.71f;
+    assert(player_touches_fire());
+    g_player_health=20;
+    g_hearts_life=g_player_fire_ticks=0;
+    player_tick_fire(0);
+    assert(g_player_health==20 && !g_player_fire_ticks);
+    g_game_mode=0;
+    player_tick_fire(0);
+    assert(g_player_health==19 && g_player_fire_ticks==160);
+    flat_set_block_raw(4,81,4,0);
+    player_tick_fire(0);
+    assert(g_player_fire_ticks==159 && g_player_health==19);
+    assert(player_tick_fire(1) && !g_player_fire_ticks);
+    g_hearts_life=0;
+    g_player_health=20;
+    g_game_mode=1;
+    g_player_x=px; g_player_y=py; g_player_z=pz;
+    puts("Fire contact, tool use and 256 Java spread cases passed");
+}
+
 static void test_block_placement(void) {
     int cx = flat_local_chunk_x(0), cz = flat_local_chunk_z(0);
     g_flat_world_chunk_generated[cz][cx] = 1;
@@ -960,6 +1224,7 @@ static void test_block_placement(void) {
     FlatRayHit floor_hit = {.hit=1,.bx=8,.by=79,.bz=8,.face=1};
     test_neighbor_faces();
     test_chest_placement();
+    test_fire();
     test_block_audio(floor_hit);
     FlatRayHit wall_hit = {.hit=1,.bx=8,.by=80,.bz=9,.face=2};
     FlatRayHit ceiling = {.hit=1,.bx=8,.by=81,.bz=8,.face=0};

@@ -1363,7 +1363,10 @@ static void draw_chest_screen(void) {
     int x = (g_gui_w - 176) / 2;
     int y = (g_gui_h - h) / 2;
 
-    if (tex_chest_gui.id) {
+    int cols=!g_mp_connected && g_open_chest_rows==1 ? 3 : 9;
+    if (cols==3 && tex_dispenser_gui.id) {
+        draw_textured_rect_tex(&tex_dispenser_gui,x,y,0,0,176,h,0xFFFFFF);
+    } else if (tex_chest_gui.id) {
         if (rows == 6 && tex_chest_gui.w >= 176 && tex_chest_gui.h >= 222) {
             draw_textured_rect_tex(&tex_chest_gui, x, y, 0, 0, 176, 222, 0xFFFFFF);
         } else if (tex_chest_gui.w >= 176 && tex_chest_gui.h >= 222) {
@@ -1376,12 +1379,21 @@ static void draw_chest_screen(void) {
             draw_textured_rect_tex(&tex_chest_gui, x, y, 0, 0, 176, h, 0xFFFFFF);
         }
     } else draw_rect(x, y, x + 176, y + h, 0xFFc6c6c6);
+    if (cols==3 && !tex_dispenser_gui.id) {
+        draw_rect(x+6,y+16,x+170,y+71,0xFFc6c6c6);
+        for (int j=0;j<3;++j) for (int i=0;i<3;++i) {
+            int sx=x+61+18*i, sy=y+16+18*j;
+            draw_rect(sx,sy,sx+18,sy+18,0xFFFFFFFF);
+            draw_rect(sx,sy,sx+17,sy+17,0xFF555555);
+            draw_rect(sx+1,sy+1,sx+17,sy+17,0xFF8b8b8b);
+        }
+    }
     draw_text_no_shadow(g_open_chest_title[0] ? g_open_chest_title : tr_key_default("container.chest", "Chest"), x + 8, y + 6, 4210752);
     draw_text_no_shadow(tr_key_default("container.inventory", "Inventory"), x + 8, y + inv_label_y, 4210752);
 
-    for (int row = 0; row < rows; row++) for (int col = 0; col < 9; col++) {
-        ItemStack *st = chest_get_open_slot_ptr(col + row * 9);
-        if (st) draw_item_stack_gui(st, x + 8 + col * 18, y + 18 + row * 18);
+    for (int row = 0; row < rows; row++) for (int col = 0; col < cols; col++) {
+        ItemStack *st = chest_get_open_slot_ptr(col + row * cols);
+        if (st) draw_item_stack_gui(st, x + (cols==3 ? 62 : 8) + col * 18, y + (cols==3 ? 17 : 18) + row * 18);
     }
     draw_player_inventory_stacks_at(x, y, inv_slots_y, hotbar_y);
     draw_hovered_item_tooltip();

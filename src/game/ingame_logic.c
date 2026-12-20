@@ -1067,6 +1067,39 @@ static void player_tick_air(void) {
     (void)player_attack_entity_from(pex_damage_source_simple(PEX_DAMAGE_DROWN), 2);
 }
 
+/* Entity movement tests the whole box, contracted by .001 on each face. */
+static int player_touches_fire(void) {
+    float feet=g_player_y-1.62f;
+    for (int x=(int)floorf(g_player_x-.299f); x<=(int)floorf(g_player_x+.299f); ++x)
+    for (int y=(int)floorf(feet+.001f); y<=(int)floorf(feet+1.799f); ++y)
+    for (int z=(int)floorf(g_player_z-.299f); z<=(int)floorf(g_player_z+.299f); ++z)
+        if (flat_get_block(x,y,z)==BLOCK_FIRE) return 1;
+    return 0;
+}
+
+static int player_tick_fire(int in_water) {
+    int contact=player_touches_fire();
+    int wet=in_water || ((contact || g_player_fire_ticks>0) &&
+        fire_rain_at((int)floorf(g_player_x),(int)floorf(g_player_y),(int)floorf(g_player_z)));
+    if (wet && g_player_fire_ticks > 0) {
+        pex_sound_play("random.fizz", 0.7f, 1.6f + (pex_rand_float01() - pex_rand_float01()) * 0.4f);
+        g_player_fire_ticks = 0;
+    }
+    if (g_player_fire_ticks > 0) {
+        if ((g_player_fire_ticks % 20) == 0)
+            (void)player_attack_entity_from(pex_damage_source_simple(PEX_DAMAGE_ON_FIRE), 1);
+        if (g_player_dead) return wet;
+        --g_player_fire_ticks;
+    }
+    if (contact) {
+        if (!wet && !player_is_creative())
+            g_player_fire_ticks = g_player_fire_ticks>0 ? g_player_fire_ticks+1 : 160;
+        (void)player_attack_entity_from(pex_damage_source_simple(PEX_DAMAGE_IN_FIRE), 1);
+        if (g_player_dead) return wet;
+    }
+    return wet;
+}
+
 static void ingame_tick(void) {
     player_capabilities_apply_game_mode();
     double prof_ingame_start = profile_begin();
@@ -1118,6 +1151,8 @@ static void ingame_tick(void) {
 #endif
         profile_add_time(PROF_WORLD_STREAM, prof_part);
         prof_part = profile_begin();
+        update_fire();
+        update_dispensers();
         update_liquids();
         profile_add_time(PROF_LIQUIDS, prof_part);
         dimension_tick_portal_collision();
@@ -1204,6 +1239,7 @@ static void ingame_tick(void) {
     g_prev_render_arm_yaw = g_render_arm_yaw;
     g_prev_render_arm_pitch = g_render_arm_pitch;
 
+    int wet=0;
     int in_water = flat_player_in_water();
     int in_lava = flat_player_in_lava();
     if (!g_mp_connected) {
@@ -1218,21 +1254,8 @@ static void ingame_tick(void) {
     }
     g_player_was_in_water = in_water;
     if (!g_mp_connected) {
-        if (in_water && g_player_fire_ticks > 0) {
-            pex_sound_play("random.fizz", 0.7f, 1.6f + (pex_rand_float01() - pex_rand_float01()) * 0.4f);
-            g_player_fire_ticks = 0;
-        }
-        if (g_player_fire_ticks > 0) {
-            if ((g_player_fire_ticks % 20) == 0)
-                (void)player_attack_entity_from(pex_damage_source_simple(PEX_DAMAGE_ON_FIRE), 1);
-            if (g_player_dead) return;
-            --g_player_fire_ticks;
-        }
-        if (flat_get_block((int)floorf(g_player_x), (int)floorf(g_player_y - 0.9f), (int)floorf(g_player_z)) == BLOCK_FIRE) {
-            if (g_player_fire_ticks < 160) g_player_fire_ticks = 160;
-            (void)player_attack_entity_from(pex_damage_source_simple(PEX_DAMAGE_IN_FIRE), 1);
-            if (g_player_dead) return;
-        }
+        wet=player_tick_fire(in_water);
+        if (g_player_dead) return;
     }
     int in_ladder = !in_water && flat_player_in_ladder();
     if (in_water || in_lava || in_ladder) {
@@ -1241,7 +1264,7 @@ static void ingame_tick(void) {
         if (in_lava && !g_mp_connected) {
             (void)player_attack_entity_from(pex_damage_source_simple(PEX_DAMAGE_LAVA), 4);
             if (g_player_dead) return;
-            if (g_player_fire_ticks < 300) g_player_fire_ticks = 300;
+            if (!wet && !player_is_creative() && g_player_fire_ticks < 300) g_player_fire_ticks = 300;
         }
     }
 

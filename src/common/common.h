@@ -842,6 +842,7 @@ typedef struct FlatFallingBlock {
     float prev_x, prev_y, prev_z;
     float mx, my, mz;
     int age;
+    int fuse; /* Primed TNT, local simulation only. */
     /* Multiplayer smooth-fall path supplied by the server.  Singleplayer uses
        the regular entity physics above; these fields stay zero there. */
     float start_x, start_y, start_z;
@@ -1409,6 +1410,7 @@ static float g_player_food_saturation = 5.0f;
 static float g_player_food_exhaustion = 0.0f;
 static int g_player_food_timer = 0;
 static int g_player_air = 300;
+static int fire_rain_at(int x,int y,int z);
 static int g_player_fire_ticks = 0;
 static int g_player_xp_level = 0;
 static int g_player_xp_total = 0;
@@ -2216,7 +2218,7 @@ typedef struct FlatProjectile {
     int active;
     int type;
     int item_damage;  /* Potion metadata or the Power level of a fired arrow. */
-    int owner_type;   /* 0=player/local thrower, 1=mob */
+    int owner_type;   /* 0=player/local thrower, 1=mob, 2=network, 3=dispenser */
     int owner_mob_type;
     int owner_mob_index;
     int damage;
@@ -3032,7 +3034,7 @@ static Texture tex_bg, tex_gui, tex_font, tex_terrain, tex_black, tex_pack, tex_
 static Texture tex_font_glyph[256];
 static unsigned char font_glyph_widths[65536];
 static int font_glyph_widths_loaded = 0;
-static Texture tex_icons, tex_inventory, tex_allitems, tex_workbench, tex_furnace_gui, tex_chest_gui, tex_items, tex_achievement, tex_stat_slot, tex_steve, tex_xinput;
+static Texture tex_icons, tex_inventory, tex_allitems, tex_workbench, tex_furnace_gui, tex_chest_gui, tex_dispenser_gui, tex_items, tex_achievement, tex_stat_slot, tex_steve, tex_xinput;
 static Texture tex_armor[5][2];
 static Texture tex_mob_pig, tex_mob_sheep, tex_mob_sheep_fur, tex_mob_cow, tex_mob_chicken, tex_mob_saddle;
 static Texture tex_mob_creeper, tex_mob_creeper_power, tex_mob_skeleton, tex_mob_spider, tex_mob_spider_eyes, tex_mob_zombie, tex_mob_slime;

@@ -3538,6 +3538,25 @@ static void spawn_portal_block_particles(int bx, int by, int bz) {
     }
 }
 
+static void fire_display_smoke(int x,int y,int z) {
+    if (fire_ground_125(x,y,z)) {
+        for (int i=0;i<3;++i)
+            add_smoke_particle(x+frand01(),y+.5f+.5f*frand01(),z+frand01(),0,0,0,2.5f);
+        return;
+    }
+    static const int sides[][3]={{-1,0,0},{1,0,0},{0,0,-1},{0,0,1},{0,1,0}};
+    for (int i=0;i<5;++i) {
+        const int *d=sides[i];
+        if (!fire_fuel_125(flat_get_block(x+d[0],y+d[1],z+d[2]))) continue;
+        for (int n=0;n<2;++n) {
+            float p[3];
+            for (int a=0;a<3;++a)
+                p[a]=!d[a] ? frand01() : (d[a]>0 ? 1.f : 0.f)-d[a]*frand01()*.1f;
+            add_smoke_particle(x+p[0],y+p[1],z+p[2],0,0,0,2.5f);
+        }
+    }
+}
+
 static void update_portal_ambient_effects(void) {
     if (g_mp_connected || g_player_dead) return;
     int pcx = (int)floorf(g_player_x);
@@ -3559,16 +3578,16 @@ static void update_portal_ambient_effects(void) {
                 break;
             }
     }
-    /* Sample nearby display ticks independently of the particle budget.
-       Reject most candidates before reading terrain. */
-    if (g_opts.sound > 0.001f) for (int i = 0; i < 1000; ++i) {
+    /* Smoke is independent of the much rarer sound roll. */
+    for (int i = 0; i < 1000; ++i) {
         int roll = rand() % 9600;
-        if (roll >= 400) continue;
         int x = pcx + rand()%16 - rand()%16;
         int y = pcy + rand()%16 - rand()%16;
         int z = pcz + rand()%16 - rand()%16;
         if (!flat_in_bounds(x,y,z)) continue;
         int id = flat_get_block(x,y,z);
+        if (id == BLOCK_FIRE) fire_display_smoke(x,y,z);
+        if (roll>=400 || g_opts.sound<=.001f) continue;
         if (id == BLOCK_FIRE) {
             pex_sound_play_at("fire.fire", x+0.5f,y+0.5f,z+0.5f, 1.0f+frand01(), 0.3f+0.7f*frand01());
         } else if ((id == BLOCK_WATER || id == BLOCK_STILL_WATER) && roll < 150) {
@@ -4177,6 +4196,14 @@ static void draw_falling_blocks(float partial) {
 
         glPushMatrix();
         glTranslatef(x, y, z);
+        if (fb->block_id==BLOCK_TNT && !g_mp_connected) {
+            float t=1.f-(fb->fuse+1.f-partial)*.1f;
+            if (t>0.f) {
+                if (t>1.f) t=1.f;
+                float scale=1.f+.3f*t*t*t*t;
+                glScalef(scale,scale,scale);
+            }
+        }
         /* Falling block entities are not baked into the terrain light mesh yet.
            Render them like Java entity blocks: stable entity brightness, not the
            last sampled world face light, which made falling sand/gravel black. */
@@ -4185,6 +4212,22 @@ static void draw_falling_blocks(float partial) {
         world_light_set_pos((int)floorf(x), (int)floorf(y), (int)floorf(z));
         draw_world_block_id(fb->block_id, -0.5f, -0.5f, -0.5f);
         g_force_fullbright_item_model--;
+        if (fb->block_id==BLOCK_TNT && !g_mp_connected && (fb->fuse/5)%2==0) {
+            float alpha=.8f*(1.f-(fb->fuse+1.f-partial)*.01f);
+            glDisable(GL_TEXTURE_2D);
+            glEnable(GL_BLEND);
+#ifdef GL_DST_ALPHA
+            glBlendFunc(GL_SRC_ALPHA,GL_DST_ALPHA);
+#else
+            glBlendFunc(GL_SRC_ALPHA,GL_ONE);
+#endif
+            glColor4f(1,1,1,alpha);
+            emit_overlay_bounds_textured((BlockBounds){-.5f,-.5f,-.5f,.5f,.5f,.5f},0);
+            glColor4f(1,1,1,1);
+            glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+            glDisable(GL_BLEND);
+            glEnable(GL_TEXTURE_2D);
+        }
         glPopMatrix();
     }
 }
@@ -4901,42 +4944,52 @@ static int cross_plant_tile_for_block_meta(int id, int meta) {
 static int cross_plant_tile_for_block(int id) { return cross_plant_tile_for_block_meta(id, 0); }
 
 /* Each sheet spans the block along one axis and leans along the other. */
-static void fire_sheet(float x, float y, float z, int along_z, float base, float tip, int tile) {
+/* Each sheet joins two parallel edges. Wall flames have a second winding
+   so they remain visible from both sides with back-face culling enabled. */
+static void fire_sheet(float x,float y,float z,int along_z,float base,float tip,
+                       int tile,int start,int flip) {
     float u0,v0,u1,v1;
     terrain_tile_uv(tile,&u0,&v0,&u1,&v1);
-    float bx = x + (along_z ? base : 0), bz = z + (along_z ? 0 : base);
-    float tx = x + (along_z ? tip : 0), tz = z + (along_z ? 0 : tip);
-    world_tex_vertex(tx,y+1.4f,tz,u0,v0);
-    world_tex_vertex(tx+!along_z,y+1.4f,tz+along_z,u1,v0);
-    world_tex_vertex(bx+!along_z,y,bz+along_z,u1,v1);
-    world_tex_vertex(bx,y,bz,u0,v1);
+    for (int i=0;i<4;i++) {
+        int end=start^(i>=2), top=i==0 || i==3;
+        float offset=top ? tip : base;
+        world_tex_vertex(x+(along_z ? offset : end), y+(top ? 1.4f : 0.f),
+                         z+(along_z ? end : offset), (end^flip) ? u1 : u0, top ? v0 : v1);
+    }
 }
 
 static void emit_fire_125(int x, int y, int z) {
     world_set_shade(1.f);
     if (fire_ground_125(x,y,z)) {
-        for (int axis = 0; axis < 2; ++axis) {
-            int inner = axis ? 31 : 47, outer = axis ? 47 : 31;
-            fire_sheet(x,y,z,axis,.7f,.2f,inner);
-            fire_sheet(x,y,z,axis,.3f,.8f,inner);
-            fire_sheet(x,y,z,axis,0,.1f,outer);
-            fire_sheet(x,y,z,axis,1,.9f,outer);
-        }
+        fire_sheet(x,y,z,1,.7f,.2f,31,1,0);
+        fire_sheet(x,y,z,1,.3f,.8f,31,0,1);
+        fire_sheet(x,y,z,0,.3f,.8f,47,1,0);
+        fire_sheet(x,y,z,0,.7f,.2f,47,0,1);
+        fire_sheet(x,y,z,1,0,.1f,47,0,0);
+        fire_sheet(x,y,z,1,1,.9f,47,1,1);
+        fire_sheet(x,y,z,0,1,.9f,31,0,0);
+        fire_sheet(x,y,z,0,0,.1f,31,1,1);
         return;
     }
-    int tile = ((x+y+z)&1) ? 47 : 31;
-    if (fire_fuel_125(flat_get_block(x-1,y,z))) fire_sheet(x,y-.0625f,z,1,0,.2f,tile);
-    if (fire_fuel_125(flat_get_block(x+1,y,z))) fire_sheet(x,y-.0625f,z,1,1,.8f,tile);
-    if (fire_fuel_125(flat_get_block(x,y,z-1))) fire_sheet(x,y-.0625f,z,0,0,.2f,tile);
-    if (fire_fuel_125(flat_get_block(x,y,z+1))) fire_sheet(x,y-.0625f,z,0,1,.8f,tile);
+    int odd=(x+y+z)&1;
+    int mirror=(x/2+y/2+z/2)&1;
+    for (int i=0;i<4;i++) {
+        int axis=i<2, side=i&1, step=side*2-1;
+        if (!fire_fuel_125(flat_get_block(x+axis*step,y,z+(!axis)*step))) continue;
+        for (int back=0;back<2;back++)
+            fire_sheet(x,y+.0625f,z,axis,side,side-.2f*step,31+16*odd,
+                       axis^side^back,(!axis)^mirror);
+    }
     if (fire_fuel_125(flat_get_block(x,y+1,z))) {
-        for (int side=0; side<2; ++side) {
+        for (int side=0;side<2;side++) {
             float u0,v0,u1,v1;
             terrain_tile_uv(31+16*side,&u0,&v0,&u1,&v1);
-            world_tex_vertex(x,y+1,z+side,u0,v1);
-            world_tex_vertex(x+1,y+1,z+side,u1,v1);
-            world_tex_vertex(x+1,y+.8f,z+1-side,u1,v0);
-            world_tex_vertex(x,y+.8f,z+1-side,u0,v0);
+            for (int i=0;i<4;i++) {
+                int top=i==0 || i==3;
+                int a=side^(i>=2), b=side^top;
+                world_tex_vertex(x+(odd ? !b : a), y+(top ? .8f : 1.f),
+                                 z+(odd ? a : b), i<2 ? u1 : u0, top ? v0 : v1);
+            }
         }
     }
 }

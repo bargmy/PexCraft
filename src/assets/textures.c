@@ -76,7 +76,7 @@ static int stivufine_texture_is_gui(const Texture *t) {
     return t == &tex_bg || t == &tex_gui || t == &tex_icons || t == &tex_xinput ||
            t == &tex_inventory || t == &tex_allitems ||
            t == &tex_workbench || t == &tex_furnace_gui ||
-           t == &tex_chest_gui || t == &tex_items ||
+           t == &tex_chest_gui || t == &tex_dispenser_gui || t == &tex_items ||
            t == &tex_achievement || t == &tex_stat_slot ||
            t == &tex_title_logo || t == &tex_pack ||
            t == &tex_default_pack_icon || t == &tex_unknown_pack;
@@ -903,6 +903,7 @@ static void psp_drop_gui_texture_cpu_copies(void) {
     psp_drop_texture_cpu_copy(&tex_workbench);
     psp_drop_texture_cpu_copy(&tex_furnace_gui);
     psp_drop_texture_cpu_copy(&tex_chest_gui);
+    psp_drop_texture_cpu_copy(&tex_dispenser_gui);
     psp_drop_texture_cpu_copy(&tex_items);
     for (int m = 0; m < 5; m++) for (int l = 0; l < 2; l++) psp_drop_texture_cpu_copy(&tex_armor[m][l]);
     psp_drop_texture_cpu_copy(&tex_clouds);
@@ -1695,6 +1696,7 @@ static int load_release_textures_from_pack(void) {
     try_release_texture(&tex_workbench, "gui\\crafting.png", 0);
     try_release_texture(&tex_furnace_gui, "gui\\furnace.png", 0);
     try_release_texture(&tex_chest_gui, "gui\\container.png", 0);
+    try_release_texture(&tex_dispenser_gui, "gui\\trap.png", 0);
     try_release_texture(&tex_chest_gui, "gui\\chest.png", 0);
     try_release_texture(&tex_chest_entity, "item\\chest.png", 0);
     try_release_texture(&tex_large_chest_entity, "item\\largechest.png", 0);
@@ -2191,6 +2193,7 @@ static void apply_texture_pack_index(int index) {
         try_pack_texture(e, &tex_workbench, "gui\\crafting.png", 0);
         try_pack_texture(e, &tex_furnace_gui, "gui\\furnace.png", 0);
         try_pack_texture(e, &tex_chest_gui, "gui\\container.png", 0);
+        try_pack_texture(e, &tex_dispenser_gui, "gui\\trap.png", 0);
         try_pack_texture(e, &tex_chest_gui, "gui\\chest.png", 0);
         try_pack_texture(e, &tex_chest_entity, "item\\chest.png", 0);
         try_pack_texture(e, &tex_arrows, "item\\arrows.png", 0);

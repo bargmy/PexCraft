@@ -61,6 +61,7 @@ static void draw_ingame_world_view(int with_hand);
 static const char *item_display_name(int id);
 
 #include "game/inventory.c"
+#include "game/block_logic.c"
 #include "game/dimension_logic.c"
 #include "game/mobs.c"
 #include "platform/psp_multiplayer_stub.c"

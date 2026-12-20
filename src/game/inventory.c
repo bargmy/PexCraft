@@ -2249,10 +2249,12 @@ static void flat_set_meta_raw(int x, int y, int z, int meta) {
     unsigned char *cell = &g_flat_meta[flat_y_index(y)][flat_storage_z_index(z)][flat_storage_index(x)];
     if (*cell != (unsigned char)(meta & 255)) {
         *cell = (unsigned char)(meta & 255);
-        if (block_is_liquid(flat_get_block(x, y, z))) {
+        int id=flat_get_block(x,y,z);
+        if (block_is_liquid(id)) {
             g_flat_levels[flat_y_index(y)][flat_storage_z_index(z)][flat_storage_index(x)] = (unsigned char)(meta & 15);
         }
-        flat_mark_sections_dirty_near_block(x, y, z);
+        /* Flame geometry depends on neighboring fuel, never its age. */
+        if (id!=BLOCK_FIRE) flat_mark_sections_dirty_near_block(x, y, z);
         if (flat_persistent_edit_active()) {
             mark_flat_chunk_modified_at(x, z);
             g_save_dirty = 1;
@@ -3334,6 +3336,8 @@ static int flat_snow_layer_can_stay_at(int x, int y, int z) {
     return snow_support_125(flat_get_block(x, y - 1, z));
 }
 
+static void fire_reset(void);
+static void fire_schedule(int x, int y, int z);
 static void flat_set_block_raw(int x, int y, int z, int id) {
     if (!flat_in_bounds(x, y, z)) return;
     int yi = flat_y_index(y), zi = flat_storage_z_index(z), xi = flat_storage_index(x);
@@ -4210,6 +4214,7 @@ static void flat_world_reset_blocks(void) {
     g_next_map_id = 0;
     memset(g_projectiles, 0, sizeof(g_projectiles));
     memset(g_xp_orbs, 0, sizeof(g_xp_orbs));
+    fire_reset();
     memset(g_falling_blocks, 0, sizeof(g_falling_blocks));
     memset(g_button_timers, 0, sizeof(g_button_timers));
     memset(g_pressure_plate_timers, 0, sizeof(g_pressure_plate_timers));
@@ -4268,6 +4273,7 @@ static void flat_world_unload_state(void) {
     g_next_map_id = 0;
     memset(g_projectiles, 0, sizeof(g_projectiles));
     memset(g_xp_orbs, 0, sizeof(g_xp_orbs));
+    fire_reset();
     memset(g_falling_blocks, 0, sizeof(g_falling_blocks));
     memset(g_button_timers, 0, sizeof(g_button_timers));
     memset(g_pressure_plate_timers, 0, sizeof(g_pressure_plate_timers));
@@ -5607,7 +5613,7 @@ static int chest_alloc_tile(int x, int y, int z) {
     /* One-time rescue path for worlds saved by the old broken global chest
        implementation.  It had no coordinates, so the first real chest opened
        after upgrading receives that old inventory instead of silently losing it. */
-    if (g_legacy_global_chest_pending && !chest_slots_have_items(ct->slots, 27)) {
+    if (flat_get_block(x,y,z)==BLOCK_CHEST && g_legacy_global_chest_pending && !chest_slots_have_items(ct->slots, 27)) {
         memcpy(ct->slots, g_chest_slots, sizeof(ct->slots));
         memset(g_chest_slots, 0, sizeof(g_chest_slots));
         g_legacy_global_chest_pending = 0;
@@ -5619,7 +5625,7 @@ static int chest_alloc_tile(int x, int y, int z) {
 static void chest_tick_lids(void) {
     for (int i = 0; i < MAX_CHEST_TILES; ++i) {
         ChestLid *lid = &g_chest_lids[i];
-        int open = g_screen == SCREEN_CHEST && g_open_chest_count > 0 &&
+        int open = g_screen == SCREEN_CHEST && g_open_chest_rows!=1 && g_open_chest_count > 0 &&
                    g_open_chest_indices[0] == i;
         lid->prev = lid->current;
         if (!open && lid->current == 0) continue;
@@ -5642,7 +5648,14 @@ static float chest_lid_angle(int i, float partial) {
     return -90.f * (1 - remaining * remaining * remaining);
 }
 
+/* Local dispensers use nine slots in the existing coordinate-keyed save
+   record. Pending redstone ticks are runtime state, separate from facing. */
+static int dispenser_due[MAX_CHEST_TILES];
+static unsigned char dispenser_powered[MAX_CHEST_TILES];
+
 static void chest_clear_all_tiles(void) {
+    memset(dispenser_due,0,sizeof(dispenser_due));
+    memset(dispenser_powered,0,sizeof(dispenser_powered));
     memset(g_chest_lids, 0, sizeof(g_chest_lids));
     memset(g_chest_tiles, 0, sizeof(g_chest_tiles));
     g_open_chest_indices[0] = g_open_chest_indices[1] = -1;
@@ -5660,6 +5673,7 @@ static void chest_close_open_inventory(void) {
 
 static void chest_remove_tile_index(int idx) {
     if (idx < 0 || idx >= MAX_CHEST_TILES) return;
+    dispenser_due[idx]=dispenser_powered[idx]=0;
     memset(&g_chest_tiles[idx], 0, sizeof(g_chest_tiles[idx]));
     for (int i = 0; i < 2; i++) {
         if (g_open_chest_indices[i] == idx) chest_close_open_inventory();
@@ -5749,6 +5763,7 @@ static int chest_open_at(int x, int y, int z) {
 static int chest_open_slot_count(void) {
     int java_slots = pex_java47_open_container_slot_count();
     if (java_slots > 0) return java_slots;
+    if (!g_mp_connected && g_open_chest_rows==1 && g_open_chest_count==1) return 9;
     return g_open_chest_count * 27;
 }
 
@@ -6226,10 +6241,11 @@ static int inventory_slot_at(int mx, int my) {
         int rows = (g_open_chest_rows == 6) ? 6 : 3;
         int inv_slots_y = (rows == 6) ? 140 : 84;
         int hotbar_y = (rows == 6) ? 198 : 142;
-        for (int row = 0; row < rows; row++) for (int col = 0; col < 9; col++) {
-            int sx = 8 + col * 18;
-            int sy = 18 + row * 18;
-            if (rx >= sx - 1 && rx < sx + 17 && ry >= sy - 1 && ry < sy + 17) return 200 + col + row * 9;
+        int cols=!g_mp_connected && g_open_chest_rows==1 ? 3 : 9;
+        for (int row = 0; row < rows; row++) for (int col = 0; col < cols; col++) {
+            int sx = (cols==3 ? 62 : 8) + col * 18;
+            int sy = (cols==3 ? 17 : 18) + row * 18;
+            if (rx >= sx - 1 && rx < sx + 17 && ry >= sy - 1 && ry < sy + 17) return 200 + col + row * cols;
         }
         for (int row = 0; row < 3; row++) for (int col = 0; col < 9; col++) {
             int sx = 8 + col * 18;
@@ -6574,14 +6590,11 @@ static int selection_ray_hit(BlockBounds box, const float origin[3], const float
     return *distance >= 0 && *distance <= reach;
 }
 
-static FlatRayHit flat_raycast(void) {
+static FlatRayHit block_ray(const float origin[3],const float dir[3],float reach,int check_players) {
     FlatRayHit h = {0};
     h.face = 1;
-    const float origin[] = {g_player_x, g_player_y, g_player_z};
-    float dir[3], next[3], delta[3];
+    float next[3], delta[3];
     int cell[3], step[3];
-    float reach = player_is_creative() ? 5.0f : 4.0f;
-    pex_touch_aware_look_vector(&dir[0], &dir[1], &dir[2]);
     /* Visit each crossed cell once, including thin shapes between samples. */
     for (int i = 0; i < 3; ++i) {
         cell[i] = (int)floorf(origin[i]);
@@ -6598,10 +6611,10 @@ static FlatRayHit flat_raycast(void) {
         int id = flat_get_block(x, y, z);
         float t;
         int face;
-        if (id && !block_is_liquid(id) &&
+        if (id && id != BLOCK_FIRE && !block_is_liquid(id) &&
             selection_ray_hit(block_bounds_for_selection(id, x, y, z), origin, dir, reach, &t, &face)) {
             float player_t = 9999.0f;
-            if (pex_net_player_ray_distance(t, &player_t) && player_t < t - 0.02f) return h;
+            if (check_players && pex_net_player_ray_distance(t, &player_t) && player_t < t - 0.02f) return h;
             h.hit = 1; h.bx = x; h.by = y; h.bz = z; h.face = face;
             h.hx = origin[0] + dir[0] * t;
             h.hy = origin[1] + dir[1] * t;
@@ -6617,6 +6630,13 @@ static FlatRayHit flat_raycast(void) {
     return h;
 }
 
+static FlatRayHit flat_raycast(void) {
+    const float origin[] = {g_player_x, g_player_y, g_player_z};
+    float dir[3];
+    pex_touch_aware_look_vector(&dir[0], &dir[1], &dir[2]);
+    return block_ray(origin,dir,player_is_creative() ? 5.f : 4.f,1);
+}
+
 static int ingame_has_context_use_target(void) {
     if (g_screen != SCREEN_INGAME || g_player_dead) return 0;
     if (passive_mobs_player_can_interact()) return 1;
@@ -6628,7 +6648,7 @@ static int ingame_has_context_use_target(void) {
     int target_id = flat_get_block(hit.bx, hit.by, hit.bz);
     if (target_id == BLOCK_CRAFTING_TABLE ||
         target_id == BLOCK_FURNACE || target_id == BLOCK_FURNACE_LIT ||
-        target_id == BLOCK_CHEST || block_is_door_id(target_id) ||
+        target_id == BLOCK_CHEST || target_id == BLOCK_DISPENSER || block_is_door_id(target_id) ||
         target_id == BLOCK_STONE_BUTTON || target_id == BLOCK_LEVER) return 1;
     if (target_id == BLOCK_JUKEBOX && flat_get_meta(hit.bx, hit.by, hit.bz) != 0) return 1;
     return 0;
@@ -6852,14 +6872,17 @@ static int torch_can_place_at(int x, int y, int z) {
     return torch_meta_from_placement_face(x,y,z,1) != 0;
 }
 
+/* Encouragement controls spread into air. Flammability controls destruction. */
+typedef struct FireFuel { unsigned char encouragement, flammability; } FireFuel;
+static const FireFuel fire_materials[256] = {
+    [BLOCK_PLANKS]={5,20}, [BLOCK_FENCE]={5,20}, [BLOCK_WOOD_STAIRS]={5,20},
+    [BLOCK_LOG]={5,5}, [BLOCK_LEAVES]={30,60}, [BLOCK_BOOKSHELF]={30,20},
+    [BLOCK_TNT]={15,100}, [BLOCK_TALL_GRASS]={60,100}, [BLOCK_WOOL]={30,60},
+    [BLOCK_VINE]={15,100}
+};
+
 static int fire_fuel_125(int id) {
-    switch (id) {
-        case BLOCK_PLANKS: case BLOCK_FENCE: case BLOCK_WOOD_STAIRS:
-        case BLOCK_LOG: case BLOCK_LEAVES: case BLOCK_BOOKSHELF:
-        case BLOCK_TNT: case BLOCK_TALL_GRASS: case BLOCK_WOOL: case BLOCK_VINE:
-            return 1;
-        default: return 0;
-    }
+    return fire_materials[(unsigned char)id].encouragement;
 }
 
 static int fire_ground_125(int x, int y, int z) {
@@ -7035,6 +7058,8 @@ static void redstone_set_door_open_if_needed(int x, int y, int z) {
     if (flat_get_block(x, ly + 1, z) == id) flat_set_meta_raw(x, ly + 1, z, lower_meta + 8);
 }
 
+static int prime_tnt(int x,int y,int z,int chain);
+
 static void redstone_update_near(int cx, int cy, int cz) {
     int radius = 16;
     int y0 = cy - 3, y1 = cy + 3;
@@ -7063,6 +7088,15 @@ static void redstone_update_near(int cx, int cy, int cz) {
                 int id = flat_get_block(x, y, z);
                 if (block_is_door_id(id) && !door_meta_is_upper(flat_get_meta(x, y, z))) {
                     redstone_set_door_open_if_needed(x, y, z);
+                } else if (id==BLOCK_TNT && !g_mp_connected && redstone_receives_power(x,y,z,1)) {
+                    prime_tnt(x,y,z,0);
+                } else if (id == BLOCK_DISPENSER && !g_mp_connected) {
+                    int powered=redstone_receives_power(x,y,z,2);
+                    int idx=powered ? chest_alloc_tile(x,y,z) : chest_find_tile(x,y,z);
+                    if (idx<0) continue;
+                    if (powered && !dispenser_powered[idx] && !dispenser_due[idx])
+                        dispenser_due[idx]=g_ingame_ticks+4;
+                    dispenser_powered[idx]=powered;
                 } else if (id == BLOCK_NOTE_BLOCK && !g_mp_connected) {
                     int powered = redstone_receives_power(x, y, z, 1);
                     if (powered != (flat_get_meta(x,y,z) & 1)) {
@@ -7509,7 +7543,7 @@ static void break_target_block(void) {
     if (id == BLOCK_JUKEBOX) {
         jukebox_eject_record(g_break_x, g_break_y, g_break_z);
     }
-    if (id == BLOCK_CHEST) {
+    if (id == BLOCK_CHEST || id == BLOCK_DISPENSER) {
         chest_drop_contents(g_break_x, g_break_y, g_break_z);
     } else if (id == BLOCK_FURNACE || id == BLOCK_FURNACE_LIT) {
         furnace_drop_contents(g_break_x, g_break_y, g_break_z);
@@ -7536,6 +7570,16 @@ static void break_target_block(void) {
     wear_mining_tool(held,id);
 }
 
+static void hit_adjacent_cell(const FlatRayHit *hit, int *px, int *py, int *pz) {
+    *px = hit->bx; *py = hit->by; *pz = hit->bz;
+    if (hit->face == 0) (*py)--;
+    else if (hit->face == 1) (*py)++;
+    else if (hit->face == 2) (*pz)--;
+    else if (hit->face == 3) (*pz)++;
+    else if (hit->face == 4) (*px)--;
+    else if (hit->face == 5) (*px)++;
+}
+
 static void mine_target(FlatRayHit hit, int pressed) {
     g_prev_break_damage = g_break_damage;
     g_break_swing_holding = 0;
@@ -7551,6 +7595,22 @@ static void mine_target(FlatRayHit hit, int pressed) {
        is a target, including on the first tick of a different block. */
     g_break_swing_holding = 1;
     if (waiting) return;
+    if (!g_mp_connected && (pressed || player_is_creative())) {
+        int x,y,z;
+        hit_adjacent_cell(&hit,&x,&y,&z);
+        if (flat_get_block(x,y,z) == BLOCK_FIRE) {
+            flat_begin_persistent_edit();
+            flat_set_block(x,y,z,0);
+            flat_end_persistent_edit();
+            pex_sound_play_at("random.fizz",x+.5f,y+.5f,z+.5f,.5f,
+                              2.6f+(pex_rand_float01()-pex_rand_float01())*.8f);
+            if (player_is_creative()) {
+                reset_breaking_state();
+                g_block_hit_delay = 5;
+                return;
+            }
+        }
+    }
     if (id == BLOCK_BEDROCK && !player_is_creative()) {
         reset_breaking_state();
         return;
@@ -7749,16 +7809,6 @@ static int try_eat_held_food(ItemStack *held) {
     g_food_id = held->id;
     g_food_damage = held->damage;
     return 1;
-}
-
-static void hit_adjacent_cell(const FlatRayHit *hit, int *px, int *py, int *pz) {
-    *px = hit->bx; *py = hit->by; *pz = hit->bz;
-    if (hit->face == 0) (*py)--;
-    else if (hit->face == 1) (*py)++;
-    else if (hit->face == 2) (*pz)--;
-    else if (hit->face == 3) (*pz)++;
-    else if (hit->face == 4) (*px)--;
-    else if (hit->face == 5) (*px)++;
 }
 
 /* Maximum damage, inclusive. The next point breaks the stack. */
@@ -8563,6 +8613,7 @@ static int pex_spawn_projectile_from_entity(int type, int owner_mob_type, int ow
     p->x = p->prev_x = sx;
     p->y = p->prev_y = sy;
     p->z = p->prev_z = sz;
+    if (type==FLAT_PROJECTILE_SMALL_FIREBALL) speed=.095f;
     p->mx = lx * speed;
     p->my = ly * speed;
     p->mz = lz * speed;
@@ -8620,22 +8671,16 @@ static int pex_projectile_explosion_breaks_block_125(int id) {
     return 1;
 }
 
-static void pex_projectile_small_fireball_set_fire_125(const FlatProjectile *p) {
-    if (!p) return;
-    int bx = (int)floorf(p->x);
-    int by = (int)floorf(p->y);
-    int bz = (int)floorf(p->z);
-    /* EntitySmallFireball sets fire on the adjacent block it hit.  The C
-       projectile collision code stores only the impact position, so try the
-       impact cell and then the block above it as a stable single-player port. */
-    if (flat_get_block(bx, by, bz) == 0) {
-        flat_set_block(bx, by, bz, BLOCK_FIRE);
-        block_on_placed(bx, by, bz, BLOCK_FIRE);
-    } else if (flat_get_block(bx, by + 1, bz) == 0) {
-        flat_set_block(bx, by + 1, bz, BLOCK_FIRE);
-        block_on_placed(bx, by + 1, bz, BLOCK_FIRE);
-    }
+static void small_fireball_ignite(const FlatRayHit *hit) {
+    int x,y,z;
+    hit_adjacent_cell(hit,&x,&y,&z);
+    if (g_mp_connected || !flat_in_bounds(x,y,z) || flat_get_block(x,y,z)) return;
+    flat_begin_persistent_edit();
+    flat_set_block(x,y,z,BLOCK_FIRE);
+    block_on_placed(x,y,z,BLOCK_FIRE);
+    flat_end_persistent_edit();
 }
+
 
 static void pex_local_explosion(const FlatProjectile *p, float explosion_size, PexDamageSource source) {
     if (!p) return;
@@ -8653,8 +8698,11 @@ static void pex_local_explosion(const FlatProjectile *p, float explosion_size, P
                 int id = flat_get_block(x, y, z);
                 if (!pex_projectile_explosion_breaks_block_125(id)) continue;
                 if (pex_rand_float01() > 0.35f + d / (radius + 0.001f) * 0.45f) {
+                    if (id == BLOCK_TNT && prime_tnt(x,y,z,1)) continue;
+                    if (id==BLOCK_CHEST || id==BLOCK_DISPENSER) chest_drop_contents(x,y,z);
                     spawn_block_destroy_particles(x, y, z, id);
                     flat_set_block(x, y, z, 0);
+                    unsupported_block_neighbor_cleanup(x,y,z);
                 }
             }
         }
@@ -8759,11 +8807,9 @@ static void pex_projectile_impact(FlatProjectile *p) {
             pex_spawn_xp_orb(p->x, p->y, p->z, v);
             total -= v;
         }
-    } else if (p->type == FLAT_PROJECTILE_LARGE_FIREBALL || p->type == FLAT_PROJECTILE_SMALL_FIREBALL) {
-        pex_sound_play_at("random.explode", p->x, p->y, p->z, p->type == FLAT_PROJECTILE_LARGE_FIREBALL ? 4.0f : 1.0f, 1.0f);
-        if (p->type == FLAT_PROJECTILE_LARGE_FIREBALL) pex_projectile_large_fireball_explode_125(p);
-        else pex_projectile_small_fireball_set_fire_125(p);
-        for (int i = 0; i < 24; ++i) add_splash_particle(p->x, p->y, p->z, (pex_rand_float01()-0.5f)*0.25f, pex_rand_float01()*0.25f, (pex_rand_float01()-0.5f)*0.25f);
+    } else if (p->type == FLAT_PROJECTILE_LARGE_FIREBALL) {
+        pex_sound_play_at("random.explode",p->x,p->y,p->z,4.f,1.f);
+        pex_projectile_large_fireball_explode_125(p);
     } else if (p->type == FLAT_PROJECTILE_ARROW) {
         pex_sound_play_at("random.bowhit", p->x, p->y, p->z, 1.0f, 1.2f / (pex_rand_float01() * 0.2f + 0.9f));
     } else if (p->type == FLAT_PROJECTILE_PEARL) {
@@ -8828,6 +8874,7 @@ static int pex_projectile_passive_hit_excluding_owner(const FlatProjectile *p, f
 
 static int pex_projectile_attack_damage_125(const FlatProjectile *p) {
     if (!p) return 0;
+    if (p->type==FLAT_PROJECTILE_SMALL_FIREBALL) return 5;
     int base = p->damage;
     if (base <= 0 && p->type == FLAT_PROJECTILE_ARROW) base = 2;
     if (base <= 0) return 0;
@@ -8864,7 +8911,7 @@ static int pex_projectile_damage_passive_mob(int mob_index, const FlatProjectile
     source.direct_y = p->y;
     source.direct_z = src_z;
     int accepted=pex_mob_attack_entity_from(m, source, damage);
-    if (accepted && p->fire_ticks > 0 && p->type == FLAT_PROJECTILE_ARROW && m->burn_time < 100)
+    if (accepted && (p->type==FLAT_PROJECTILE_SMALL_FIREBALL || (p->fire_ticks>0 && p->type==FLAT_PROJECTILE_ARROW)) && m->burn_time<100)
         m->burn_time = 100;
     if(accepted && p->type==FLAT_PROJECTILE_ARROW && p->arrow_knockback>0){
         float h=sqrtf(p->mx*p->mx+p->mz*p->mz);
@@ -8880,10 +8927,11 @@ static void pex_arrow_bounce_from_rejected_hit_125(FlatProjectile *p) {
 }
 
 static int pex_projectile_player_hit(const FlatProjectile *p, float x0, float y0, float z0, float x1, float y1, float z1) {
-    if (!p || p->owner_type != 1 || p->age < 2 || g_player_dead) return 0;
-    float minx = g_player_x - 0.30f, maxx = g_player_x + 0.30f;
-    float miny = g_player_y - 1.62f, maxy = g_player_y + 0.18f;
-    float minz = g_player_z - 0.30f, maxz = g_player_z + 0.30f;
+    if (!p || (p->owner_type!=3 && (p->owner_type!=1 || p->age<2)) || g_player_dead) return 0;
+    float pad=p->type==FLAT_PROJECTILE_SMALL_FIREBALL ? .3f : 0.f;
+    float minx = g_player_x - 0.30f-pad, maxx = g_player_x + 0.30f+pad;
+    float miny = g_player_y - 1.62f-pad, maxy = g_player_y + 0.18f+pad;
+    float minz = g_player_z - 0.30f-pad, maxz = g_player_z + 0.30f+pad;
     float dx = x1 - x0, dy = y1 - y0, dz = z1 - z0;
     float tmin = 0.0f, tmax = 1.0f;
 #define PEX_PLAYER_PROJ_AXIS(o,d,minv,maxv) do { \
@@ -8985,8 +9033,22 @@ static void update_projectiles(void) {
         float hit_t = 2.0f, hx = 0.0f, hy = 0.0f, hz = 0.0f;
         float ehx = 0.0f, ehy = 0.0f, ehz = 0.0f, et = 2.0f;
         int passive_hit_idx = -1;
+        FlatRayHit wall={0};
+        if (p->type==FLAT_PROJECTILE_SMALL_FIREBALL) {
+            /* The first tick starts at rest and accumulates the initial
+               velocity stored by the launcher. */
+            if (p->age==1) {
+                add_smoke_particle(p->x,p->y+.5f,p->z,0,0,0,1);
+                continue;
+            }
+            const float origin[]={p->x,p->y,p->z}, dir[]={p->mx,p->my,p->mz};
+            wall=block_ray(origin,dir,1.f,0);
+            if (wall.hit) { nx=wall.hx; ny=wall.hy; nz=wall.hz; }
+        }
         if (pex_projectile_player_hit(p, p->x, p->y, p->z, nx, ny, nz)) {
-            int dmg = (p->type == FLAT_PROJECTILE_LARGE_FIREBALL) ? 0 : pex_difficulty_scaled_mob_damage(pex_projectile_attack_damage_125(p));
+            int dmg=pex_projectile_attack_damage_125(p);
+            if (p->type==FLAT_PROJECTILE_LARGE_FIREBALL) dmg=0;
+            else if (p->owner_type==1) dmg=pex_difficulty_scaled_mob_damage(dmg);
             int accepted=1;
             if (dmg > 0) {
                 PexDamageSource source;
@@ -8994,18 +9056,19 @@ static void update_projectiles(void) {
                 else if (p->type == FLAT_PROJECTILE_SMALL_FIREBALL || p->type == FLAT_PROJECTILE_LARGE_FIREBALL) source = pex_damage_source_fireball(p);
                 else source = pex_damage_source_thrown(p);
                 accepted=player_attack_entity_from(source,dmg);
-                if (accepted && !g_player_dead && p->type == FLAT_PROJECTILE_ARROW && p->fire_ticks > 0 && g_player_fire_ticks < 100)
+                if (accepted && !g_player_dead && (p->type==FLAT_PROJECTILE_SMALL_FIREBALL || (p->type==FLAT_PROJECTILE_ARROW && p->fire_ticks>0)) && g_player_fire_ticks<100)
                     g_player_fire_ticks = 100;
             }
             p->x=nx;p->y=ny;p->z=nz;
             if(p->type==FLAT_PROJECTILE_ARROW&&!accepted){pex_arrow_bounce_from_rejected_hit_125(p);continue;}
             pex_projectile_impact(p);continue;
         }
-        if ((p->owner_type == 0 || p->owner_type == 1) && (p->owner_type == 0 || p->age > 2) &&
+        if ((p->owner_type==3 || p->owner_type==0 || (p->owner_type==1 && p->age>2)) &&
             pex_projectile_passive_hit_excluding_owner(p, p->x, p->y, p->z, nx, ny, nz, &et, &ehx, &ehy, &ehz, &passive_hit_idx)) {
             hit = 1; hit_t = et; hx = ehx; hy = ehy; hz = ehz;
         }
-        for (int step = 1; step <= 8; ++step) {
+        if (wall.hit && !hit) { hit=1; hit_t=1.f; hx=nx; hy=ny; hz=nz; }
+        if (p->type!=FLAT_PROJECTILE_SMALL_FIREBALL) for (int step = 1; step <= 8; ++step) {
             float t = (float)step / 8.0f;
             float sx = p->x + (nx - p->x) * t;
             float sy = p->y + (ny - p->y) * t;
@@ -9016,7 +9079,7 @@ static void update_projectiles(void) {
             }
         }
         if (p->age > 2 && pex_dragon_crystal_projectile_hit_125(p, p->x, p->y, p->z, nx, ny, nz, hit ? hit_t : 1.0f, &et, &ehx, &ehy, &ehz)) {
-            if (!hit || et < hit_t) { hit = 1; hit_t = et; hx = ehx; hy = ehy; hz = ehz; passive_hit_idx = -1; }
+            if (!hit || et < hit_t) { wall.hit=0; hit = 1; hit_t = et; hx = ehx; hy = ehy; hz = ehz; passive_hit_idx = -1; }
         }
         if (hit) {
             if (passive_hit_idx >= 0) {
@@ -9026,6 +9089,7 @@ static void update_projectiles(void) {
                 pex_projectile_impact(p);continue;
             }
             if(p->type==FLAT_PROJECTILE_ARROW){pex_arrow_embed_in_block_125(p,hx,hy,hz);continue;}
+            if (wall.hit) small_fireball_ignite(&wall);
             p->x = hx; p->y = hy; p->z = hz; pex_projectile_impact(p); continue;
         }
         p->x = nx; p->y = ny; p->z = nz;
@@ -9042,6 +9106,11 @@ static void update_projectiles(void) {
                 add_bubble_particle(p->x - p->mx * 0.25f, p->y - p->my * 0.25f, p->z - p->mz * 0.25f,
                                     p->mx, p->my, p->mz);
             drag = 0.80f;
+        }
+        if (p->type==FLAT_PROJECTILE_SMALL_FIREBALL) {
+            /* Drag preserves the acceleration direction, including in water. */
+            float speed=sqrtf(p->mx*p->mx+p->my*p->my+p->mz*p->mz);
+            if (speed>0.f) drag*=1.f+.1f/speed;
         }
         p->mx *= drag; p->my *= drag; p->mz *= drag;
         if (p->type == FLAT_PROJECTILE_SMALL_FIREBALL || p->type == FLAT_PROJECTILE_LARGE_FIREBALL) {
@@ -9675,24 +9744,36 @@ static int try_use_nonblock_item(ItemStack *held, const FlatRayHit *hit, int tar
     }
 
     if (id == ITEM_FLINT_AND_IRON || id == ITEM_FIREBALL_CHARGE) {
-        if (flat_in_bounds(px, py, pz) && flat_get_block(px, py, pz) == 0 && !flat_block_intersects_player(px, py, pz)) {
-            if (!g_mp_connected) flat_begin_persistent_edit();
-            flat_set_block(px, py, pz, BLOCK_FIRE);
-            if (!g_mp_connected) block_on_placed(px, py, pz, BLOCK_FIRE);
-            if (!g_mp_connected) flat_end_persistent_edit();
-            if (g_mp_connected) pex_net_send_block_action(PEX_BLOCK_PLACE, px, py, pz, hit->face, BLOCK_FIRE);
+        if (target_id == BLOCK_TNT && id == ITEM_FLINT_AND_IRON) {
+            if (g_mp_connected) pex_net_send_block_interact(hit->bx,hit->by,hit->bz,hit->face);
             else {
-                if (id == ITEM_FIREBALL_CHARGE) consume_held_stack_one(held, 0);
-                else damage_held_item(held, 1);
+                flat_begin_persistent_edit();
+                int primed = prime_tnt(hit->bx,hit->by,hit->bz,0);
+                flat_end_persistent_edit();
+                if (!primed) return 0;
+            }
+        } else {
+            /* Java charges the use even if the adjacent space was occupied.
+               Only an air target plays the ignition sound. */
+            if (flat_in_bounds(px,py,pz) && !flat_get_block(px,py,pz)) {
+                pex_sound_play_at("fire.ignite",px+.5f,py+.5f,pz+.5f,1.f,.8f+.4f*pex_rand_float01());
+                if (!g_mp_connected) flat_begin_persistent_edit();
+                flat_set_block(px,py,pz,BLOCK_FIRE);
+                if (!g_mp_connected) {
+                    block_on_placed(px,py,pz,BLOCK_FIRE);
+                    flat_end_persistent_edit();
+                }
+            }
+            if (g_mp_connected) pex_net_send_block_action(PEX_BLOCK_PLACE,px,py,pz,hit->face,BLOCK_FIRE);
+            else {
+                if (id == ITEM_FIREBALL_CHARGE) consume_held_stack_one(held,0);
+                else damage_held_item(held,1);
                 g_save_dirty = 1;
             }
-            pex_sound_play_at("fire.ignite", (float)px + 0.5f, (float)py + 0.5f, (float)pz + 0.5f, 1.0f, 1.0f);
-            restart_hand_swing();
-            return 1;
         }
-        return 0;
+        restart_hand_swing();
+        return 1;
     }
-
 
     if (id == ITEM_BUCKET_EMPTY) {
         int sx, sy, sz;
@@ -9976,6 +10057,7 @@ static void place_held_block(ItemStack *held, FlatRayHit hit, int target_id) {
     if (place_id == BLOCK_NETHER_WART && (hit.face != 1 || below != BLOCK_SOUL_SAND || place_existing)) return;
     if ((place_id == BLOCK_CAKE || place_id == BLOCK_FENCE_GATE) && !placement_solid_material(below)) return;
     if (place_id == BLOCK_REDSTONE_REPEATER_OFF && !block_is_normal_cube_125(below)) return;
+    if (place_id == BLOCK_FIRE && !fire_supported_125(px,py,pz)) return;
     if (place_id == BLOCK_TRAPDOOR && !ladder_supported(px,py,pz,hit.face)) return;
 
     if (!g_mp_connected) flat_begin_persistent_edit();
@@ -9990,13 +10072,14 @@ static void place_held_block(ItemStack *held, FlatRayHit hit, int target_id) {
     if (block_is_torch_id(place_id)) meta = torch_meta_from_placement_face(px,py,pz,hit.face);
     if (!block_is_rail_id(place_id) && place_id != BLOCK_CHEST && place_id != BLOCK_FURNACE &&
         place_id != BLOCK_FURNACE_LIT) flat_set_meta_raw(px,py,pz,meta);
+    if (place_id == BLOCK_FIRE && !g_mp_connected) block_on_placed(px,py,pz,place_id);
     if (place_id == BLOCK_BED) {
         int hx = px + bed_dx[dir], hz = pz + bed_dz[dir];
         flat_set_block(hx,py,hz,BLOCK_BED);
         flat_set_meta_raw(hx,py,hz,dir | 8);
     }
     if (!g_mp_connected) flat_end_persistent_edit();
-    if (place_id == BLOCK_REDSTONE_WIRE || place_id == BLOCK_STONE_BUTTON || place_id == BLOCK_LEVER ||
+    if (place_id == BLOCK_TNT || place_id == BLOCK_DISPENSER || place_id == BLOCK_REDSTONE_WIRE || place_id == BLOCK_STONE_BUTTON || place_id == BLOCK_LEVER ||
         place_id == BLOCK_REDSTONE_TORCH_OFF || place_id == BLOCK_REDSTONE_TORCH_ON ||
         block_is_pressure_plate(place_id) || block_is_door_id(place_id)) {
         redstone_update_near(px, py, pz);
@@ -10154,6 +10237,17 @@ static void ingame_right_click_impl(int *clicked_block) {
         if (target_id == BLOCK_FURNACE || target_id == BLOCK_FURNACE_LIT) {
             if (g_mp_connected) pex_net_send_block_interact(hit.bx, hit.by, hit.bz, hit.face);
             furnace_open_at(hit.bx, hit.by, hit.bz);
+            return;
+        }
+        if (target_id == BLOCK_DISPENSER && !g_mp_connected) {
+            int idx=chest_alloc_tile(hit.bx,hit.by,hit.bz);
+            if (idx<0) return;
+            g_open_chest_indices[0]=idx;
+            g_open_chest_indices[1]=-1;
+            g_open_chest_count=1;
+            g_open_chest_rows=1; /* compact 3x3 layout */
+            snprintf(g_open_chest_title,sizeof(g_open_chest_title),"%s",tr_key_default("container.dispenser","Dispenser"));
+            set_screen(SCREEN_CHEST);
             return;
         }
         if (target_id == BLOCK_CHEST) {
@@ -10769,7 +10863,7 @@ static int active_world_sim_radius(void) {
 }
 
 static int falling_block_can_fall_through(int id) {
-    return id == 0 || block_is_liquid(id) || id == BLOCK_SNOW_LAYER;
+    return id == 0 || id == BLOCK_FIRE || block_is_liquid(id) || id == BLOCK_SNOW_LAYER;
 }
 
 static int falling_block_aabb_collides(float x, float y, float z) {
@@ -10789,8 +10883,8 @@ static int falling_block_aabb_collides(float x, float y, float z) {
     return 0;
 }
 
-static int spawn_falling_block_entity(int x, int y, int z, int block_id) {
-    if (!flat_in_bounds(x, y, z) || !block_is_falling_type(block_id)) return 0;
+static FlatFallingBlock *spawn_moving_block(int x, int y, int z, int block_id) {
+    if (!flat_in_bounds(x, y, z)) return NULL;
     int slot = -1;
     for (int i = 0; i < MAX_FALLING_BLOCK_ENTITIES; i++) {
         if (!g_falling_blocks[i].active) { slot = i; break; }
@@ -10806,6 +10900,23 @@ static int spawn_falling_block_entity(int x, int y, int z, int block_id) {
     fb->z = fb->prev_z = (float)z + 0.5f;
     flat_set_block(x, y, z, 0);
     g_falling_spawns_accum++;
+    return fb;
+}
+
+static int spawn_falling_block_entity(int x, int y, int z, int block_id) {
+    return block_is_falling_type(block_id) && spawn_moving_block(x,y,z,block_id) != NULL;
+}
+
+static int prime_tnt(int x, int y, int z, int chain) {
+    FlatFallingBlock *fb = spawn_moving_block(x,y,z,BLOCK_TNT);
+    if (!fb) return 0;
+    float angle = pex_rand_float01() * 6.2831853f;
+    fb->mx = -.02f*sinf(angle);
+    fb->mz = -.02f*cosf(angle);
+    fb->my = .2f;
+    fb->fuse = chain ? 10 + rand()%20 : 80;
+    if (!chain) pex_sound_play_at("random.fuse",fb->x,fb->y,fb->z,1.f,1.f);
+    unsupported_block_neighbor_cleanup(x,y,z);
     return 1;
 }
 
@@ -10872,7 +10983,18 @@ static void update_falling_blocks(void) {
         fb->my *= 0.98f;
         fb->mz *= 0.98f;
         fb->age++;
-        if (on_ground) {
+        if (fb->block_id == BLOCK_TNT) {
+            if (fb->fuse-- <= 0) {
+                FlatProjectile blast = {0};
+                blast.x=fb->x; blast.y=fb->y; blast.z=fb->z;
+                fb->active=0;
+                flat_begin_persistent_edit();
+                pex_sound_play_at("random.explode",blast.x,blast.y,blast.z,4.f,
+                                  .7f*(1.f+(pex_rand_float01()-pex_rand_float01())*.2f));
+                pex_local_explosion(&blast,4.f,pex_damage_source_simple(PEX_DAMAGE_EXPLOSION));
+                flat_end_persistent_edit();
+            } else add_smoke_particle(fb->x,fb->y+.5f,fb->z,0,0,0,1);
+        } else if (on_ground) {
             finish_falling_block_entity(fb);
         } else if (fb->age > 100 || fb->y < -16.0f) {
             int drop = block_drop_id(fb->block_id);
@@ -11217,6 +11339,8 @@ static void update_liquids(void) {
         for (int z = min_z; z <= max_z; z++) {
             for (int x = min_x; x <= max_x; x++) {
                 int id = flat_get_block(x, y, z);
+                /* Discover saved fires during the existing terrain pass. */
+                if (id == BLOCK_FIRE && tick_lava) fire_schedule(x,y,z);
                 if (!block_is_flowing_liquid(id)) continue;
                 int is_water = block_is_water(id);
                 if ((is_water && !tick_water) || (!is_water && !tick_lava)) continue;

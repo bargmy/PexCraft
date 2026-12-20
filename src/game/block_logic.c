@@ -7,34 +7,11 @@
    Called when BLOCK_FIRE is placed at (bx, by, bz).
    ---------------------------------------------------------------- */
 static int try_create_nether_portal(int bx, int by, int bz) {
-    /* Determine orientation from adjacent obsidian.
-       dx/dz = which horizontal axis the portal frame runs along. */
-    int dx = 0, dz = 0;
-    if (flat_get_block(bx - 1, by, bz) == BLOCK_OBSIDIAN ||
-        flat_get_block(bx + 1, by, bz) == BLOCK_OBSIDIAN) {
-        dx = 1; dz = 0; /* portal runs E-W, obsidian on X sides */
-    } else if (flat_get_block(bx, by, bz - 1) == BLOCK_OBSIDIAN ||
-               flat_get_block(bx, by, bz + 1) == BLOCK_OBSIDIAN) {
-        dx = 0; dz = 1; /* portal runs N-S, obsidian on Z sides */
-    } else {
-        return 0; /* no obsidian neighbours */
-    }
-
-    /* Scan downward to find the bottom obsidian sill */
-    int cy = by;
-    while (cy > 0 && flat_get_block(bx, cy - 1, bz) != BLOCK_OBSIDIAN) cy--;
-    if (!flat_in_bounds(bx, cy - 1, bz) || flat_get_block(bx, cy - 1, bz) != BLOCK_OBSIDIAN)
-        return 0;
-
-    /* Scan left in portal axis to find the left obsidian wall */
-    int cx = bx, cz = bz;
-    while (flat_in_bounds(cx - dx, cy, cz - dz) &&
-           flat_get_block(cx - dx, cy, cz - dz) != BLOCK_OBSIDIAN) {
-        cx -= dx; cz -= dz;
-    }
-    if (!flat_in_bounds(cx - dx, cy, cz - dz) ||
-        flat_get_block(cx - dx, cy, cz - dz) != BLOCK_OBSIDIAN)
-        return 0;
+    int dx = flat_get_block(bx-1,by,bz)==BLOCK_OBSIDIAN || flat_get_block(bx+1,by,bz)==BLOCK_OBSIDIAN;
+    int dz = flat_get_block(bx,by,bz-1)==BLOCK_OBSIDIAN || flat_get_block(bx,by,bz+1)==BLOCK_OBSIDIAN;
+    if (dx==dz) return 0;
+    int cx=bx, cy=by, cz=bz;
+    if (!flat_get_block(cx-dx,cy,cz-dz)) { cx-=dx; cz-=dz; }
 
     /* Validate the 4-wide x 5-tall frame.
        da in [-1..2]: -1 and 2 are the obsidian side walls (4 wide = 2 interior + 2 walls)
@@ -67,8 +44,6 @@ static int try_create_nether_portal(int bx, int by, int bz) {
     }
     flat_end_persistent_edit();
     g_save_dirty = 1;
-    pex_sound_play_at("portal.portal",
-        (float)cx + 0.5f, (float)(cy + 1), (float)cz + 0.5f, 0.5f, 1.0f);
     pex_logf("block_logic: nether portal created at %d,%d,%d orientation dx=%d dz=%d",
              cx, cy, cz, dx, dz);
     return 1;
@@ -135,7 +110,11 @@ static int check_end_portal_complete(int fx, int fy, int fz) {
    ---------------------------------------------------------------- */
 static void block_on_placed(int x, int y, int z, int id) {
     if (id == BLOCK_FIRE) {
-        if (!try_create_nether_portal(x, y, z) && !fire_supported_125(x,y,z))
-            flat_set_block(x,y,z,0);
+        if (g_current_dimension<=0 && flat_get_block(x,y-1,z)==BLOCK_OBSIDIAN &&
+            try_create_nether_portal(x,y,z)) return;
+        if (!fire_supported_125(x,y,z)) flat_set_block(x,y,z,0);
+        else fire_schedule(x,y,z);
     }
 }
+
+#include "fire.c"

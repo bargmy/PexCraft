@@ -732,6 +732,7 @@ static void pex_damage_source_attach_projectile(PexDamageSource *source, const F
     source->direct_x = projectile->x;
     source->direct_y = projectile->y;
     source->direct_z = projectile->z;
+    if (projectile->owner_type == 3) return;
     if (projectile->owner_type == 0) {
         source->true_kind = PEX_DAMAGE_ENTITY_PLAYER;
         source->true_x = g_player_x;
@@ -2981,8 +2982,18 @@ static void passive_mob_tick_environment_125(PassiveMob *m) {
         (void)pex_mob_attack_entity_from(m, pex_damage_source_simple(PEX_DAMAGE_LAVA), 4);
         if (m->burn_time < 300) m->burn_time = 300;
         m->fall_distance *= 0.5f;
-    } else if (m->in_water) {
-        m->burn_time = 0;
+    } else {
+        int contact=passive_mob_aabb_has_block_125(m,BLOCK_FIRE);
+        int wet=m->in_water || ((contact || m->burn_time>0) &&
+            fire_rain_at((int)floorf(m->x),(int)floorf(m->y),(int)floorf(m->z)));
+        if (contact) {
+            (void)pex_mob_attack_entity_from(m,pex_damage_source_simple(PEX_DAMAGE_IN_FIRE),1);
+            if (!wet) m->burn_time=m->burn_time>0 ? m->burn_time+1 : 160;
+        }
+        if (wet && m->burn_time>0) {
+            pex_sound_play_at("random.fizz",m->x,m->y,m->z,.7f,1.6f+(pex_rand_float01()-pex_rand_float01())*.4f);
+            m->burn_time=0;
+        }
     }
 
     if (passive_mob_aabb_has_block_125(m, BLOCK_CACTUS))

@@ -167,3 +167,9 @@ Two Java runs gave identical face decisions. The comparison covered 67 terrain a
 The covered lava slope had a visible top but took its brightness only from the dark cobblestone above it. Java 1.2.5 samples the liquid cell for the top, the cell below for the bottom and the adjacent cell for each side. Each face combines that sample with the one directly above it, choosing the larger sky and block levels independently. The same rule now applies to chunk meshes and immediate rendering.
 
 The four liquid IDs matched Java for all 262,144 pairs of packed light samples in two comparisons. The mesh test checks all 24 vertices per liquid and verifies that the slope under cobblestone retains block light 15. These tests cover lighting inputs before the final lightmap and texture are applied.
+
+## Local fire and ignition checks
+
+The placement suite checks Java 1.2.5 fire support over block IDs 0 through 124, light level 15, zero opacity, no collision or drop, and five floor and attached flame meshes. The mesh checks compare vertex order, positions rounded to 1/80 block and UVs rounded to atlas pixels. The two sets of 256 seeded updates cover a mixed-fuel fire and still lava. Their digests describe the tested arrangements only.
+
+Local interaction tests cover occupied and empty targets, tool wear, charge consumption, TNT priming, punching fire, contact damage, wetness, immunity, all nine dispenser slots and shots in four directions. The engine uses its own random streams and explosion model. Pending fire and dispenser delays and active primed TNT do not survive reload. Multiplayer authority stays with the server.
