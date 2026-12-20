@@ -205,3 +205,11 @@ This is a focused comparison. Full neighbor ordering, unloaded chunk transitions
 The Java 1.2.5 sand block schedules a check three ticks after placement or a neighbor change. Gravel inherits this behavior. The native local world previously checked only the edited cell and the cell above it immediately. It now queues the edited cell and all six face neighbors if they contain sand or gravel. The check uses the current support at the deadline. Air, fire, water and lava allow the fall to begin. Raw terrain writes still leave natural overhangs alone.
 
 The gameplay fixture breaks all six neighboring positions, including one across a loaded chunk boundary. It checks repeat notifications, diagonal edits, restored support, descent through water and a mixed stack. The queue is local to the loaded world. Pending gravity checks and moving sand are not serialized, and the shared entity pool can delay large collapses.
+
+## 20 December redstone neighbor audit
+
+The old redstone scan visited a 33×7×33 box around an edit, so tall circuits could stay powered and unrelated doors could close. Local updates now follow changes in wire strength, then check nearby receivers after the wire settles. Adjacent dust that keeps its strength can still change its output direction. Ordinary player placement, falling blocks, fire, fluid displacement and blast removals now refresh nearby circuits.
+
+Compared Java 1.2.5 detector contact bounds, the 20-tick occupancy recheck, power into the supporting block, gate and trapdoor open bits, and the eight-link powered rail search. The gameplay suite covers all four rail directions with a slope, an isolated open door, a boat versus a cart, removing a dust branch, and placing and breaking a cover on a ten-step dust staircase across a loaded chunk boundary.
+
+The checks establish specific power states. Minecart acceleration and braking, unloaded and reloaded timing, piston behavior and complete simultaneous update ordering are still open.

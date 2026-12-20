@@ -2049,6 +2049,110 @@ static void test_gravity_neighbors(void) {
     puts("Sand and gravel neighbor timing, cross-chunk breaks, water and stacks passed");
 }
 
+static void test_power_neighbors(void) {
+    /* A stair run spanning the old vertical scan limit and a chunk seam. */
+    for (int i=0;i<10;i++) {
+        flat_set_block_raw(11+i,139+i,5,BLOCK_STONE);
+        flat_set_block_raw(11+i,140+i,5,BLOCK_REDSTONE_WIRE);
+    }
+    flat_set_block_raw(10,140,5,BLOCK_LEVER);
+    flat_set_meta_raw(10,140,5,5);
+    flat_set_block_raw(21,149,5,BLOCK_REDSTONE_LAMP_OFF);
+    flat_set_block_raw(8,140,8,BLOCK_WOOD_DOOR);
+    flat_set_meta_raw(8,140,8,4);
+    flat_set_block_raw(8,141,8,BLOCK_WOOD_DOOR);
+    flat_set_meta_raw(8,141,8,12);
+    toggle_lever_at(10,140,5);
+    for (int i=0;i<10;i++) assert(flat_get_meta(11+i,140+i,5)==15-i);
+    assert(flat_get_block(21,149,5)==BLOCK_REDSTONE_LAMP_ON);
+    assert(flat_get_meta(8,140,8)&4);
+    g_game_mode=1;
+    ItemStack block=make_stack(BLOCK_STONE,1,0);
+    FlatRayHit hit={.hit=1,.bx=15,.by=144,.bz=5,.face=4};
+    place_held_block(&block,hit,BLOCK_REDSTONE_WIRE);
+    assert(flat_get_block(14,144,5)==BLOCK_STONE);
+    assert(flat_get_meta(14,143,5)==12);
+    assert(!flat_get_meta(15,144,5) && !flat_get_meta(20,149,5));
+    for (int t=0;t<4;t++) update_circuits();
+    assert(flat_get_block(21,149,5)==BLOCK_REDSTONE_LAMP_OFF);
+    g_break_x=14; g_break_y=144; g_break_z=5;
+    break_target_block();
+    assert(flat_get_block(21,149,5)==BLOCK_REDSTONE_LAMP_ON);
+    toggle_lever_at(10,140,5);
+    for (int i=0;i<10;i++) assert(!flat_get_meta(11+i,140+i,5));
+    for (int t=0;t<4;t++) update_circuits();
+    assert(flat_get_block(21,149,5)==BLOCK_REDSTONE_LAMP_OFF);
+    g_game_mode=0;
+
+    flat_set_block_raw(8,160,8,BLOCK_DETECTOR_RAIL);
+    flat_set_meta_raw(8,160,8,3);
+    flat_set_block_raw(8,159,8,BLOCK_STONE);
+    flat_set_block_raw(8,158,8,BLOCK_REDSTONE_LAMP_OFF);
+    flat_set_block_raw(9,160,8,BLOCK_TRAPDOOR);
+    flat_set_meta_raw(9,160,8,2);
+    flat_set_block_raw(7,160,8,BLOCK_FENCE_GATE);
+    flat_set_meta_raw(7,160,8,1);
+    FlatVehicle *cart=g_vehicles;
+    *cart=(FlatVehicle){.active=1,.type=FLAT_VEHICLE_BOAT,.x=8.5f,.y=160.5f,.z=8.5f};
+    update_buttons_and_plates();
+    assert(flat_get_meta(8,160,8)==3);
+    cart->type=FLAT_VEHICLE_MINECART_RIDEABLE;
+    update_buttons_and_plates();
+    assert(flat_get_meta(8,160,8)==11);
+    assert(flat_get_meta(9,160,8)==6 && flat_get_meta(7,160,8)==5);
+    assert(flat_get_block(8,158,8)==BLOCK_REDSTONE_LAMP_ON);
+    for (int t=0;t<20;t++) update_buttons_and_plates();
+    cart->active=0;
+    for (int t=0;t<19;t++) update_buttons_and_plates();
+    assert(flat_get_meta(8,160,8)==11);
+    update_buttons_and_plates();
+    assert(flat_get_meta(8,160,8)==3);
+    assert(flat_get_meta(9,160,8)==2 && flat_get_meta(7,160,8)==1);
+    for (int t=0;t<4;t++) update_circuits();
+    assert(flat_get_block(8,158,8)==BLOCK_REDSTONE_LAMP_OFF);
+    /* A branch changes a straight wire into a corner, cutting output
+       through the stone even though the wire itself stays at 15. */
+    flat_set_block_raw(6,165,5,BLOCK_LEVER);
+    flat_set_meta_raw(6,165,5,13);
+    flat_set_block_raw(7,165,5,BLOCK_REDSTONE_WIRE);
+    flat_set_block_raw(8,165,5,BLOCK_STONE);
+    flat_set_block_raw(9,165,5,BLOCK_REDSTONE_LAMP_OFF);
+    redstone_update_near(6,165,5);
+    assert(flat_get_block(9,165,5)==BLOCK_REDSTONE_LAMP_ON);
+    flat_set_block_raw(7,165,6,BLOCK_REDSTONE_WIRE);
+    redstone_update_near(7,165,6);
+    assert(flat_get_meta(7,165,5)==15);
+    for (int t=0;t<4;t++) update_circuits();
+    assert(flat_get_block(9,165,5)==BLOCK_REDSTONE_LAMP_OFF);
+    flat_set_block_raw(7,165,6,0);
+    redstone_update_near(7,165,6);
+    assert(flat_get_block(9,165,5)==BLOCK_REDSTONE_LAMP_ON);
+    /* One directly powered rail plus eight connected links. Test both
+       directions on each axis with a rise in the middle. */
+    for (int d=0;d<4;d++) {
+        int dx=circuit_dx[d], dz=circuit_dz[d], y=170+4*d;
+        int x0=15,z0=dz<0 ? 13 : 2;
+        int slopes[]={4,2,5,3};
+        for (int n=0;n<11;n++) {
+            int x=x0+n*dx,z=z0+n*dz,h=y+(n>3);
+            flat_set_block_raw(x,h-1,z,BLOCK_STONE);
+            flat_set_block_raw(x,h,z,BLOCK_POWERED_RAIL);
+            flat_set_meta_raw(x,h,z,n==3 ? slopes[d] : !!dx);
+        }
+        flat_set_block_raw(x0-dx,y,z0-dz,BLOCK_LEVER);
+        flat_set_meta_raw(x0-dx,y,z0-dz,5);
+        for (int on=1;on>=0;on--) {
+            toggle_lever_at(x0-dx,y,z0-dz);
+            for (int n=0;n<11;n++) {
+                int meta=flat_get_meta(x0+n*dx,y+(n>3),z0+n*dz);
+                assert((meta&7)==(n==3 ? slopes[d] : !!dx));
+                assert(!!(meta&8)==(on && n<=8));
+            }
+        }
+    }
+    puts("Vertical dust, obstruction updates, isolated doors, detector and powered rails passed");
+}
+
 static void test_support_and_monsters(void) {
     int cx=flat_local_chunk_x(0), cz=flat_local_chunk_z(0);
     g_flat_world_chunk_generated[cz][cx]=1;
@@ -2073,6 +2177,7 @@ static void test_support_and_monsters(void) {
     g_flat_chunk_world_cx[cz][east]=1;
     g_flat_chunk_world_cz[cz][east]=0;
     test_gravity_neighbors();
+    test_power_neighbors();
     flat_set_block(15,79,8,BLOCK_STONE);
     flat_set_block(16,80,8,BLOCK_STONE);
     flat_set_block(15,80,8,BLOCK_RAILS);

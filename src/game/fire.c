@@ -184,6 +184,7 @@ static void fire_tick(int x,int y,int z,JavaRandom *r,int humid,FireUpdate *pend
         else flat_set_block(u,v,w,0);
         if (id==BLOCK_LOG || id==BLOCK_LEAVES) fire_mark_leaves(u,v,w,id==BLOCK_LOG ? 4 : 1);
         unsupported_block_neighbor_cleanup(u,v,w);
+        redstone_update_near(u,v,w);
     }
     for (int u=x-1; u<=x+1; ++u) for (int w=z-1; w<=z+1; ++w)
     for (int v=y-1; v<=y+4; ++v) {
@@ -228,6 +229,7 @@ static void fire_random_ticks(void) {
                         drop_block_no_particles(x,y,z,1);
                         fire_mark_leaves(x,y,z,1);
                         unsupported_block_neighbor_cleanup(x,y,z);
+                        redstone_update_near(x,y,z);
                     }
                     flat_end_persistent_edit();
                 } else if ((id==BLOCK_STILL_LAVA || id==BLOCK_FIRE) && fire_region_ready(x,z,3)) {

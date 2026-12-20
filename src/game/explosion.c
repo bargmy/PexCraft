@@ -113,7 +113,6 @@ static void pex_local_explosion(const FlatProjectile *p,float strength,int incen
     pex_sound_play_at("random.explode",p->x,p->y,p->z,4.f,
                       .7f*(1.f+(pex_rand_float01()-pex_rand_float01())*.2f));
     flat_begin_persistent_edit();
-    int circuit=0;
     for (int j=0;j<BLAST_N;j++) for (int i=0;i<BLAST_N;i++) for (int k=0;k<BLAST_N;k++) {
         if (!area.hit[j][i][k]) continue;
         int x=area.x+i,y=area.y+j,z=area.z+k;
@@ -122,8 +121,7 @@ static void pex_local_explosion(const FlatProjectile *p,float strength,int incen
         if (id==BLOCK_TNT) { prime_tnt(x,y,z,1); continue; }
         if (id==BLOCK_CHEST || id==BLOCK_DISPENSER) chest_drop_contents(x,y,z);
         if (id==BLOCK_BED) remove_other_bed_half(x,y,z,flat_get_meta(x,y,z));
-        if (redstone_active_source_at(x,y,z) || id==BLOCK_REDSTONE_WIRE ||
-            id==BLOCK_REDSTONE_REPEATER_ON) circuit=1;
+        area.hit[j][i][k]=2;
         add_explode_particle(x+.5f,y+.5f,z+.5f,(x+.5f-p->x)*.1f,(y+.5f-p->y)*.1f,(z+.5f-p->z)*.1f);
         drop_block_no_particles(x,y,z,pex_rand_float01()<=.3f);
         unsupported_block_neighbor_cleanup(x,y,z);
@@ -139,7 +137,8 @@ static void pex_local_explosion(const FlatProjectile *p,float strength,int incen
             block_on_placed(x,y,z,BLOCK_FIRE);
         }
     }
-    if (circuit) redstone_update_near(area.x+BLAST_R,area.y+BLAST_R,area.z+BLAST_R);
+    for (int j=0;j<BLAST_N;j++) for (int i=0;i<BLAST_N;i++) for (int k=0;k<BLAST_N;k++)
+        if (area.hit[j][i][k]==2) redstone_update_near(area.x+i,area.y+j,area.z+k);
     flat_end_persistent_edit();
     g_save_dirty=1;
 }
