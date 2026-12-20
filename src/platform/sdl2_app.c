@@ -91,7 +91,13 @@ static void set_fullscreen_enabled(int enabled) {
 
 static void toggle_fullscreen(void) { set_fullscreen_enabled(!g_opts.fullscreen); }
 
-static int sdl2_vk_from_key(SDL_Keycode key) {
+static int sdl2_vk_from_key(SDL_Keysym keysym) {
+    /* Bind letters to physical keys on both press and release. A layout
+       switch can change the symbol mid-press. SDL_TEXTINPUT still carries
+       the user's actual text for chat and text fields. */
+    if (keysym.scancode >= SDL_SCANCODE_A && keysym.scancode <= SDL_SCANCODE_Z)
+        return 'A' + (int)keysym.scancode - SDL_SCANCODE_A;
+    SDL_Keycode key = keysym.sym;
     if (key >= 'a' && key <= 'z') return (int)(key - 'a' + 'A');
     if (key >= '0' && key <= '9') return (int)key;
     switch (key) {
@@ -149,6 +155,7 @@ static void sdl2_handle_event(SDL_Event *e) {
                 pex_renderer_resize(g_render_w, g_render_h);
                 rebuild_screen();
             } else if (e->window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+                memset(g_sdl2_key_state, 0, sizeof(g_sdl2_key_state));
                 set_mouse_grabbed(0);
             } else if (e->window.event == SDL_WINDOWEVENT_FOCUS_GAINED && g_screen == SCREEN_INGAME) {
                 set_mouse_grabbed(1);
@@ -215,7 +222,7 @@ static void sdl2_handle_event(SDL_Event *e) {
             break;
         case SDL_KEYDOWN: {
             pex_input_focus_set(PEX_INPUT_FOCUS_MOUSE);
-            int vk = sdl2_vk_from_key(e->key.keysym.sym);
+            int vk = sdl2_vk_from_key(e->key.keysym);
             if (vk) {
                 g_sdl2_key_state[sdl2_vk_index(vk)] = 1;
                 if (vk != VK_F11 || e->key.repeat == 0) handle_keydown((WPARAM)vk);
@@ -224,7 +231,7 @@ static void sdl2_handle_event(SDL_Event *e) {
         }
         case SDL_KEYUP: {
             pex_input_focus_set(PEX_INPUT_FOCUS_MOUSE);
-            int vk = sdl2_vk_from_key(e->key.keysym.sym);
+            int vk = sdl2_vk_from_key(e->key.keysym);
             if (vk) g_sdl2_key_state[sdl2_vk_index(vk)] = 0;
             break;
         }

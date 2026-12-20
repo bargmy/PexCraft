@@ -15,8 +15,6 @@ static int sample_ice(int below, int both, int reverse) {
     FlatDirectMeshBuilder mesh;
     flat_direct_begin(&mesh);
     if (both == 2) {
-        flat_set_block_raw(0,64,0,BLOCK_ICE);
-        flat_set_fluid(0,63,0,BLOCK_STILL_WATER,0);
         assert(!liquid_face_exposed(0,63,0,1));
         emit_liquid_block_faces(BLOCK_STILL_WATER,0,63,0);
         emit_ice_faces(0,64,0);
@@ -218,6 +216,8 @@ int main(void) {
     SDL_GLContext context = SDL_GL_CreateContext(window);
     assert(context);
     test_mesh_slide();
+    /* Keep the same lighting for both draws in each pixel comparison. */
+    flat_begin_persistent_edit();
     test_mesh_snapshot();
     glViewport(0, 0, 32, 32);
     glMatrixMode(GL_PROJECTION);
@@ -238,6 +238,9 @@ int main(void) {
                 below ? "below" : "above", single, front_first, back_first);
         assert(single > 0 && single == front_first && single == back_first);
     }
+    flat_set_block_raw(0,64,0,BLOCK_ICE);
+    flat_set_fluid(0,63,0,BLOCK_STILL_WATER,0);
+    while (flat_lighting_pending_dirty()) flat_flush_pending_lighting();
     for (int fancy = 0; fancy <= 1; ++fancy) {
         for (int smooth = 0; smooth <= 1; ++smooth) {
             g_opts.fancy_graphics = fancy;
@@ -248,6 +251,7 @@ int main(void) {
     }
     flat_set_block_raw(0,64,0,0);
     flat_set_block_raw(0,63,0,0);
+    flat_end_persistent_edit();
     g_opts.fancy_graphics = 0;
     g_opts.sf_ao_level = 0;
     puts("Ice over water passed with Fast/Fancy and smooth lighting on/off");
@@ -361,6 +365,7 @@ int main(void) {
         puts("Fire overlay and double chest depth checks passed");
         puts("End sky and animated fire checks passed");
     }
+    flat_lighting_worker_shutdown();
     SDL_GL_DeleteContext(context);
     SDL_DestroyWindow(window);
     SDL_Quit();

@@ -1353,6 +1353,37 @@ static void test_light_removal(void) {
     puts("Block light removal passed");
 }
 
+static void test_layout_controls(void) {
+    memcpy(g_opts.keys,default_keys,sizeof(default_keys));
+    g_game_mode=1;
+    g_screen=SCREEN_INGAME;
+    SDL_Event e={0};
+    const SDL_Scancode codes[]={SDL_SCANCODE_W,SDL_SCANCODE_A,SDL_SCANCODE_S,SDL_SCANCODE_D,
+                                SDL_SCANCODE_E,SDL_SCANCODE_T};
+    const int symbols[]={0x635,0x634,0x633,0x6cc,0x62b,0x641};
+    for (int i=0;i<ARRAY_COUNT(codes);i++) {
+        e.type=SDL_KEYDOWN;
+        e.key.keysym.scancode=codes[i];
+        e.key.keysym.sym=symbols[i];
+        sdl2_handle_event(&e);
+        if (i<4) assert(key_down_vk(g_opts.keys[i]));
+        if (i==4) assert(g_screen==SCREEN_CREATIVE);
+        if (i==5) assert(g_screen==SCREEN_CHAT);
+        e.type=SDL_KEYUP;
+        e.key.keysym.sym=SDLK_UNKNOWN;
+        sdl2_handle_event(&e);
+        assert(!key_down_vk('A'+codes[i]-SDL_SCANCODE_A));
+        if (i==4) set_screen(SCREEN_INGAME);
+    }
+    SDL_Event text={0};
+    text.type=SDL_TEXTINPUT;
+    strcpy(text.text.text,"سلام");
+    sdl2_handle_event(&text);
+    assert(!strcmp(g_chat_input,text.text.text));
+    set_screen(SCREEN_INGAME);
+    puts("Layout-independent movement, inventory, chat and UTF-8 input passed");
+}
+
 int main(int argc, char **argv) {
     char dir[] = "/tmp/pex-gameplay-XXXXXX";
     assert(mkdtemp(dir) && !chdir(dir));
@@ -1362,6 +1393,7 @@ int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--travel")) { test_travel_and_hits(); return 0; }
     if (argc == 2 && !strcmp(argv[1], "--light")) { test_light_removal(); return 0; }
     if (argc == 2 && !strcmp(argv[1], "--beds")) { test_sleep_and_portals(); return 0; }
+    test_layout_controls();
     test_snow_generation();
     test_release_recipes();
     g_lang_list_loaded = 1;
