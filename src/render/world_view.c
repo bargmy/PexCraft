@@ -6728,6 +6728,64 @@ static void emit_torch_at_angle(int id, double x, double y, double z, double ax,
     world_tex_vertex((float)x0,       (float)(y + 1.0), (float)(z - r),      u1, v0);
 }
 
+static void emit_dust(int x,int y,int z) {
+    int mask=wire_connections(x,y,z);
+    int line=mask && (!(mask&5) || !(mask&10));
+    float power=(flat_get_meta(x,y,z)&15)/15.f;
+    float r=power>0 ? .4f+.6f*power : .3f;
+    float g=fmaxf(0,power*power*.7f-.5f),b=fmaxf(0,power*power*.6f-.7f);
+    int rgb=((int)(255*r)<<16)|((int)(255*g)<<8)|(int)(255*b);
+    float x0=line || (mask&8) ? 0 : 5/16.f, x1=line || (mask&2) ? 1 : 11/16.f;
+    float z0=line || (mask&1) ? 0 : 5/16.f, z1=line || (mask&4) ? 1 : 11/16.f;
+    for (int layer=0;layer<2;layer++) {
+        float u0,v0,u1,v1;
+        terrain_tile_uv_subrect(164+line+16*layer,x0,z0,x1,z1,&u0,&v0,&u1,&v1);
+        world_set_color_shade(layer ? 0xffffff : rgb,1);
+        float h=y+1/64.f;
+        int turn=line && (mask&5);
+        world_tex_vertex(x+x1,h,z+z1,turn?u0:u1,v1);
+        world_tex_vertex(x+x1,h,z+z0,u1,turn?v1:v0);
+        world_tex_vertex(x+x0,h,z+z0,turn?u1:u0,v0);
+        world_tex_vertex(x+x0,h,z+z1,u0,turn?v0:v1);
+        if (block_is_normal_cube_125(flat_get_block(x,y+1,z))) continue;
+        terrain_tile_uv(165+16*layer,&u0,&v0,&u1,&v1);
+        for (int d=0;d<4;d++) {
+            int dx=circuit_dx[d],dz=circuit_dz[d];
+            if (!block_is_normal_cube_125(flat_get_block(x+dx,y,z+dz)) ||
+                flat_get_block(x+dx,y+1,z+dz)!=BLOCK_REDSTONE_WIRE) continue;
+            float a=x+.5f+dx*(.5f-1/64.f),c=z+.5f+dz*(.5f-1/64.f);
+            world_tex_vertex(a-dz*.5f,h,c+dx*.5f,u0,v0);
+            world_tex_vertex(a-dz*.5f,h+1,c+dx*.5f,u1,v0);
+            world_tex_vertex(a+dz*.5f,h+1,c-dx*.5f,u1,v1);
+            world_tex_vertex(a+dz*.5f,h,c-dx*.5f,u0,v1);
+        }
+    }
+}
+
+static void draw_repeater(int id,int x,int y,int z) {
+    int meta=flat_get_meta(x,y,z),d=meta&3;
+    int torch=id==BLOCK_REDSTONE_REPEATER_ON ? BLOCK_REDSTONE_TORCH_ON : BLOCK_REDSTONE_TORCH_OFF;
+    glBegin(GL_QUADS);
+    for (int face=0;face<6;face++) {
+        if (face==1) continue;
+        world_set_shade(world_face_base_shade(face));
+        emit_cuboid_face_tile(x,y,z,x+1,y+.125f,z+1,0,0,0,1,.125f,1,face,block_texture_resolve(id,meta,face));
+    }
+    float u0,v0,u1,v1;
+    terrain_tile_uv(id==BLOCK_REDSTONE_REPEATER_ON ? 147 : 131,&u0,&v0,&u1,&v1);
+    world_set_shade(1);
+    for (int i=0;i<4;i++) {
+        int corner=(i-d)&3;
+        world_tex_vertex(x+(corner>=2),y+.125f,z+(corner==1 || corner==2),
+                         i>=2 ? u1:u0,i==1 || i==2 ? v1:v0);
+    }
+    float offset=(1-2*((meta>>2)&3))/16.f;
+    emit_torch_at_angle(torch,x+circuit_dx[d]*offset,y-.1875,z+circuit_dz[d]*offset,0,0);
+    emit_torch_at_angle(torch,x+circuit_dx[d]*.3125,y-.1875,z+circuit_dz[d]*.3125,0,0);
+    glEnd();
+}
+
+
 static void draw_torch_block_model(int id, int x, int y, int z) {
     int meta = flat_get_meta(x, y, z) & 7;
     int pushed_fullbright = 0;
@@ -7047,8 +7105,8 @@ static void draw_special_block_model(int id, int x, int y, int z) {
     if (block_is_door_id(id)) { draw_door_block_model(id, x, y, z); return; }
     if (id == BLOCK_LADDER) { draw_ladder_block_model(x, y, z); return; }
     if (id == BLOCK_VINE) { draw_vine_block_model(x, y, z); return; }
-    if (id == BLOCK_SLAB || id == BLOCK_CAKE || id == BLOCK_TRAPDOOR ||
-        id == BLOCK_REDSTONE_REPEATER_OFF || id == BLOCK_REDSTONE_REPEATER_ON) {
+    if (id==BLOCK_REDSTONE_REPEATER_OFF || id==BLOCK_REDSTONE_REPEATER_ON) { draw_repeater(id,x,y,z); return; }
+    if (id == BLOCK_SLAB || id == BLOCK_CAKE || id == BLOCK_TRAPDOOR) {
         BlockBounds b = block_bounds_for_selection(id,x,y,z);
         draw_cuboid_model_for_block_meta(id, flat_get_meta(x,y,z), x,y,z,
                                          b.x0-x,b.y0-y,b.z0-z,b.x1-x,b.y1-y,b.z1-z);
@@ -7199,7 +7257,7 @@ static void draw_special_block_model(int id, int x, int y, int z) {
     if (id == BLOCK_STONE_PRESSURE_PLATE || id == BLOCK_WOOD_PRESSURE_PLATE) { float h = (flat_get_meta(x,y,z) & 1) ? (1.0f/32.0f) : (1.0f/16.0f); draw_cuboid_model_for_block(id, (float)x, (float)y, (float)z, 0.0625f,0,0.0625f,0.9375f,h,0.9375f); return; }
     if (block_is_rail_id(id) || id == BLOCK_REDSTONE_WIRE) {
         glBegin(GL_QUADS);
-        if (id == BLOCK_REDSTONE_WIRE) emit_flat_quad_tile(x, y + 0.01f, z, x+1, z+1, 84);
+        if (id == BLOCK_REDSTONE_WIRE) emit_dust(x,y,z);
         else emit_rail_quad(id, x, y, z, flat_get_meta(x,y,z));
         glEnd();
         draw_better_snow_overlay_if(x, y, z, id == BLOCK_REDSTONE_WIRE ? 0.01f : 0.0625f);

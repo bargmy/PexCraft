@@ -3336,6 +3336,7 @@ static int flat_snow_layer_can_stay_at(int x, int y, int z) {
     return snow_support_125(flat_get_block(x, y - 1, z));
 }
 
+#include "fluid_ticks.c"
 static void fire_reset(void);
 static void fire_schedule(int x, int y, int z);
 static void flat_set_block_raw(int x, int y, int z, int id) {
@@ -3396,6 +3397,7 @@ static void flat_set_fluid(int x, int y, int z, int id, int level) {
             g_save_dirty = 1;
         }
     }
+    fluid_schedule(x,y,z,id);
     fluid_check_for_harden(x, y, z);
     wake_falling_blocks_around(x, y, z);
 }
@@ -4196,6 +4198,10 @@ static void flat_generate_traceplace_area(int center_wcx, int center_wcz, int ra
     flat_lighting_worker_wake();
 }
 
+typedef struct { int x,y,z,tick; } TorchChange;
+static TorchChange torch_changes[MAX_CIRCUIT_TICKS];
+static int torch_change_count;
+
 static void flat_world_reset_blocks(void) {
     flat_center_origin_near(g_player_x, g_player_z);
     g_stream_gen_queue_count = 0;
@@ -4214,6 +4220,9 @@ static void flat_world_reset_blocks(void) {
     g_next_map_id = 0;
     memset(g_projectiles, 0, sizeof(g_projectiles));
     memset(g_xp_orbs, 0, sizeof(g_xp_orbs));
+    g_circuit_count=0;
+    torch_change_count=0;
+    fluid_reset();
     fire_reset();
     memset(g_falling_blocks, 0, sizeof(g_falling_blocks));
     memset(g_button_timers, 0, sizeof(g_button_timers));
@@ -4273,6 +4282,9 @@ static void flat_world_unload_state(void) {
     g_next_map_id = 0;
     memset(g_projectiles, 0, sizeof(g_projectiles));
     memset(g_xp_orbs, 0, sizeof(g_xp_orbs));
+    g_circuit_count=0;
+    torch_change_count=0;
+    fluid_reset();
     fire_reset();
     memset(g_falling_blocks, 0, sizeof(g_falling_blocks));
     memset(g_button_timers, 0, sizeof(g_button_timers));
@@ -4329,7 +4341,7 @@ static int block_material_blocks_liquid(int id) {
         id == BLOCK_LILY_PAD || id == BLOCK_NETHER_WART || id == BLOCK_PUMPKIN_STEM ||
         id == BLOCK_MELON_STEM || id == BLOCK_RAILS || id == BLOCK_POWERED_RAIL ||
         id == BLOCK_DETECTOR_RAIL || id == BLOCK_LEVER || id == BLOCK_STONE_BUTTON ||
-        id == BLOCK_STONE_PRESSURE_PLATE || id == BLOCK_WOOD_PRESSURE_PLATE) return 0;
+        id == BLOCK_WEB || id == BLOCK_REDSTONE_REPEATER_OFF || id == BLOCK_REDSTONE_REPEATER_ON) return 0;
     return 1;
 }
 
@@ -4340,6 +4352,7 @@ static void fluid_wake_at(int x, int y, int z) {
         int level = flat_get_level(x, y, z);
         int yi = flat_y_index(y), zi = flat_storage_z_index(z), xi = flat_storage_index(x);
         g_flat_blocks[yi][zi][xi] = (unsigned char)(id == BLOCK_STILL_WATER ? BLOCK_WATER : BLOCK_LAVA);
+        fluid_schedule(x,y,z,id==BLOCK_STILL_WATER ? BLOCK_WATER : BLOCK_LAVA);
         g_flat_levels[yi][zi][xi] = (unsigned char)(level & 15);
         g_flat_meta[yi][zi][xi] = (unsigned char)(level & 15);
         flat_mark_sections_dirty_near_block(x, y, z);
@@ -4357,6 +4370,11 @@ static void wake_neighbor_liquids(int x, int y, int z) {
     fluid_wake_at(x, y, z + 1);
     fluid_wake_at(x, y - 1, z);
     fluid_wake_at(x, y + 1, z);
+}
+
+static void fluid_fizz(int x,int y,int z) {
+    pex_sound_play_at("random.fizz",x+.5f,y+.5f,z+.5f,.5f,2.6f+(pex_rand_float01()-pex_rand_float01())*.8f);
+    for (int i=0;i<8;i++) add_smoke_particle(x+pex_rand_float01(),y+1.2f,z+pex_rand_float01(),0,0,0,2.5f);
 }
 
 static void fluid_check_for_harden(int x, int y, int z) {
@@ -4383,7 +4401,7 @@ static void fluid_check_for_harden(int x, int y, int z) {
     int level = flat_get_level(x, y, z);
     if (level > 4) return;
     flat_set_block(x, y, z, level == 0 ? BLOCK_OBSIDIAN : BLOCK_COBBLESTONE);
-    pex_sound_play_at("random.fizz", x + 0.5f, y + 0.5f, z + 0.5f, 0.5f, 1.6f);
+    fluid_fizz(x,y,z);
 }
 
 static int flat_block_is_solid(int id) {
@@ -6969,7 +6987,7 @@ static int lever_can_stay_with_meta(int x, int y, int z, int meta) {
 static int redstone_active_source_at(int x, int y, int z) {
     int id = flat_get_block(x, y, z);
     int meta = flat_get_meta(x, y, z);
-    if (id == BLOCK_STONE_BUTTON) return (meta & 8) ? 15 : 0;
+    if (id == BLOCK_STONE_BUTTON || id==BLOCK_DETECTOR_RAIL) return (meta & 8) ? 15 : 0;
     if (id == BLOCK_LEVER) return (meta & 8) ? 15 : 0;
     if (block_is_pressure_plate(id)) return (meta & 1) ? 15 : 0;
     if (id == BLOCK_REDSTONE_TORCH_ON) return 15;
@@ -6989,6 +7007,34 @@ static int attached_source_powers_block(int sx, int sy, int sz, int x, int y, in
     return 0;
 }
 
+static const int circuit_dx[]={0,1,0,-1}, circuit_dz[]={-1,0,1,0};
+
+static int repeater_points_to(int x,int y,int z,int tx,int ty,int tz) {
+    int dir=flat_get_meta(x,y,z)&3;
+    return y==ty && x+circuit_dx[dir]==tx && z+circuit_dz[dir]==tz;
+}
+
+static int torch_support(int meta,int *x,int *y,int *z) {
+    switch (meta&7) {
+        case 1: --*x; break;
+        case 2: ++*x; break;
+        case 3: --*z; break;
+        case 4: ++*z; break;
+        default: --*y; break;
+    }
+    return flat_get_block(*x,*y,*z);
+}
+
+static int redstone_source_to(int x,int y,int z,int tx,int ty,int tz) {
+    int id=flat_get_block(x,y,z);
+    if (id==BLOCK_REDSTONE_REPEATER_ON) return repeater_points_to(x,y,z,tx,ty,tz);
+    if (id==BLOCK_REDSTONE_TORCH_ON) {
+        torch_support(flat_get_meta(x,y,z),&x,&y,&z);
+        return x!=tx || y!=ty || z!=tz;
+    }
+    return redstone_active_source_at(x,y,z)>0;
+}
+
 static int redstone_is_strongly_powered(int x, int y, int z) {
     if (!flat_in_bounds(x, y, z)) return 0;
     if (block_is_pressure_plate(flat_get_block(x, y + 1, z)) && (flat_get_meta(x, y + 1, z) & 1)) return 1;
@@ -6997,7 +7043,9 @@ static int redstone_is_strongly_powered(int x, int y, int z) {
     for (int i = 0; i < 6; i++) {
         int sx = x + d[i][0], sy = y + d[i][1], sz = z + d[i][2];
         if (attached_source_powers_block(sx, sy, sz, x, y, z)) return 1;
-        if (flat_get_block(sx, sy, sz) == BLOCK_REDSTONE_TORCH_ON) return 1;
+        int id=flat_get_block(sx,sy,sz);
+        if (id==BLOCK_REDSTONE_TORCH_ON && sy==y-1) return 1;
+        if (id==BLOCK_REDSTONE_REPEATER_ON && repeater_points_to(sx,sy,sz,x,y,z)) return 1;
     }
     return 0;
 }
@@ -7006,22 +7054,52 @@ static int redstone_wire_strength_at(int x, int y, int z) {
     return flat_get_block(x, y, z) == BLOCK_REDSTONE_WIRE ? (flat_get_meta(x, y, z) & 15) : 0;
 }
 
+static int wire_connections(int x,int y,int z) {
+    int mask=0;
+    for (int d=0;d<4;d++) {
+        int a=x+circuit_dx[d],c=z+circuit_dz[d],id=flat_get_block(a,y,c);
+        int cube=block_is_normal_cube_125(id);
+        if (id==BLOCK_REDSTONE_WIRE || id==BLOCK_LEVER || id==BLOCK_STONE_BUTTON ||
+            id==BLOCK_DETECTOR_RAIL || block_is_pressure_plate(id) ||
+            id==BLOCK_REDSTONE_TORCH_ON || id==BLOCK_REDSTONE_TORCH_OFF ||
+            ((id==BLOCK_REDSTONE_REPEATER_ON || id==BLOCK_REDSTONE_REPEATER_OFF) &&
+             !((flat_get_meta(a,y,c)^d)&1)) ||
+            ((!cube || !block_is_normal_cube_125(flat_get_block(x,y+1,z))) &&
+             flat_get_block(a,y+(cube ? 1 : -1),c)==BLOCK_REDSTONE_WIRE)) mask|=1<<d;
+    }
+    return mask;
+}
+
+static int wire_powers(int x,int y,int z,int tx,int ty,int tz) {
+    if (!redstone_wire_strength_at(x,y,z)) return 0;
+    if (ty!=y) return ty<y;
+    int mask=wire_connections(x,y,z);
+    if (!mask) return 1;
+    /* A straight run feeds its ends. Corners and junctions feed only below. */
+    if (tx!=x) return !(mask&5) && (mask&(tx>x ? 8 : 2))!=0;
+    return !(mask&10) && (mask&(tz>z ? 1 : 4))!=0;
+}
+
+static int powered_cube(int x,int y,int z) {
+    if (!block_is_normal_cube_125(flat_get_block(x,y,z))) return 0;
+    if (redstone_is_strongly_powered(x,y,z) || redstone_wire_strength_at(x,y+1,z)) return 1;
+    for (int d=0;d<4;d++) if (wire_powers(x+circuit_dx[d],y,z+circuit_dz[d],x,y,z)) return 1;
+    return 0;
+}
+
 static int redstone_calc_wire_strength_at(int x, int y, int z) {
     int best = 0;
     static const int d[6][3] = {{1,0,0},{-1,0,0},{0,0,1},{0,0,-1},{0,1,0},{0,-1,0}};
     for (int i = 0; i < 6; i++) {
         int nx = x + d[i][0], ny = y + d[i][1], nz = z + d[i][2];
-        int src = redstone_active_source_at(nx, ny, nz);
-        if (src > best) best = src;
-        if (redstone_is_strongly_powered(nx, ny, nz) && best < 15) best = 15;
-        int w = redstone_wire_strength_at(nx, ny, nz);
-        if (w > 0 && w - 1 > best) best = w - 1;
-
-        /* Basic vertical wire stepping for one-block rises/drops. */
-        w = redstone_wire_strength_at(nx, ny + 1, nz);
-        if (w > 0 && w - 1 > best) best = w - 1;
-        w = redstone_wire_strength_at(nx, ny - 1, nz);
-        if (w > 0 && w - 1 > best) best = w - 1;
+        int cube=block_is_normal_cube_125(flat_get_block(nx,ny,nz));
+        if (redstone_source_to(nx,ny,nz,x,y,z) || (cube && redstone_is_strongly_powered(nx,ny,nz))) return 15;
+        if (ny!=y) continue;
+        int w=redstone_wire_strength_at(nx,y,nz);
+        if (w-1>best) best=w-1;
+        if (cube && block_is_normal_cube_125(flat_get_block(x,y+1,z))) continue;
+        w=redstone_wire_strength_at(nx,y+(cube ? 1 : -1),nz);
+        if (w-1>best) best=w-1;
     }
     if (best < 0) best = 0;
     if (best > 15) best = 15;
@@ -7035,12 +7113,46 @@ static int redstone_receives_power(int x, int lower_y, int z, int height) {
         if (redstone_is_strongly_powered(x, y, z)) return 1;
         for (int i = 0; i < 6; i++) {
             int nx = x + d[i][0], ny = y + d[i][1], nz = z + d[i][2];
-            if (redstone_active_source_at(nx, ny, nz) > 0) return 1;
-            if (redstone_wire_strength_at(nx, ny, nz) > 0) return 1;
-            if (redstone_is_strongly_powered(nx, ny, nz)) return 1;
+            if (redstone_source_to(nx,ny,nz,x,y,z)) return 1;
+            if (wire_powers(nx,ny,nz,x,y,z)) return 1;
+            if (powered_cube(nx,ny,nz)) return 1;
         }
     }
     return 0;
+}
+
+static int repeater_input(int x,int y,int z,int meta) {
+    int a=x-circuit_dx[meta&3], c=z-circuit_dz[meta&3];
+    return redstone_wire_strength_at(a,y,c) || redstone_source_to(a,y,c,x,y,z) ||
+           powered_cube(a,y,c);
+}
+
+static int torch_input(int x,int y,int z,int meta) {
+    torch_support(meta,&x,&y,&z);
+    return powered_cube(x,y,z);
+}
+
+static void circuit_schedule(int x,int y,int z,int id,int delay) {
+    for (int i=0;i<g_circuit_count;i++) {
+        CircuitTick *t=&g_circuit_ticks[i];
+        if (t->x==x && t->y==y && t->z==z && t->id==id) return;
+    }
+    if (g_circuit_count<MAX_CIRCUIT_TICKS)
+        g_circuit_ticks[g_circuit_count++]=(CircuitTick){x,y,z,id,delay};
+}
+
+static void circuit_check(int x,int y,int z,int id) {
+    int meta=flat_get_meta(x,y,z);
+    if (id==BLOCK_REDSTONE_LAMP_ON || id==BLOCK_REDSTONE_LAMP_OFF) {
+        int powered=redstone_receives_power(x,y,z,1);
+        if (powered && id==BLOCK_REDSTONE_LAMP_OFF) flat_set_block(x,y,z,BLOCK_REDSTONE_LAMP_ON);
+        if (!powered && id==BLOCK_REDSTONE_LAMP_ON) circuit_schedule(x,y,z,id,4);
+    } else if (id==BLOCK_REDSTONE_REPEATER_ON || id==BLOCK_REDSTONE_REPEATER_OFF) {
+        if (repeater_input(x,y,z,meta)!=(id==BLOCK_REDSTONE_REPEATER_ON))
+            circuit_schedule(x,y,z,id,2+2*(meta>>2));
+    } else if (torch_input(x,y,z,meta)==(id==BLOCK_REDSTONE_TORCH_ON)) {
+        circuit_schedule(x,y,z,id,2);
+    }
 }
 
 static void redstone_set_door_open_if_needed(int x, int y, int z) {
@@ -7088,6 +7200,10 @@ static void redstone_update_near(int cx, int cy, int cz) {
                 int id = flat_get_block(x, y, z);
                 if (block_is_door_id(id) && !door_meta_is_upper(flat_get_meta(x, y, z))) {
                     redstone_set_door_open_if_needed(x, y, z);
+                } else if (!g_mp_connected && (id==BLOCK_REDSTONE_LAMP_ON || id==BLOCK_REDSTONE_LAMP_OFF ||
+                           id==BLOCK_REDSTONE_REPEATER_ON || id==BLOCK_REDSTONE_REPEATER_OFF ||
+                           id==BLOCK_REDSTONE_TORCH_ON || id==BLOCK_REDSTONE_TORCH_OFF)) {
+                    circuit_check(x,y,z,id);
                 } else if (id==BLOCK_TNT && !g_mp_connected && redstone_receives_power(x,y,z,1)) {
                     prime_tnt(x,y,z,0);
                 } else if (id == BLOCK_DISPENSER && !g_mp_connected) {
@@ -7108,6 +7224,66 @@ static void redstone_update_near(int cx, int cy, int cz) {
         }
     }
     flat_end_persistent_edit();
+}
+
+/* Only transitions to off count. A subsequent neighbor update can relight
+   the torch once the oldest of eight transitions is over 60 ticks old. */
+static int torch_burned_out(int x,int y,int z,int shutting_off) {
+    int kept=0,local=0;
+    for (int i=0;i<torch_change_count;i++) {
+        TorchChange t=torch_changes[i];
+        if ((unsigned)g_ingame_ticks-(unsigned)t.tick>60) continue;
+        torch_changes[kept++]=t;
+        if (t.x==x && t.y==y && t.z==z) local++;
+    }
+    torch_change_count=kept;
+    if (shutting_off) {
+        if (kept==MAX_CIRCUIT_TICKS) {
+            --torch_change_count;
+            memmove(torch_changes,torch_changes+1,torch_change_count*sizeof(TorchChange));
+        }
+        torch_changes[torch_change_count++]=(TorchChange){x,y,z,g_ingame_ticks};
+        if (++local>=8) {
+            pex_sound_play_at("random.fizz",x+.5f,y+.5f,z+.5f,.5f,2.6f+(pex_rand_float01()-pex_rand_float01())*.8f);
+            for (int i=0;i<5;i++) add_smoke_particle(x+.2f+.6f*pex_rand_float01(),
+                y+.2f+.6f*pex_rand_float01(),z+.2f+.6f*pex_rand_float01(),0,0,0,1);
+        }
+    }
+    return local>=8;
+}
+
+static void update_circuits(void) {
+    /* Newly scheduled ticks must wait until the following game tick. */
+    for (int i=g_circuit_count-1;i>=0;i--) {
+        CircuitTick t=g_circuit_ticks[i];
+        if (!flat_chunk_has_render_data_at_block(t.x,t.z)) continue;
+        if (--g_circuit_ticks[i].remaining>0) continue;
+        g_circuit_ticks[i]=g_circuit_ticks[--g_circuit_count];
+        int x=t.x,y=t.y,z=t.z,id=t.id;
+        if (flat_get_block(x,y,z)!=id) continue;
+        int meta=flat_get_meta(x,y,z), next=id;
+        if (id==BLOCK_REDSTONE_LAMP_ON) {
+            if (!redstone_receives_power(x,y,z,1)) next=BLOCK_REDSTONE_LAMP_OFF;
+        } else if (id==BLOCK_REDSTONE_REPEATER_OFF) {
+            next=BLOCK_REDSTONE_REPEATER_ON; /* Stretch a short input pulse. */
+        } else if (id==BLOCK_REDSTONE_REPEATER_ON) {
+            if (!repeater_input(x,y,z,meta)) next=BLOCK_REDSTONE_REPEATER_OFF;
+        } else if (id==BLOCK_REDSTONE_TORCH_ON || id==BLOCK_REDSTONE_TORCH_OFF) {
+            int powered=torch_input(x,y,z,meta);
+            if (powered && id==BLOCK_REDSTONE_TORCH_ON) {
+                torch_burned_out(x,y,z,1);
+                next=BLOCK_REDSTONE_TORCH_OFF;
+            } else if (!powered && id==BLOCK_REDSTONE_TORCH_OFF && !torch_burned_out(x,y,z,0)) {
+                next=BLOCK_REDSTONE_TORCH_ON;
+            }
+        }
+        if (next==id) continue;
+        flat_begin_persistent_edit();
+        flat_set_block(x,y,z,next);
+        flat_set_meta_raw(x,y,z,meta);
+        redstone_update_near(x,y,z);
+        flat_end_persistent_edit();
+    }
 }
 
 static void add_button_timer(int x, int y, int z) {
@@ -7153,33 +7329,38 @@ static void toggle_lever_at(int x, int y, int z) {
     restart_hand_swing();
 }
 
-static void add_pressure_plate_timer(int x, int y, int z) {
-    int slot = -1;
-    for (int i = 0; i < MAX_PRESSURE_PLATE_TIMERS; i++) {
-        if (g_pressure_plate_timers[i].active && g_pressure_plate_timers[i].x == x &&
-            g_pressure_plate_timers[i].y == y && g_pressure_plate_timers[i].z == z) {
-            slot = i;
-            break;
-        }
-        if (slot < 0 && !g_pressure_plate_timers[i].active) slot = i;
-    }
-    if (slot < 0) slot = 0;
-    g_pressure_plate_timers[slot].active = 1;
-    g_pressure_plate_timers[slot].x = x;
-    g_pressure_plate_timers[slot].y = y;
-    g_pressure_plate_timers[slot].z = z;
-    g_pressure_plate_timers[slot].ticks_left = 20;
+static void plate_set_power(int x,int y,int z,int powered) {
+    if ((flat_get_meta(x,y,z)&1)==powered) return;
+    flat_set_meta_raw(x,y,z,powered);
+    pex_sound_play_at("random.click",x+.5f,y+.1f,z+.5f,.3f,powered ? .6f : .5f);
+    redstone_update_near(x,y,z);
 }
 
-static int player_over_pressure_plate_at(int x, int y, int z) {
-    float feet = g_player_y - 1.62f;
-    float px0 = g_player_x - 0.30f, px1 = g_player_x + 0.30f;
-    float pz0 = g_player_z - 0.30f, pz1 = g_player_z + 0.30f;
-    float py0 = feet, py1 = feet + 0.25f;
-    float e = 2.0f / 16.0f;
-    float x0 = (float)x + e, x1 = (float)(x + 1) - e;
-    float z0 = (float)z + e, z1 = (float)(z + 1) - e;
-    return px1 > x0 && px0 < x1 && pz1 > z0 && pz0 < z1 && py1 >= (float)y && py0 <= (float)y + 0.25f;
+/* Visit cells under each entity, including those away from the player. */
+static void plate_contact(float px,float feet,float pz,float half,float height,int living,
+                          unsigned char *occupied) {
+    for (int y=(int)floorf(feet);y<=floorf(feet+height);y++) {
+        if (feet>=y+.25f || feet+height<=y) continue;
+        for (int x=(int)floorf(px-half);x<=floorf(px+half);x++)
+        for (int z=(int)floorf(pz-half);z<=floorf(pz+half);z++) {
+            if (px+half<=x+.125f || px-half>=x+.875f || pz+half<=z+.125f || pz-half>=z+.875f) continue;
+            int id=flat_get_block(x,y,z);
+            if (id!=BLOCK_WOOD_PRESSURE_PLATE && !(living && id==BLOCK_STONE_PRESSURE_PLATE)) continue;
+            int slot=-1;
+            for (int i=0;i<MAX_PRESSURE_PLATE_TIMERS;i++) {
+                PressurePlateTimer *pt=&g_pressure_plate_timers[i];
+                if (!pt->active) { if (slot<0) slot=i; continue; }
+                if (pt->x==x && pt->y==y && pt->z==z) { slot=i; break; }
+            }
+            if (slot<0) continue;
+            PressurePlateTimer *pt=&g_pressure_plate_timers[slot];
+            if (!pt->active) {
+                *pt=(PressurePlateTimer){1,x,y,z,20};
+                plate_set_power(x,y,z,1);
+            }
+            occupied[slot]=1;
+        }
+    }
 }
 
 static void update_buttons_and_plates(void) {
@@ -7203,57 +7384,47 @@ static void update_buttons_and_plates(void) {
         }
     }
 
-    int range = 8;
-    int px = (int)floorf(g_player_x);
-    int pz = (int)floorf(g_player_z);
-    int min_x = px - range, max_x = px + range;
-    int min_z = pz - range, max_z = pz + range;
-    if (min_x < g_flat_world_origin_x) min_x = g_flat_world_origin_x;
-    if (max_x >= g_flat_world_origin_x + FLAT_WORLD_SIZE) max_x = g_flat_world_origin_x + FLAT_WORLD_SIZE - 1;
-    if (min_z < g_flat_world_origin_z) min_z = g_flat_world_origin_z;
-    if (max_z >= g_flat_world_origin_z + FLAT_WORLD_SIZE) max_z = g_flat_world_origin_z + FLAT_WORLD_SIZE - 1;
-
-    int fy = (int)floorf(g_player_y - 1.62f);
-    for (int y = fy - 1; y <= fy + 1; y++) {
-        if (y < FLAT_WORLD_Y_MIN || y > FLAT_WORLD_Y_MAX) continue;
-        for (int z = min_z; z <= max_z; z++) for (int x = min_x; x <= max_x; x++) {
-            int id = flat_get_block(x, y, z);
-            if (!block_is_pressure_plate(id)) continue;
-            if (player_over_pressure_plate_at(x, y, z)) {
-                if ((flat_get_meta(x, y, z) & 1) == 0) {
-                    flat_set_meta_raw(x, y, z, 1);
-                    pex_sound_play_at("random.click", (float)x + 0.5f, (float)y + 0.5f, (float)z + 0.5f, 0.30f, 0.6f);
-                    redstone_update_near(x, y, z);
-                    if (g_mp_connected) pex_net_send_block_action(PEX_BLOCK_PLACE, x, y, z, 0, id);
-                }
-                add_pressure_plate_timer(x, y, z);
-            }
-        }
-    }
-
-    for (int i = 0; i < MAX_PRESSURE_PLATE_TIMERS; i++) {
-        PressurePlateTimer *pt = &g_pressure_plate_timers[i];
+    unsigned char occupied[MAX_PRESSURE_PLATE_TIMERS]={0};
+    for (int i=0;i<MAX_PRESSURE_PLATE_TIMERS;i++) {
+        PressurePlateTimer *pt=&g_pressure_plate_timers[i];
         if (!pt->active) continue;
-        int id = flat_get_block(pt->x, pt->y, pt->z);
-        if (!block_is_pressure_plate(id)) { pt->active = 0; continue; }
-        if (player_over_pressure_plate_at(pt->x, pt->y, pt->z)) {
-            pt->ticks_left = 20;
-            if ((flat_get_meta(pt->x, pt->y, pt->z) & 1) == 0) {
-                flat_set_meta_raw(pt->x, pt->y, pt->z, 1);
-                pex_sound_play_at("random.click", (float)pt->x + 0.5f, (float)pt->y + 0.5f, (float)pt->z + 0.5f, 0.30f, 0.6f);
-                redstone_update_near(pt->x, pt->y, pt->z);
-                if (g_mp_connected) pex_net_send_block_action(PEX_BLOCK_PLACE, pt->x, pt->y, pt->z, 0, id);
-            }
-            continue;
-        }
-        if (--pt->ticks_left <= 0) {
-            if (flat_get_meta(pt->x, pt->y, pt->z) & 1) {
-                flat_set_meta_raw(pt->x, pt->y, pt->z, 0);
-                pex_sound_play_at("random.click", (float)pt->x + 0.5f, (float)pt->y + 0.5f, (float)pt->z + 0.5f, 0.30f, 0.5f);
-                redstone_update_near(pt->x, pt->y, pt->z);
-                if (g_mp_connected) pex_net_send_block_action(PEX_BLOCK_PLACE, pt->x, pt->y, pt->z, 0, id);
-            }
-            pt->active = 0;
+        if (!block_is_pressure_plate(flat_get_block(pt->x,pt->y,pt->z))) pt->active=0;
+        else pt->ticks_left--;
+    }
+    if (!g_player_dead) plate_contact(g_player_x,g_player_y-1.62f,g_player_z,.3f,1.8f,1,occupied);
+    for (int i=0;i<MAX_PASSIVE_MOBS;i++) {
+        PassiveMob *m=&g_passive_mobs[i];
+        if (m->active) plate_contact(m->x,m->y,m->z,m->width*.5f,m->height,1,occupied);
+    }
+    for (int i=0;i<MAX_DROP_ENTITIES;i++) {
+        FlatDroppedItem *d=&g_drops[i];
+        if (d->active) plate_contact(d->x,d->y-.125f,d->z,.125f,.25f,0,occupied);
+    }
+    for (int i=0;i<MAX_FALLING_BLOCK_ENTITIES;i++) {
+        FlatFallingBlock *f=&g_falling_blocks[i];
+        if (f->active) plate_contact(f->x,f->y-.49f,f->z,.49f,.98f,0,occupied);
+    }
+    for (int i=0;i<MAX_PROJECTILE_ENTITIES;i++) {
+        FlatProjectile *p=&g_projectiles[i];
+        if (!p->active) continue;
+        float half=p->type==FLAT_PROJECTILE_ARROW ? .25f : .125f;
+        plate_contact(p->x,p->y,p->z,half,2*half,0,occupied);
+    }
+    for (int i=0;i<MAX_XP_ORBS;i++) {
+        FlatXPOrb *o=&g_xp_orbs[i];
+        if (o->active) plate_contact(o->x,o->y-.25f,o->z,.25f,.5f,0,occupied);
+    }
+    for (int i=0;i<MAX_VEHICLE_ENTITIES;i++) {
+        FlatVehicle *v=&g_vehicles[i];
+        if (v->active) plate_contact(v->x,v->y-.35f,v->z,v->type==FLAT_VEHICLE_BOAT ? .75f : .49f,.7f,0,occupied);
+    }
+    for (int i=0;i<MAX_PRESSURE_PLATE_TIMERS;i++) {
+        PressurePlateTimer *pt=&g_pressure_plate_timers[i];
+        if (!pt->active || pt->ticks_left>0) continue;
+        if (occupied[i]) pt->ticks_left=20;
+        else {
+            pt->active=0;
+            plate_set_power(pt->x,pt->y,pt->z,0);
         }
     }
 }
@@ -8665,12 +8836,6 @@ static void pex_projectile_break_effect(float x, float y, float z, int potion_da
     }
 }
 
-static int pex_projectile_explosion_breaks_block_125(int id) {
-    if (id <= 0 || id == BLOCK_BEDROCK || id == BLOCK_END_PORTAL || id == BLOCK_END_PORTAL_FRAME) return 0;
-    if (block_is_liquid(id)) return 0;
-    return 1;
-}
-
 static void small_fireball_ignite(const FlatRayHit *hit) {
     int x,y,z;
     hit_adjacent_cell(hit,&x,&y,&z);
@@ -8682,60 +8847,10 @@ static void small_fireball_ignite(const FlatRayHit *hit) {
 }
 
 
-static void pex_local_explosion(const FlatProjectile *p, float explosion_size, PexDamageSource source) {
-    if (!p) return;
-    int reach = (int)ceilf(explosion_size + 1);
-    const float radius = explosion_size * 2.0f;
-    int cx = (int)floorf(p->x), cy = (int)floorf(p->y), cz = (int)floorf(p->z);
-    for (int y = cy - reach; y <= cy + reach; ++y) {
-        for (int z = cz - reach; z <= cz + reach; ++z) {
-            for (int x = cx - reach; x <= cx + reach; ++x) {
-                float dx = ((float)x + 0.5f) - p->x;
-                float dy = ((float)y + 0.5f) - p->y;
-                float dz = ((float)z + 0.5f) - p->z;
-                float d = sqrtf(dx * dx + dy * dy + dz * dz);
-                if (d > radius) continue;
-                int id = flat_get_block(x, y, z);
-                if (!pex_projectile_explosion_breaks_block_125(id)) continue;
-                if (pex_rand_float01() > 0.35f + d / (radius + 0.001f) * 0.45f) {
-                    if (id == BLOCK_TNT && prime_tnt(x,y,z,1)) continue;
-                    if (id==BLOCK_CHEST || id==BLOCK_DISPENSER) chest_drop_contents(x,y,z);
-                    spawn_block_destroy_particles(x, y, z, id);
-                    flat_set_block(x, y, z, 0);
-                    unsupported_block_neighbor_cleanup(x,y,z);
-                }
-            }
-        }
-    }
-
-
-    float pdx = g_player_x - p->x;
-    float pdy = (g_player_y - 0.9f) - p->y;
-    float pdz = g_player_z - p->z;
-    float pd = sqrtf(pdx * pdx + pdy * pdy + pdz * pdz);
-    if (!g_player_dead && pd <= radius) {
-        float impact = 1.0f - pd / radius;
-        int dmg = (int)((impact * impact + impact) * 0.5f * 8.0f * explosion_size + 1.0f);
-        if (dmg > 0) (void)player_attack_entity_from(source, dmg);
-    }
-    for (int i = 0; i < MAX_PASSIVE_MOBS; ++i) {
-        PassiveMob *m = &g_passive_mobs[i];
-        if (!m->active || m->death_time > 0) continue;
-        if (p->owner_type == 1 && i == p->owner_mob_index && m->type == p->owner_mob_type) continue;
-        float dx = m->x - p->x;
-        float dy = (m->y + m->height * 0.5f) - p->y;
-        float dz = m->z - p->z;
-        float d = sqrtf(dx * dx + dy * dy + dz * dz);
-        if (d > radius) continue;
-        float impact = 1.0f - d / radius;
-        int dmg = (int)((impact * impact + impact) * 0.5f * 8.0f * explosion_size + 1.0f);
-        if (dmg > 0) (void)pex_mob_attack_entity_from(m, source, dmg);
-    }
-    g_save_dirty = 1;
-}
+#include "explosion.c"
 
 static void pex_projectile_large_fireball_explode_125(const FlatProjectile *p) {
-    if (p) pex_local_explosion(p, 1.f, pex_damage_source_fireball(p));
+    if (p) pex_local_explosion(p,1.f,1,pex_damage_source_simple(PEX_DAMAGE_EXPLOSION));
 }
 
 static int pex_xp_orb_split_value(int value) {
@@ -8808,7 +8923,6 @@ static void pex_projectile_impact(FlatProjectile *p) {
             total -= v;
         }
     } else if (p->type == FLAT_PROJECTILE_LARGE_FIREBALL) {
-        pex_sound_play_at("random.explode",p->x,p->y,p->z,4.f,1.f);
         pex_projectile_large_fireball_explode_125(p);
     } else if (p->type == FLAT_PROJECTILE_ARROW) {
         pex_sound_play_at("random.bowhit", p->x, p->y, p->z, 1.0f, 1.2f / (pex_rand_float01() * 0.2f + 0.9f));
@@ -10079,7 +10193,8 @@ static void place_held_block(ItemStack *held, FlatRayHit hit, int target_id) {
         flat_set_meta_raw(hx,py,hz,dir | 8);
     }
     if (!g_mp_connected) flat_end_persistent_edit();
-    if (place_id == BLOCK_TNT || place_id == BLOCK_DISPENSER || place_id == BLOCK_REDSTONE_WIRE || place_id == BLOCK_STONE_BUTTON || place_id == BLOCK_LEVER ||
+    if (place_id==BLOCK_REDSTONE_REPEATER_OFF || place_id==BLOCK_REDSTONE_LAMP_OFF ||
+        place_id == BLOCK_TNT || place_id == BLOCK_DISPENSER || place_id == BLOCK_REDSTONE_WIRE || place_id == BLOCK_STONE_BUTTON || place_id == BLOCK_LEVER ||
         place_id == BLOCK_REDSTONE_TORCH_OFF || place_id == BLOCK_REDSTONE_TORCH_ON ||
         block_is_pressure_plate(place_id) || block_is_door_id(place_id)) {
         redstone_update_near(px, py, pz);
@@ -10152,8 +10267,7 @@ static void use_local_bed(int x, int y, int z) {
         remove_other_bed_half(x,y,z,flat_get_meta(x,y,z));
         flat_set_block(x,y,z,0);
         FlatProjectile blast = {.x=x+.5f,.y=y+.5f,.z=z+.5f};
-        pex_sound_play_at("random.explode",blast.x,blast.y,blast.z,4.f,1.f);
-        pex_local_explosion(&blast,5.f,pex_damage_source_simple(PEX_DAMAGE_EXPLOSION));
+        pex_local_explosion(&blast,5.f,1,pex_damage_source_simple(PEX_DAMAGE_EXPLOSION));
         return;
     }
     if (flat_skylight_subtracted() < 4) {
@@ -10270,6 +10384,16 @@ static void ingame_right_click_impl(int *clicked_block) {
         }
         if (block_is_door_id(target_id)) {
             door_toggle_at(hit.bx, hit.by, hit.bz);
+            return;
+        }
+        if (target_id==BLOCK_REDSTONE_REPEATER_OFF || target_id==BLOCK_REDSTONE_REPEATER_ON) {
+            if (g_mp_connected) pex_net_send_block_interact(hit.bx,hit.by,hit.bz,hit.face);
+            else {
+                flat_begin_persistent_edit();
+                flat_set_meta_raw(hit.bx,hit.by,hit.bz,(flat_get_meta(hit.bx,hit.by,hit.bz)+4)&15);
+                flat_end_persistent_edit();
+            }
+            restart_hand_swing();
             return;
         }
         if (target_id == BLOCK_STONE_BUTTON) {
@@ -10866,21 +10990,26 @@ static int falling_block_can_fall_through(int id) {
     return id == 0 || id == BLOCK_FIRE || block_is_liquid(id) || id == BLOCK_SNOW_LAYER;
 }
 
-static int falling_block_aabb_collides(float x, float y, float z) {
-    float minx = x - 0.49f, maxx = x + 0.49f;
-    float miny = y - 0.49f, maxy = y + 0.49f;
-    float minz = z - 0.49f, maxz = z + 0.49f;
-    int x0 = (int)floorf(minx), x1 = (int)floorf(maxx - 0.001f);
-    int y0 = (int)floorf(miny), y1 = (int)floorf(maxy - 0.001f);
-    int z0 = (int)floorf(minz), z1 = (int)floorf(maxz - 0.001f);
-    for (int y = y0; y <= y1; y++) {
-        for (int z = z0; z <= z1; z++) {
-            for (int x = x0; x <= x1; x++) {
-                if (flat_block_is_solid(flat_get_block(x, y, z))) return 1;
-            }
-        }
-    }
-    return 0;
+static int move_falling_block(FlatFallingBlock *fb) {
+    float dx=fb->mx,dy=fb->my,dz=fb->mz;
+    FlatAABB box={fb->x-.49f,fb->y-.49f,fb->z-.49f,fb->x+.49f,fb->y+.49f,fb->z+.49f};
+    FlatAABB sweep=box,boxes[128];
+    if (dx<0) sweep.minx+=dx; else sweep.maxx+=dx;
+    if (dy<0) sweep.miny+=dy; else sweep.maxy+=dy;
+    if (dz<0) sweep.minz+=dz; else sweep.maxz+=dz;
+    int n=flat_get_collision_boxes(&sweep,boxes,128);
+    for (int i=0;i<n;i++) dy=aabb_clip_y(&boxes[i],&box,dy);
+    aabb_offset(&box,0,dy,0);
+    for (int i=0;i<n;i++) dx=aabb_clip_x(&boxes[i],&box,dx);
+    aabb_offset(&box,dx,0,0);
+    for (int i=0;i<n;i++) dz=aabb_clip_z(&boxes[i],&box,dz);
+    fb->x+=dx; fb->y+=dy; fb->z+=dz;
+    int grounded=dy!=fb->my && fb->my<0;
+    if (dx!=fb->mx) fb->mx=0;
+    if (dy!=fb->my) fb->my=0;
+    if (dz!=fb->mz) fb->mz=0;
+    if (grounded) { fb->mx*=.7f; fb->mz*=.7f; }
+    return grounded;
 }
 
 static FlatFallingBlock *spawn_moving_block(int x, int y, int z, int block_id) {
@@ -10957,28 +11086,17 @@ static void update_falling_blocks(void) {
        placing sand/gravel or changing the block below it wakes gravity directly
        through flat_set_block()/flat_set_fluid(). */
     int active_count = 0;
-
+    unsigned char live[MAX_FALLING_BLOCK_ENTITIES];
+    for (int i=0;i<MAX_FALLING_BLOCK_ENTITIES;i++) live[i]=g_falling_blocks[i].active;
     for (int i = 0; i < MAX_FALLING_BLOCK_ENTITIES; i++) {
         FlatFallingBlock *fb = &g_falling_blocks[i];
-        if (!fb->active) continue;
+        if (!live[i] || !fb->active) continue;
         active_count++;
         fb->prev_x = fb->x;
         fb->prev_y = fb->y;
         fb->prev_z = fb->z;
         fb->my -= 0.04f;
-        fb->x += fb->mx;
-        fb->y += fb->my;
-        fb->z += fb->mz;
-        int on_ground = 0;
-        if (falling_block_aabb_collides(fb->x, fb->y, fb->z)) {
-            fb->x = fb->prev_x;
-            fb->y = fb->prev_y;
-            fb->z = fb->prev_z;
-            if (fb->my < 0.0f) on_ground = 1;
-            fb->mx *= 0.70f;
-            fb->my *= -0.50f;
-            fb->mz *= 0.70f;
-        }
+        int on_ground=move_falling_block(fb);
         fb->mx *= 0.98f;
         fb->my *= 0.98f;
         fb->mz *= 0.98f;
@@ -10989,9 +11107,7 @@ static void update_falling_blocks(void) {
                 blast.x=fb->x; blast.y=fb->y; blast.z=fb->z;
                 fb->active=0;
                 flat_begin_persistent_edit();
-                pex_sound_play_at("random.explode",blast.x,blast.y,blast.z,4.f,
-                                  .7f*(1.f+(pex_rand_float01()-pex_rand_float01())*.2f));
-                pex_local_explosion(&blast,4.f,pex_damage_source_simple(PEX_DAMAGE_EXPLOSION));
+                pex_local_explosion(&blast,4.f,0,pex_damage_source_simple(PEX_DAMAGE_EXPLOSION));
                 flat_end_persistent_edit();
             } else add_smoke_particle(fb->x,fb->y+.5f,fb->z,0,0,0,1);
         } else if (on_ground) {
@@ -11058,7 +11174,7 @@ static void reset_flat_player_spawn(void) {
 
 
 
-/* ---- Beta-accurate fluid simulation (mirrors BlockFluids/BlockFlowing) ---- */
+/* Local flowing and still liquids. */
 static const int FLUID_DX[4] = {-1, 1, 0, 0};
 static const int FLUID_DZ[4] = {0, 0, -1, 1};
 #if defined(PEX_PLATFORM_PSP)
@@ -11068,13 +11184,6 @@ enum { FLUID_VERTICAL_RADIUS = 18 };
 enum { FLUID_SIM_RADIUS = 16 };
 enum { FLUID_VERTICAL_RADIUS = FLAT_WORLD_HEIGHT };
 #endif
-enum { FLUID_TICK_MAX = (FLUID_SIM_RADIUS * 2 + 1) * (FLUID_SIM_RADIUS * 2 + 1) * ((FLUID_VERTICAL_RADIUS * 2) + 3) };
-
-typedef struct FluidTickCell {
-    int x, y, z;
-    unsigned char is_water;
-} FluidTickCell;
-
 static int fluid_same_family(int id, int is_water) {
     if (!block_is_liquid(id)) return 0;
     return block_is_water(id) ? is_water : !is_water;
@@ -11083,7 +11192,7 @@ static int fluid_same_family(int id, int is_water) {
 static int fluid_cell_replaceable(int id, int is_water) {
     if (id == 0) return 1;
     if (fluid_same_family(id, is_water)) return 0;
-    if (block_is_liquid(id)) return 0;
+    if (block_is_lava(id)) return 0;
     return !block_material_blocks_liquid(id);
 }
 
@@ -11136,13 +11245,15 @@ static int fluid_neighbor_min_level(int x, int y, int z, int is_water, int curre
 static void fluid_spread_to(int x, int y, int z, int is_water, int level) {
     if (!fluid_cell_replaceable(flat_get_block(x, y, z), is_water)) return;
     int old = flat_get_block(x, y, z);
-    if (old > 0 && !block_is_liquid(old)) {
-        if (is_water) {
-            int drop = block_drop_id(old);
-            if (drop > 0) spawn_item_stack((float)x + 0.5f, (float)y + 0.5f, (float)z + 0.5f, make_stack(drop, 1, 0), 1);
-        }
+    if (old) {
+        if (!is_water) fluid_fizz(x,y,z);
+        else if (old!=BLOCK_SNOW_LAYER) drop_harvest_at(x,y,z,old,flat_get_meta(x,y,z),NULL);
     }
-    flat_set_fluid(x, y, z, fluid_flow_id(is_water), level);
+    flat_set_fluid(x,y,z,fluid_flow_id(is_water),level);
+    wake_neighbor_liquids(x,y,z);
+    if (old==BLOCK_REDSTONE_WIRE || old==BLOCK_REDSTONE_TORCH_ON || old==BLOCK_STONE_BUTTON ||
+        old==BLOCK_LEVER || old==BLOCK_REDSTONE_REPEATER_ON || old==BLOCK_DETECTOR_RAIL)
+        redstone_update_near(x,y,z);
 }
 
 static void fluid_set_still_if_stable(int x, int y, int z, int is_water, int level) {
@@ -11293,19 +11404,6 @@ static void update_liquids(void) {
        read missing/air chunks. */
     if (stream_generation_near_player_pending(2)) return;
 
-#if defined(PEX_PLATFORM_PSP)
-    /* Real Beta terrain can contain many water/lava blocks.  A full 33x33x128
-       liquid scan is deadly on PSP, so tick less often and only near the player
-       vertically.  Fluid behavior is preserved locally; distant underground
-       liquids sleep until the player gets near them. */
-    int tick_water = (g_ingame_ticks % 10) == 0;
-    int tick_lava = (g_ingame_ticks % 60) == 0;
-#else
-    int tick_water = (g_ingame_ticks % 5) == 0;
-    int tick_lava = (g_ingame_ticks % (g_current_dimension == -1 ? 10 : 30)) == 0;
-#endif
-    if (!tick_water && !tick_lava) return;
-
     int range = active_world_sim_radius();
     if (range > FLUID_SIM_RADIUS) range = FLUID_SIM_RADIUS;
 
@@ -11332,39 +11430,33 @@ static void update_liquids(void) {
     int scan_y_min = FLAT_WORLD_Y_MIN + 1;
 #endif
 
-    static FluidTickCell fluid_ticks[FLUID_TICK_MAX];
-    int fluid_tick_count = 0;
-
-    for (int y = scan_y_max; y >= scan_y_min; y--) {
-        for (int z = min_z; z <= max_z; z++) {
-            for (int x = min_x; x <= max_x; x++) {
-                int id = flat_get_block(x, y, z);
-                /* Discover saved fires during the existing terrain pass. */
-                if (id == BLOCK_FIRE && tick_lava) fire_schedule(x,y,z);
-                if (!block_is_flowing_liquid(id)) continue;
-                int is_water = block_is_water(id);
-                if ((is_water && !tick_water) || (!is_water && !tick_lava)) continue;
-                if (fluid_tick_count < FLUID_TICK_MAX) {
-                    fluid_ticks[fluid_tick_count].x = x;
-                    fluid_ticks[fluid_tick_count].y = y;
-                    fluid_ticks[fluid_tick_count].z = z;
-                    fluid_ticks[fluid_tick_count].is_water = (unsigned char)is_water;
-                    fluid_tick_count++;
-                }
-            }
+    /* Spread terrain discovery over 30 ticks instead of scanning the entire
+       volume on the same frame as the lava and water updates. */
+    for (int y=scan_y_max-g_ingame_ticks%30;y>=scan_y_min;y-=30)
+        for (int z=min_z;z<=max_z;z++) for (int x=min_x;x<=max_x;x++) {
+            int id=flat_get_block(x,y,z);
+            if (id==BLOCK_FIRE) fire_schedule(x,y,z);
+            if (block_is_flowing_liquid(id)) fluid_schedule(x,y,z,id);
         }
-    }
 
+    FluidTickCell fluid_ticks[MAX_WORLD_SIM_CHANGES_PER_TICK];
+    int fluid_tick_count=fluid_ready(fluid_ticks,changes_left,min_x,max_x,scan_y_min,scan_y_max,min_z,max_z);
+    if (!fluid_tick_count) return;
+    flat_begin_persistent_edit();
     /* Finish all directions for each cell before checking the budget. A cell
        that becomes still here may never be scheduled again. */
-    for (int i = 0; i < fluid_tick_count && changes_left > 0; i++) {
+    for (int i = 0; i < fluid_tick_count; i++) {
         int x = fluid_ticks[i].x;
         int y = fluid_ticks[i].y;
         int z = fluid_ticks[i].z;
-        int is_water = fluid_ticks[i].is_water ? 1 : 0;
+        int is_water = fluid_ticks[i].id==BLOCK_WATER;
         int id = flat_get_block(x, y, z);
         if (!block_is_flowing_liquid(id) || !fluid_same_family(id, is_water)) continue;
 
+        if (changes_left<=0) {
+            fluid_schedule_at(x,y,z,id,g_ingame_ticks+1);
+            continue;
+        }
         int decay = (is_water || g_current_dimension == -1) ? 1 : 2;
 
         fluid_check_for_harden(x, y, z);
@@ -11396,7 +11488,10 @@ static void update_liquids(void) {
                 }
             }
 
-            if (new_level != level) {
+            /* Receding shallow lava usually holds its level for another tick. */
+            if (!is_water && level<8 && new_level>level && new_level<8 && rand()%4!=0) {
+                fluid_schedule(x,y,z,id);
+            } else if (new_level != level) {
                 if (new_level < 0) {
                     flat_set_block(x, y, z, 0);
                     moved = 1;
@@ -11423,7 +11518,7 @@ static void update_liquids(void) {
         int below = flat_get_block(x, y - 1, z);
         if (!is_water && block_is_water(below)) {
             flat_set_block(x, y - 1, z, BLOCK_STONE);
-            pex_sound_play_at("random.fizz", x + 0.5f, y, z + 0.5f, 0.5f, 1.6f);
+            fluid_fizz(x,y-1,z);
             changes_left--;
             continue;
         }
@@ -11450,6 +11545,7 @@ static void update_liquids(void) {
         }
     }
 
+    flat_end_persistent_edit();
     (void)moved;
 #endif
 

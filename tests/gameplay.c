@@ -1068,6 +1068,193 @@ static void test_lava_and_rain(void) {
     g_world_type=type;
 }
 
+static void test_circuit_fluid(void) {
+    static const int expected[]={62,6,34,2,10,14,2,2,18,2,50,2,2,2,2,2};
+    static const int faces[]={3,4,2,5};
+    flat_set_block_raw(8,130,8,BLOCK_REDSTONE_WIRE);
+    flat_set_meta_raw(8,130,8,15);
+    for (int mask=0;mask<16;mask++) {
+        for (int d=0;d<4;d++) flat_set_block_raw(8+circuit_dx[d],130,8+circuit_dz[d],
+                                                mask&(1<<d) ? BLOCK_REDSTONE_WIRE : 0);
+        int bits=wire_powers(8,130,8,8,129,8)<<1;
+        bits|=wire_powers(8,130,8,8,131,8);
+        for (int d=0;d<4;d++) bits|=wire_powers(8,130,8,8+circuit_dx[d],130,8+circuit_dz[d])<<faces[d];
+        assert(bits==expected[mask]);
+        if (mask==0 || mask==8 || mask==9) {
+            FlatDirectMeshBuilder mesh;
+            flat_direct_begin(&mesh);
+            emit_dust(8,130,8);
+            flat_direct_end();
+            assert(mesh.vcount==8);
+            uint64_t h=0;
+            for (unsigned i=0;i<mesh.vcount;i++) {
+                h=h*31+lroundf((mesh.v[i].x-8)*64);
+                h=h*31+lroundf((mesh.v[i].y-130)*64);
+                h=h*31+lroundf((mesh.v[i].z-8)*64);
+                h=h*31+lroundf(mesh.v[i].u*256);
+                h=h*31+lroundf(mesh.v[i].v*256);
+            }
+            assert(h==(mask==0 ? UINT64_C(0xc4531412f5c5bc80) : mask==8 ?
+                       UINT64_C(0xb70c5346e5140180) : UINT64_C(0x5fe4ac6fee2cf900)));
+            flat_direct_free_builder(&mesh);
+        }
+    }
+    flat_set_block_raw(8,130,8,0);
+    for (int d=0;d<4;d++) flat_set_block_raw(8+circuit_dx[d],130,8+circuit_dz[d],0);
+    /* Material and displacement results from the loaded 1.2.5 registry. */
+    const int wash[]={0,6,27,28,30,31,32,37,38,39,40,50,51,55,59,66,69,75,76,77,78,93,94,104,105,106,111,115};
+    for (int id=0;id<125;id++) {
+        int ok=0;
+        for (int i=0;i<(int)ARRAY_COUNT(wash);i++) if (wash[i]==id) ok=1;
+        assert(fluid_cell_replaceable(id,1)==ok);
+        assert(fluid_cell_replaceable(id,0)==(ok || id==8 || id==9));
+        assert(block_material_blocks_liquid(id)==(!ok && (id<8 || id>11)));
+    }
+    for (int dir=0;dir<4;dir++) for (int delay=2;delay<=8;delay+=2) {
+        int dx=circuit_dx[dir], dz=circuit_dz[dir];
+        int x=8+dx,z=8+dz;
+        flat_set_block_raw(8-dx,130,8-dz,BLOCK_LEVER);
+        flat_set_meta_raw(8-dx,130,8-dz,13);
+        flat_set_block_raw(8,130,8,BLOCK_REDSTONE_REPEATER_OFF);
+        flat_set_meta_raw(8,130,8,dir+2*(delay-2));
+        flat_set_block_raw(x,130,z,BLOCK_REDSTONE_LAMP_OFF);
+        redstone_update_near(8,130,8);
+        assert(g_circuit_count==1);
+        for (int i=1;i<delay;i++) update_circuits();
+        assert(flat_get_block(x,130,z)==BLOCK_REDSTONE_LAMP_OFF);
+        update_circuits();
+        assert(flat_get_block(x,130,z)==BLOCK_REDSTONE_LAMP_ON);
+        assert(!redstone_source_to(8,130,8,8+dz,130,8+dx));
+        flat_set_meta_raw(8-dx,130,8-dz,5);
+        redstone_update_near(8,130,8);
+        for (int i=0;i<delay+3;i++) update_circuits();
+        assert(flat_get_block(x,130,z)==BLOCK_REDSTONE_LAMP_ON);
+        update_circuits();
+        assert(flat_get_block(x,130,z)==BLOCK_REDSTONE_LAMP_OFF);
+        flat_set_block_raw(x,130,z,0);
+        flat_set_block_raw(8,130,8,0);
+        flat_set_block_raw(8-dx,130,8-dz,0);
+    }
+    flat_set_block_raw(8,129,8,BLOCK_STONE);
+    flat_set_block_raw(8,130,8,BLOCK_REDSTONE_TORCH_ON);
+    flat_set_meta_raw(8,130,8,5);
+    flat_set_block_raw(9,129,8,BLOCK_LEVER);
+    flat_set_meta_raw(9,129,8,9);
+    redstone_update_near(8,129,8);
+    update_circuits(); update_circuits();
+    assert(flat_get_block(8,130,8)==BLOCK_REDSTONE_TORCH_OFF);
+    flat_set_block_raw(9,129,8,0);
+    redstone_update_near(8,129,8);
+    update_circuits(); update_circuits();
+    assert(flat_get_block(8,130,8)==BLOCK_REDSTONE_TORCH_ON);
+    flat_set_block_raw(9,130,8,BLOCK_REDSTONE_WIRE);
+    flat_set_block_raw(10,130,8,BLOCK_REDSTONE_LAMP_OFF);
+    redstone_update_near(8,130,8);
+    assert(flat_get_block(10,130,8)==BLOCK_REDSTONE_LAMP_ON);
+    fluid_spread_to(9,130,8,1,1);
+    for (int i=0;i<4;i++) update_circuits();
+    assert(flat_get_block(10,130,8)==BLOCK_REDSTONE_LAMP_OFF);
+    flat_set_block_raw(9,130,8,BLOCK_TNT);
+    redstone_update_near(8,130,8);
+    assert(!flat_get_block(9,130,8) && g_falling_blocks[0].fuse==80);
+    memset(g_falling_blocks,0,sizeof(g_falling_blocks));
+    for (int x=8;x<=10;x++) flat_set_block_raw(x,130,8,0);
+    flat_set_block_raw(8,129,8,0);
+    flat_set_block_raw(9,130,8,BLOCK_TNT);
+    FlatProjectile p={.x=8.5f,.y=130.5f,.z=8.5f};
+    pex_local_explosion(&p,4,0,pex_damage_source_simple(PEX_DAMAGE_EXPLOSION));
+    assert(g_falling_blocks[0].active && g_falling_blocks[0].fuse>=10 && g_falling_blocks[0].fuse<30);
+    assert(!flat_get_block(9,130,8));
+    memset(g_falling_blocks,0,sizeof(g_falling_blocks));
+    int saved_tick=g_ingame_ticks;
+    torch_change_count=0;
+    for (int i=0;i<8;i++) {
+        g_ingame_ticks=4*i;
+        assert(torch_burned_out(8,130,8,1)==(i==7));
+    }
+    g_ingame_ticks=60;
+    assert(torch_burned_out(8,130,8,0) && !torch_burned_out(9,130,8,0));
+    g_ingame_ticks=61;
+    assert(!torch_burned_out(8,130,8,0));
+    torch_change_count=0;
+    g_ingame_ticks=saved_tick;
+
+    FlatDroppedItem old=g_drops[0];
+    g_drops[0]=(FlatDroppedItem){.active=1,.x=8.5f,.y=130.125f,.z=8.5f};
+    flat_set_block_raw(8,130,8,BLOCK_STONE_PRESSURE_PLATE);
+    update_buttons_and_plates();
+    assert(!flat_get_meta(8,130,8));
+    flat_set_block_raw(8,130,8,BLOCK_WOOD_PRESSURE_PLATE);
+    update_buttons_and_plates();
+    assert(flat_get_meta(8,130,8)==1);
+    for (int i=0;i<12;i++) update_buttons_and_plates();
+    g_drops[0]=old;
+    for (int i=0;i<7;i++) update_buttons_and_plates();
+    assert(flat_get_meta(8,130,8)==1);
+    update_buttons_and_plates();
+    assert(!flat_get_meta(8,130,8));
+    flat_set_block_raw(8,130,8,0);
+    puts("Blast, TNT, repeater, torch burnout, plates, lamp and liquid displacement checks passed");
+}
+
+static void test_blast(void) {
+    for (int a=-1;a<=1;a++) for (int b=-1;b<=1;b++) {
+        int cx=flat_local_chunk_x(a*16),cz=flat_local_chunk_z(b*16);
+        g_flat_world_chunk_generated[cz][cx]=1;
+        g_flat_chunk_world_cx[cz][cx]=a; g_flat_chunk_world_cz[cz][cx]=b;
+    }
+    for (int y=124;y<=144;y++) for (int x=-2;x<=18;x++) for (int z=-2;z<=18;z++)
+        flat_set_block_raw(x,y,z,y<133 ? BLOCK_STONE : y==133 ? BLOCK_DIRT : 0);
+    flat_set_block_raw(9,134,8,BLOCK_OBSIDIAN);
+    flat_set_block_raw(7,134,8,BLOCK_PLANKS);
+    BlastArea area;
+    JavaRandom rng;
+    const float sizes[]={1,3,4,5,6};
+    uint64_t digest=0;
+    for (int k=0;k<64;k++) {
+        jr_set_seed(&rng,k);
+        blast_trace(&area,8.5f,134.5f,8.5f,sizes[k%5],&rng);
+        uint64_t h=0;
+        for (int j=0;j<BLAST_N;j++) for (int i=0;i<BLAST_N;i++) for (int l=0;l<BLAST_N;l++)
+            h=h*31+area.hit[j][i][l];
+        digest=digest*31+h;
+    }
+    assert(digest==UINT64_C(0xbe6762e276f931a0));
+    for (int y=124;y<=144;y++) for (int x=-2;x<=18;x++) for (int z=-2;z<=18;z++)
+        flat_set_block_raw(x,y,z,0);
+    FlatProjectile p={.x=8.5f,.y=134.5f,.z=8.5f};
+    float mx=0,my=0,mz=0;
+    assert(blast_impact(&p,8,12.5f,134.5f,8.5f,134,.6f,1.8f,&mx,&my,&mz)==25);
+    assert(mx==.5f && my==0 && mz==0);
+    for (int y=134;y<=135;y++) flat_set_block_raw(10,y,8,BLOCK_STONE);
+    assert(blast_impact(&p,8,12.5f,134.5f,8.5f,134,.6f,1.8f,&mx,&my,&mz)==1 && mx==.5f);
+    flat_set_block_raw(8,134,8,BLOCK_STILL_WATER);
+    blast_trace(&area,8.5f,134.5f,8.5f,6,&rng);
+    assert(!area.hit[11][11][11]);
+    flat_set_block_raw(8,134,8,0);
+    for (int y=134;y<=135;y++) flat_set_block_raw(10,y,8,0);
+    FlatDroppedItem old=g_drops[0];
+    FlatXPOrb orb=g_xp_orbs[0];
+    g_drops[0]=(FlatDroppedItem){.active=1,.health=5,.x=9,.y=134.5f,.z=8};
+    g_xp_orbs[0]=(FlatXPOrb){.active=1,.health=5,.x=8,.y=134.5f,.z=9};
+    for (int x=3;x<=13;x++) for (int z=3;z<=13;z++) flat_set_block_raw(x,133,z,BLOCK_OBSIDIAN);
+    pex_local_explosion(&p,5,0,pex_damage_source_simple(PEX_DAMAGE_EXPLOSION));
+    assert(!g_drops[0].active && !g_xp_orbs[0].active);
+    g_drops[0]=old;
+    g_xp_orbs[0]=orb;
+    for (int x=3;x<=13;x++) for (int z=3;z<=13;z++) assert(!flat_get_block(x,134,z));
+    pex_local_explosion(&p,5,1,pex_damage_source_simple(PEX_DAMAGE_EXPLOSION));
+    int fires=0;
+    for (int x=3;x<=13;x++) for (int z=3;z<=13;z++) {
+        assert(flat_get_block(x,133,z)==BLOCK_OBSIDIAN);
+        fires+=flat_get_block(x,134,z)==BLOCK_FIRE;
+        flat_set_block_raw(x,134,z,0);
+        flat_set_block_raw(x,133,z,0);
+    }
+    assert(fires>0);
+    fire_reset();
+}
+
 static void test_fire(void) {
     fire_reset();
     for (int i=0;i<4096;i++) fire_schedule(i,130,-i);
@@ -1224,6 +1411,8 @@ static void test_block_placement(void) {
     FlatRayHit floor_hit = {.hit=1,.bx=8,.by=79,.bz=8,.face=1};
     test_neighbor_faces();
     test_chest_placement();
+    test_blast();
+    test_circuit_fluid();
     test_fire();
     test_block_audio(floor_hit);
     FlatRayHit wall_hit = {.hit=1,.bx=8,.by=80,.bz=9,.face=2};
@@ -1962,10 +2151,15 @@ int main(int argc, char **argv) {
     assert(flat_get_block(7, 60, 9) == BLOCK_STONE);
     assert(block_is_water(flat_get_block(4, 60, 12)) && flat_get_level(4, 60, 12) == 8);
 
+    /* Isolate the budget fixture from pending ticks in the pool above. */
+    fluid_reset();
     /* One evaporating cell leaves an odd budget for the falling sources. */
     flat_set_fluid(5, 85, 5, BLOCK_WATER, 7);
     for (int i = 0; i < 48; ++i)
         flat_set_fluid(1 + i % 12, 80, 1 + i / 12, BLOCK_WATER, 0);
+    g_ingame_ticks = 34;
+    update_liquids();
+    assert(flat_get_block(5,85,5)==BLOCK_WATER && !flat_get_block(1,79,1));
     g_ingame_ticks = 35;
     update_liquids();
     assert(flat_get_block(5, 85, 5) == 0);
@@ -1976,6 +2170,27 @@ int main(int argc, char **argv) {
             assert(block_is_water(flat_get_block(x, 79, z)));
     }
 
+    assert(!flat_get_block(12,79,4));
+    g_ingame_ticks=36;
+    update_liquids();
+    assert(block_is_water(flat_get_block(12,79,4)));
+
+    fluid_reset();
+    g_ingame_ticks=37;
+    flat_set_fluid(12,180,12,BLOCK_LAVA,0);
+    flat_set_fluid(3,180,12,BLOCK_WATER,0);
+    g_ingame_ticks=40;
+    update_liquids();
+    assert(!flat_get_block(3,179,12));
+    g_ingame_ticks=42;
+    update_liquids();
+    assert(block_is_water(flat_get_block(3,179,12)));
+    g_ingame_ticks=66;
+    update_liquids();
+    assert(!flat_get_block(12,179,12));
+    g_ingame_ticks=67;
+    update_liquids();
+    assert(block_is_lava(flat_get_block(12,179,12)));
     assert(item_is_placeable_block_id(BLOCK_MYCELIUM));
     assert(!item_is_placeable_block_id(BLOCK_END_PORTAL));
     assert(!item_is_placeable_block_id(ITEM_APPLE_RED));

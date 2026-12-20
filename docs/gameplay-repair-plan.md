@@ -172,4 +172,14 @@ The four liquid IDs matched Java for all 262,144 pairs of packed light samples i
 
 The placement suite checks Java 1.2.5 fire support over block IDs 0 through 124, light level 15, zero opacity, no collision or drop, and five floor and attached flame meshes. The mesh checks compare vertex order, positions rounded to 1/80 block and UVs rounded to atlas pixels. The two sets of 256 seeded updates cover a mixed-fuel fire and still lava. Their digests describe the tested arrangements only.
 
-Local interaction tests cover occupied and empty targets, tool wear, charge consumption, TNT priming, punching fire, contact damage, wetness, immunity, all nine dispenser slots and shots in four directions. The engine uses its own random streams and explosion model. Pending fire and dispenser delays and active primed TNT do not survive reload. Multiplayer authority stays with the server.
+Local interaction tests cover occupied and empty targets, tool wear, charge consumption, TNT priming, punching fire, contact damage, wetness, immunity, all nine dispenser slots and shots in four directions. Pending fire and dispenser delays do not survive reload. Multiplayer authority stays with the server.
+
+## Local explosions, circuits and liquid updates
+
+The blast test compares 64 seeded affected-block masks at strengths 1, 3, 4, 5 and 6 against Java 1.2.5. The combined digest is `be6762e276f931a0`. Separate tests cover exposure behind a wall, underwater resistance, chained TNT fuses, dropped items, XP orbs and fire above blast-resistant ground. Beds outside the Overworld and large fireballs can ignite exposed surfaces. The optional SIM1 save section stores active local TNT and remaining repeater, torch and lamp delays.
+
+Redstone tests cover all 16 flat dust connection masks, three wire meshes, four repeater directions and delays, lamp shutoff, torch burnout and pressure plate release. Stone plates detect living entities. Wooden plates also detect dropped items and other entities. Plates recheck continued contact every 20 ticks.
+
+Local water and lava updates are due 5 and 30 ticks after scheduling. A cell deferred by the per-tick change limit can run on the next tick. The tests cover staggered starts, displacement across 125 block IDs, water removing powered wire, falling flow and water meeting lava.
+
+These checks cover specific inputs. The engine uses independent random streams, selection geometry for blast exposure, bounded queues and a limited circuit update region. Exact particle and drop sequences, piston and rail behavior, and complex circuit ordering remain unverified. Liquid deadlines and torch burnout history are temporary. Multiplayer simulation remains server-controlled.

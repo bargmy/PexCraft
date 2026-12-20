@@ -117,10 +117,17 @@ int main(void) {
     g_notes[0] = (PexNote){7, 65, -8, 0, 24};
     g_note_count = 1;
     g_home_bed = (BedPosition){1, -22, 65, 33};
+    g_falling_blocks[3]=(FlatFallingBlock){.active=1,.block_id=BLOCK_TNT,.x=-3.5f,.y=64,.z=4,.my=.125f,.fuse=19};
+    circuit_schedule(2,65,3,BLOCK_REDSTONE_REPEATER_OFF,6);
     save_world_state_sync();
     g_note_count = 0;
     g_home_bed.valid = 0;
+    memset(g_falling_blocks,0,sizeof(g_falling_blocks));
+    g_circuit_count=0;
     assert(load_current_world_state());
+    assert(g_falling_blocks[0].active && g_falling_blocks[0].fuse==19 && g_falling_blocks[0].my==.125f);
+    assert(g_falling_blocks[0].prev_x==-3.5f && g_falling_blocks[0].block_id==BLOCK_TNT);
+    assert(g_circuit_count==1 && g_circuit_ticks[0].remaining==6);
     assert(g_home_bed.valid && g_home_bed.x == -22 && g_home_bed.y == 65 && g_home_bed.z == 33);
     assert(g_note_count == 1 && g_notes[0].x == 7 && g_notes[0].z == -8 && g_notes[0].pitch == 24);
     assert(g_player_potion_effects[1].duration == 1234);

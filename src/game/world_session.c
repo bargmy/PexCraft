@@ -450,6 +450,14 @@ static PexSaveSnapshot *pex_save_snapshot_metadata(int write_world_state) {
     ss->game_mode = g_game_mode;
     ss->dimension = g_current_dimension;
     ss->home_bed = g_home_bed;
+    if (write_world_state && !g_mp_connected) {
+        for (int i=0;i<MAX_FALLING_BLOCK_ENTITIES;i++) {
+            FlatFallingBlock *fb=&g_falling_blocks[i];
+            if (fb->active && fb->block_id==BLOCK_TNT) ss->tnt[ss->tnt_count++]=*fb;
+        }
+        ss->circuit_count=g_circuit_count;
+        memcpy(ss->circuits,g_circuit_ticks,g_circuit_count*sizeof(CircuitTick));
+    }
     ss->player_capabilities = g_player_capabilities;
     ss->player_fire_ticks = g_player_fire_ticks;
     ss->player_x = g_player_x;
@@ -949,6 +957,18 @@ static int save_snapshot_world_state(PexSaveSnapshot *ss) {
     if (ss->home_bed.valid) {
         fwrite("BED1", 1, 4, f);
         fwrite(&ss->home_bed, sizeof(BedPosition), 1, f);
+    }
+    if (ss->tnt_count || ss->circuit_count) {
+        fwrite("SIM1",1,4,f);
+        fwrite(&ss->tnt_count,sizeof(int),1,f);
+        for (int i=0;i<ss->tnt_count;i++) {
+            FlatFallingBlock *b=&ss->tnt[i];
+            float motion[]={b->x,b->y,b->z,b->mx,b->my,b->mz};
+            fwrite(motion,sizeof(float),6,f);
+            fwrite(&b->fuse,sizeof(int),1,f);
+        }
+        fwrite(&ss->circuit_count,sizeof(int),1,f);
+        fwrite(ss->circuits,sizeof(CircuitTick),ss->circuit_count,f);
     }
     int ok = fflush(f) == 0 && !ferror(f) && save_previous_level(path);
     if (!save_finish_file(f, tmp, path, ok)) return 0;
@@ -1542,10 +1562,40 @@ static int load_current_world_state(void) {
     }
     BedPosition home;
     g_home_bed.valid = 0;
-    if (have_tag && !memcmp(tag, "BED1", 4) && fread(&home,sizeof(home),1,f)==1 &&
-        home.valid == 1 && home.y >= 0 && home.y < FLAT_WORLD_HEIGHT &&
-        llabs((long long)home.x) <= 30000000 && llabs((long long)home.z) <= 30000000)
-        g_home_bed = home;
+    if (have_tag && !memcmp(tag,"BED1",4) && fread(&home,sizeof(home),1,f)==1) {
+        if (home.valid==1 && home.y>=0 && home.y<FLAT_WORLD_HEIGHT &&
+            llabs((long long)home.x)<=30000000 && llabs((long long)home.z)<=30000000)
+            g_home_bed=home;
+        have_tag=fread(tag,1,4,f)==4;
+    }
+    memset(g_falling_blocks,0,sizeof(g_falling_blocks));
+    g_circuit_count=0;
+    int count;
+    if (have_tag && !memcmp(tag,"SIM1",4) && fread(&count,sizeof(int),1,f)==1 &&
+        count>=0 && count<=65536) {
+        for (int i=0;i<count;i++) {
+            float v[6];
+            int fuse;
+            if (fread(v,sizeof(float),6,f)!=6 || fread(&fuse,sizeof(int),1,f)!=1) break;
+            if (i>=MAX_FALLING_BLOCK_ENTITIES || fuse<0 || fuse>80 ||
+                !(fabsf(v[0])<=30000000 && fabsf(v[1])<=4096 && fabsf(v[2])<=30000000 &&
+                  fabsf(v[3])<=64 && fabsf(v[4])<=64 && fabsf(v[5])<=64)) continue;
+            g_falling_blocks[i]=(FlatFallingBlock){.active=1,.net_id=i+1,.block_id=BLOCK_TNT,
+                .x=v[0],.y=v[1],.z=v[2],.prev_x=v[0],.prev_y=v[1],.prev_z=v[2],
+                .mx=v[3],.my=v[4],.mz=v[5],.fuse=fuse};
+        }
+        if (fread(&count,sizeof(int),1,f)==1 && count>=0 && count<=MAX_CIRCUIT_TICKS) {
+            for (int i=0;i<count;i++) {
+                CircuitTick t;
+                if (fread(&t,sizeof(t),1,f)!=1) break;
+                if (t.remaining>0 && t.remaining<=8 && t.y>=0 && t.y<FLAT_WORLD_HEIGHT &&
+                    llabs((long long)t.x)<=30000000 && llabs((long long)t.z)<=30000000 &&
+                    (t.id==BLOCK_REDSTONE_LAMP_ON || t.id==BLOCK_REDSTONE_TORCH_ON ||
+                     t.id==BLOCK_REDSTONE_TORCH_OFF || t.id==BLOCK_REDSTONE_REPEATER_ON ||
+                     t.id==BLOCK_REDSTONE_REPEATER_OFF)) g_circuit_ticks[g_circuit_count++]=t;
+            }
+        }
+    }
     g_passive_mobs_need_initial_spawn = (version < 16) ? 1 : 0;
     fclose(f);
 

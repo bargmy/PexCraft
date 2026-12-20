@@ -1152,6 +1152,7 @@ static void ingame_tick(void) {
         profile_add_time(PROF_WORLD_STREAM, prof_part);
         prof_part = profile_begin();
         update_fire();
+        update_circuits();
         update_dispensers();
         update_liquids();
         profile_add_time(PROF_LIQUIDS, prof_part);

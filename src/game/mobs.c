@@ -2430,57 +2430,12 @@ static int pex_mob_attack_entity_from(PassiveMob *m, PexDamageSource source, int
     return 1;
 }
 
-static int passive_explosion_breaks_block(int id) {
-    if (id <= 0 || id == BLOCK_BEDROCK || id == BLOCK_END_PORTAL || id == BLOCK_END_PORTAL_FRAME) return 0;
-    if (block_is_liquid(id)) return 0;
-    return 1;
-}
-
 static void passive_creeper_explode(PassiveMob *self) {
-    if (!self) return;
-    float radius = self->species.creeper_powered ? 6.0f : 3.0f;
-    int cx = (int)floorf(self->x), cy = (int)floorf(self->y + 0.5f), cz = (int)floorf(self->z);
-    for (int y = cy - 3; y <= cy + 3; ++y) {
-        for (int z = cz - 3; z <= cz + 3; ++z) {
-            for (int x = cx - 3; x <= cx + 3; ++x) {
-                float dx = ((float)x + 0.5f) - self->x;
-                float dy = ((float)y + 0.5f) - (self->y + 0.5f);
-                float dz = ((float)z + 0.5f) - self->z;
-                float d = sqrtf(dx * dx + dy * dy + dz * dz);
-                if (d > radius) continue;
-                int id = flat_get_block(x, y, z);
-                if (!passive_explosion_breaks_block(id)) continue;
-                if (pex_rand_float01() > 1.0f - d / (radius + 0.001f)) {
-                    spawn_block_destroy_particles(x, y, z, id);
-                    flat_set_block(x, y, z, 0);
-                }
-            }
-        }
-    }
-    for (int i = 0; i < MAX_PASSIVE_MOBS; ++i) {
-        PassiveMob *m = &g_passive_mobs[i];
-        if (!m->active || m->death_time > 0 || m == self) continue;
-        float dx = m->x - self->x;
-        float dy = (m->y + m->height * 0.5f) - (self->y + self->height * 0.5f);
-        float dz = m->z - self->z;
-        float dist = sqrtf(dx * dx + dy * dy + dz * dz);
-        if (dist > radius * 2.0f) continue;
-        int dmg = (int)((1.0f - dist / (radius * 2.0f)) * 49.0f + 1.0f);
-        PexDamageSource source = pex_damage_source_simple(PEX_DAMAGE_EXPLOSION);
-        pex_damage_source_set_true_mob(&source, self);
-        source.direct_kind = PEX_DAMAGE_ENTITY_MOB;
-        source.direct_mob_index = (int)(self - g_passive_mobs);
-        source.direct_mob_type = self->type;
-        source.direct_x = self->x;
-        source.direct_y = self->y;
-        source.direct_z = self->z;
-        (void)pex_mob_attack_entity_from(m, source, dmg);
-    }
-    for (int i = 0; i < 32; ++i) add_explode_particle(self->x, self->y + 0.6f, self->z,
-                                                     (pex_rand_float01() - 0.5f) * 0.5f,
-                                                     pex_rand_float01() * 0.35f,
-                                                     (pex_rand_float01() - 0.5f) * 0.5f);
-    g_save_dirty = 1;
+    FlatProjectile blast={.x=self->x,.y=self->y,.z=self->z,.owner_type=1,
+                          .owner_mob_index=(int)(self-g_passive_mobs)};
+    PexDamageSource source=pex_damage_source_simple(PEX_DAMAGE_EXPLOSION);
+    pex_damage_source_set_true_mob(&source,self);
+    pex_local_explosion(&blast,self->species.creeper_powered ? 6.f : 3.f,0,source);
 }
 
 static int passive_mob_find_nearest_target_mob(PassiveMob *self, int want_villager, int want_hostile, float range) {
@@ -4917,48 +4872,8 @@ static PexDragonCrystalRuntime125 *passive_dragon_nearest_crystal_125(PassiveMob
 }
 
 static void passive_dragon_crystal_explosion_damage_125(float x, float y, float z, PassiveMob *linked_dragon) {
-    const float radius = 6.0f;
-    int cx = (int)floorf(x), cy = (int)floorf(y), cz = (int)floorf(z);
-    for (int by = cy - 6; by <= cy + 6; ++by) {
-        for (int bz = cz - 6; bz <= cz + 6; ++bz) {
-            for (int bx = cx - 6; bx <= cx + 6; ++bx) {
-                float dx = ((float)bx + 0.5f) - x;
-                float dy = ((float)by + 0.5f) - y;
-                float dz = ((float)bz + 0.5f) - z;
-                float d = sqrtf(dx*dx + dy*dy + dz*dz);
-                if (d > radius) continue;
-                int id = flat_get_block(bx, by, bz);
-                if (!passive_explosion_breaks_block(id)) continue;
-                if (pex_rand_float01() < (1.0f - d / (radius + 0.001f))) {
-                    spawn_block_destroy_particles(bx, by, bz, id);
-                    flat_set_block(bx, by, bz, 0);
-                }
-            }
-        }
-    }
-    if (!g_player_dead && g_player_health > 0) {
-        float dx = g_player_x - x;
-        float dy = (g_player_y - 1.62f) - y;
-        float dz = g_player_z - z;
-        float d = sqrtf(dx*dx + dy*dy + dz*dz);
-        if (d <= radius * 2.0f) {
-            int dmg = (int)((1.0f - d / (radius * 2.0f)) * 85.0f + 1.0f);
-            if (dmg > 0) (void)player_attack_entity_from(pex_damage_source_simple(PEX_DAMAGE_EXPLOSION), dmg);
-        }
-    }
-    for (int i = 0; i < MAX_PASSIVE_MOBS; ++i) {
-        PassiveMob *m = &g_passive_mobs[i];
-        if (!m->active || m->death_time > 0) continue;
-        float dx = m->x - x;
-        float dy = (m->y + m->height * 0.5f) - y;
-        float dz = m->z - z;
-        float d = sqrtf(dx*dx + dy*dy + dz*dz);
-        if (d > radius * 2.0f) continue;
-        int dmg = (int)((1.0f - d / (radius * 2.0f)) * 85.0f + 1.0f);
-        if (dmg <= 0) continue;
-        PexDamageSource src = pex_damage_source_simple(PEX_DAMAGE_EXPLOSION);
-        (void)pex_mob_attack_entity_from(m, src, dmg);
-    }
+    FlatProjectile blast={.x=x,.y=y,.z=z};
+    pex_local_explosion(&blast,6.f,0,pex_damage_source_simple(PEX_DAMAGE_EXPLOSION));
     if (linked_dragon && linked_dragon->active && linked_dragon->death_time <= 0) {
         PexDamageSource src = pex_damage_source_simple(PEX_DAMAGE_EXPLOSION);
         (void)pex_mob_attack_entity_from(linked_dragon, src, 10);
@@ -4970,11 +4885,6 @@ static void passive_dragon_crystal_destroy_125(PexDragonCrystalRuntime125 *c, Pa
     c->health = 0;
     c->active = 0;
     if (flat_get_block(c->x, c->y, c->z) == BLOCK_FIRE) flat_set_block(c->x, c->y, c->z, 0);
-    pex_sound_play_at("random.explode", c->px, c->py, c->pz, 6.0f, 1.0f);
-    for (int i = 0; i < 32; ++i) add_splash_particle(c->px, c->py + 0.8f, c->pz,
-                                                     (pex_rand_float01() - 0.5f) * 0.9f,
-                                                     (pex_rand_float01() - 0.2f) * 0.9f,
-                                                     (pex_rand_float01() - 0.5f) * 0.9f);
     passive_dragon_crystal_explosion_damage_125(c->px, c->py, c->pz, linked_dragon);
     g_save_dirty = 1;
 }
@@ -7486,14 +7396,7 @@ static void passive_mob_tick_species_behavior(PassiveMob *m) {
         if (m->species.creeper_fuse<0) m->species.creeper_fuse=0;
         if (m->species.creeper_fuse>=30) {
             m->species.creeper_fuse=30;
-            float radius=m->species.creeper_powered?6.0f:3.0f;
-            float d2=passive_mob_player_distance2(m);
-            if (d2<(radius*2.0f)*(radius*2.0f)) {
-                int dmg=(int)((1.0f-sqrtf(d2)/(radius*2.0f))*49.0f+1.0f);
-                PexDamageSource src=pex_damage_source_simple(PEX_DAMAGE_EXPLOSION); pex_damage_source_set_true_mob(&src,m);
-                (void)player_attack_entity_from(src,dmg);
-            }
-            passive_creeper_explode(m); pex_sound_play_at("random.explode",m->x,m->y,m->z,4.0f,0.7f*(1.0f+(pex_rand_float01()-pex_rand_float01())*0.2f));
+            passive_creeper_explode(m);
             PexDamageSource self=pex_damage_source_simple(PEX_DAMAGE_EXPLOSION); pex_damage_source_set_true_mob(&self,m);
             passive_mob_start_death(m,&self);
         }
