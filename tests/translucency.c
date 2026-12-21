@@ -448,7 +448,10 @@ int main(void) {
         draw_vehicle_boat_model();
         float hull[32];
         glReadPixels(0,16,32,1,GL_DEPTH_COMPONENT,GL_FLOAT,hull);
-        assert(hull[2]==1.f && hull[5]<.5f && hull[16]>.5f && hull[16]<.7f);
+        /* The rim and inner floor are three model pixels above and
+           below center in the four-block orthographic depth range. */
+        assert(hull[2]==1.f && fabsf(hull[5]-(.5f-3.f/64))<.0001f);
+        assert(fabsf(hull[16]-(.5f+3.f/64))<.0001f);
         glLoadIdentity();
         glTranslatef(-8.5f,-130.5f,-8.5f);
         g_falling_blocks[0]=(FlatFallingBlock){.active=1,.block_id=BLOCK_SAND,.x=8.5f,.y=130.5f,.z=8.5f};

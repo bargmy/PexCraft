@@ -1122,9 +1122,9 @@ static int player_near_boat(void) {
 static void travel_boat_rider(float strafe,float forward,int water,int lava) {
     float a=g_player_yaw*(float)M_PI/180.f;
     float drag=water ? .8f : lava ? .5f : .91f;
-    float gain=.02f*drag/fmaxf(1.f,hypotf(strafe,forward));
-    g_player_motion_x=(strafe*cosf(a)-forward*sinf(a))*gain;
-    g_player_motion_z=(forward*cosf(a)+strafe*sinf(a))*gain;
+    float gain=.02f/fmaxf(1.f,hypotf(strafe,forward));
+    g_player_motion_x=(g_player_motion_x+(strafe*cosf(a)-forward*sinf(a))*gain)*drag;
+    g_player_motion_z=(g_player_motion_z+(forward*cosf(a)+strafe*sinf(a))*gain)*drag;
     g_player_motion_y=0;
     seat_boat_rider(g_ridden_boat);
     g_camera_yaw=g_camera_pitch=g_limb_swing_amount=0;
@@ -1270,6 +1270,8 @@ static void ingame_tick(void) {
     g_prev_render_arm_yaw = g_render_arm_yaw;
     g_prev_render_arm_pitch = g_render_arm_pitch;
 
+    /* nn.O clears last tick's rider motion before water acceleration. */
+    if (g_ridden_boat) g_player_motion_x=g_player_motion_y=g_player_motion_z=0;
     int wet=0;
     int in_water = flat_player_in_water();
     int in_lava = flat_player_in_lava();
@@ -1681,6 +1683,9 @@ static void ingame_tick(void) {
     g_camera_yaw += (target_yaw - g_camera_yaw) * 0.4f;
     g_camera_pitch += (target_pitch - g_camera_pitch) * 0.8f;
 finish_player_travel:
+    if (!g_mp_connected && !g_player_dead)
+        push_boats_after_travel(g_player_x,g_player_y-1.62f,g_player_z,.6f,1.8f,
+                                &g_player_motion_x,&g_player_motion_z,g_ridden_boat);
     /* Java 1.2.5 EntityPlayerSP.updateEntityActionState(): the first-person
        hand/item uses smoothed renderArmYaw/renderArmPitch, which lag half-way
        toward the real rotation and create the familiar item sway when looking

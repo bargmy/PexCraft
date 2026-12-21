@@ -3267,6 +3267,19 @@ static float frand01(void) {
     return (float)rand() / (float)RAND_MAX;
 }
 
+static void particle_initial_motion(DigParticle *p,float mx,float my,float mz) {
+    p->mx = mx + (frand01() * 2.0f - 1.0f) * 0.4f;
+    p->my = my + (frand01() * 2.0f - 1.0f) * 0.4f;
+    p->mz = mz + (frand01() * 2.0f - 1.0f) * 0.4f;
+
+    float mag = sqrtf(p->mx * p->mx + p->my * p->my + p->mz * p->mz);
+    if (mag < 0.0001f) mag = 0.0001f;
+    float speed = (frand01() + frand01() + 1.0f) * 0.15f;
+    p->mx = p->mx / mag * speed * 0.4f;
+    p->my = p->my / mag * speed * 0.4f + 0.1f;
+    p->mz = p->mz / mag * speed * 0.4f;
+}
+
 static void add_dig_particle(float x, float y, float z, float mx, float my, float mz,
                              int tile, int block_id, int tint_x, int tint_z,
                              float motion_scale, float size_scale) {
@@ -3279,16 +3292,7 @@ static void add_dig_particle(float x, float y, float z, float mx, float my, floa
     p->x = p->prev_x = x;
     p->y = p->prev_y = y;
     p->z = p->prev_z = z;
-    p->mx = mx + (frand01() * 2.0f - 1.0f) * 0.4f;
-    p->my = my + (frand01() * 2.0f - 1.0f) * 0.4f;
-    p->mz = mz + (frand01() * 2.0f - 1.0f) * 0.4f;
-
-    float mag = sqrtf(p->mx * p->mx + p->my * p->my + p->mz * p->mz);
-    if (mag < 0.0001f) mag = 0.0001f;
-    float speed = (frand01() + frand01() + 1.0f) * 0.15f;
-    p->mx = p->mx / mag * speed * 0.4f;
-    p->my = p->my / mag * speed * 0.4f + 0.1f;
-    p->mz = p->mz / mag * speed * 0.4f;
+    particle_initial_motion(p,mx,my,mz);
 
     /* EntityFX.func_407_b(0.2F) for hit particles. */
     p->mx *= motion_scale;
@@ -3384,9 +3388,11 @@ static void add_splash_particle(float x, float y, float z, float mx, float my, f
     p->z = p->prev_z = z;
     p->r = p->g = p->b = 1.0f;
     p->scale = (frand01() * 0.5f + 0.5f) * 2.0f;
-    p->mx = (frand01() * 2.0f - 1.0f) * 0.4f * 0.3f;
+    /* EntitySplashFX inherits normalized EntityFX scatter via EntityRainFX. */
+    particle_initial_motion(p,0,0,0);
+    p->mx *= .3f;
+    p->mz *= .3f;
     p->my = frand01() * 0.2f + 0.1f;
-    p->mz = (frand01() * 2.0f - 1.0f) * 0.4f * 0.3f;
     if (my == 0.0f && (mx != 0.0f || mz != 0.0f)) {
         p->mx = mx;
         p->my = my + 0.1f;
@@ -3685,7 +3691,23 @@ static void update_dig_particles(void) {
             continue;
         }
 
-        if (p->kind == PARTICLE_BUBBLE) {
+        if (p->kind == PARTICLE_SPLASH) {
+            int grounded=0;
+            p->my-=.04f;
+            /* RainFX changes its size fields after positioning. The live
+               EntityFX collision box stays .2 wide with a .1 offset. */
+            move_centered_body(NULL,&p->x,&p->y,&p->z,&p->mx,&p->my,&p->mz,.1f,.1f,&grounded);
+            p->mx*=.98f; p->my*=.98f; p->mz*=.98f;
+            if (grounded) {
+                if (frand01()<.5f) p->active=0;
+                p->mx*=.7f; p->mz*=.7f;
+            }
+            int x=(int)floorf(p->x),y=(int)floorf(p->y),z=(int)floorf(p->z);
+            int id=flat_get_block(x,y,z);
+            if ((block_is_liquid(id) || flat_block_is_solid(id)) &&
+                p->y<y+1.f-fluid_decay_height(flat_get_level(x,y,z))) p->active=0;
+            continue;
+        } else if (p->kind == PARTICLE_BUBBLE) {
             p->my += 0.002f;
             p->x += p->mx; p->y += p->my; p->z += p->mz;
             p->mx *= 0.85f; p->my *= 0.85f; p->mz *= 0.85f;
@@ -3722,11 +3744,10 @@ static void update_dig_particles(void) {
             p->x += p->mx; p->y += p->my; p->z += p->mz;
             p->mx *= 0.90f; p->my *= 0.90f; p->mz *= 0.90f;
         } else {
-            p->my -= (p->kind == PARTICLE_SPLASH ? 0.06f : 0.04f) * p->gravity;
+            p->my -= 0.04f * p->gravity;
             p->x += p->mx; p->y += p->my; p->z += p->mz;
             if (p->y < 0.02f) {
                 p->y = 0.02f;
-                if (p->kind == PARTICLE_SPLASH && frand01() < 0.5f) p->active = 0;
                 p->my = 0.0f; p->mx *= 0.7f; p->mz *= 0.7f;
             }
             p->mx *= 0.98f; p->my *= 0.98f; p->mz *= 0.98f;
@@ -4629,7 +4650,7 @@ static void draw_vehicles(float partial) {
         float y = v->prev_y + (v->y - v->prev_y) * partial;
         float z = v->prev_z + (v->z - v->prev_z) * partial;
         float yaw = lerp_angle(v->prev_yaw, v->yaw, partial);
-        draw_java_entity_shadow(x, y, z, v->type == FLAT_VEHICLE_BOAT ? 0.70f : 0.55f, 1.0f);
+        draw_java_entity_shadow(x, y, z, v->type == FLAT_VEHICLE_BOAT ? 0.50f : 0.55f, 1.0f);
         glBindTexture(GL_TEXTURE_2D, tex_terrain.id);
         glPushMatrix();
         glTranslatef(x, y, z);

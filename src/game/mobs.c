@@ -7796,6 +7796,8 @@ static void passive_mob_tick_living(PassiveMob *m) {
     passive_mob_tick_species_behavior(m);
     if (m->riding_entity_id <= 0) passive_mob_apply_physics(m, forward, in_liquid);
     else { m->fall_distance = 0.0f; m->has_path_target = 0; passive_path_clear(m); forward = 0.0f; }
+    if (m->active && !m->death_time)
+        push_boats_after_travel(m->x,m->y,m->z,m->width,m->height,&m->mx,&m->mz,NULL);
     passive_mob_tick_animation(m, forward, in_liquid);
     passive_mob_check_bounds(m);
 }

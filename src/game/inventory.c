@@ -10126,19 +10126,24 @@ static void push_from_boat(FlatVehicle *v,float x,float z,float range,float *mx,
     *mx+=dx*force; *mz+=dz*force;
 }
 
+/* EntityLiving queries its expanded box after travel and drag. Only
+   other boats are pushed by the hull's own update. */
+static void push_boats_after_travel(float x,float feet,float z,float width,float height,
+                                    float *mx,float *mz,const FlatVehicle *mount) {
+    for (int i=0;i<MAX_VEHICLE_ENTITIES;++i) {
+        FlatVehicle *v=&g_vehicles[i];
+        if (!v->active || v==mount || v->type!=FLAT_VEHICLE_BOAT) continue;
+        if (feet<v->y+.3f && feet+height>v->y-.3f)
+            push_from_boat(v,x,z,.95f+width*.5f,mx,mz);
+    }
+}
+
 static void boat_contacts(FlatVehicle *v) {
     for (int i=0;i<MAX_VEHICLE_ENTITIES;++i) {
         FlatVehicle *other=&g_vehicles[i];
         if (!other->active || other==v || other->type!=FLAT_VEHICLE_BOAT) continue;
         if (fabsf(other->y-v->y)<.6f)
             push_from_boat(v,other->x,other->z,1.7f,&other->mx,&other->mz);
-    }
-    if (v!=g_ridden_boat && !g_player_dead && g_player_y-1.62f<v->y+.3f && g_player_y+.18f>v->y-.3f)
-        push_from_boat(v,g_player_x,g_player_z,1.25f,&g_player_motion_x,&g_player_motion_z);
-    for (int i=0;i<MAX_PASSIVE_MOBS;++i) {
-        PassiveMob *m=&g_passive_mobs[i];
-        if (!m->active || m->death_time || m->y>=v->y+.3f || m->y+m->height<=v->y-.3f) continue;
-        push_from_boat(v,m->x,m->z,.95f+m->width*.5f,&m->mx,&m->mz);
     }
     for (int i=0;i<4;++i) {
         int x=(int)floorf(v->x+((i&1) ? .4f : -.4f)), y=(int)floorf(v->y);
@@ -10202,14 +10207,18 @@ static void move_boat(FlatVehicle *v) {
     float old_x=v->x, old_z=v->z;
     int wall=move_centered_body(v,&v->x,&v->y,&v->z,&v->mx,&v->my,&v->mz,.75f,.30f,&v->on_ground);
     if (wall && speed>.2f) { damage_vehicle(v,5); return; }
+    /* Subtracting rounded world coordinates makes yaw jitter far
+       from spawn. Only a clipped axis needs the actual partial step. */
+    float dx=wall ? old_x-v->x : -v->mx;
+    float dz=wall ? old_z-v->z : -v->mz;
     v->mx*=.99f; v->my*=.95f; v->mz*=.99f;
-    float dx=old_x-v->x, dz=old_z-v->z;
     if (dx*dx+dz*dz>.001f) {
         float turn=atan2f(dz,dx)*57.2957795f-v->yaw;
         while (turn>=180.f) turn-=360.f;
         while (turn< -180.f) turn+=360.f;
         v->yaw+=fmaxf(-20.f,fminf(20.f,turn));
     }
+    v->yaw=fmodf(v->yaw,360.f);
     boat_contacts(v);
     if (dx || dz || v->y!=v->prev_y) g_save_dirty=1;
 }

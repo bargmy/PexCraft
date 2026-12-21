@@ -1913,6 +1913,36 @@ static void test_boat_riding(void) {
     assert(v->z>40 && fabsf(v->yaw+90)<.001f);
     assert(fabsf(g_player_x-v->x)<.00001f && fabsf(g_player_z-v->z+.4f)<.00001f);
     printf("200 ticks holding W, travel %.3f, camera yaw %.2f, hull yaw %.2f\n",v->z-8.5f,g_player_yaw,v->yaw);
+    /* Turn while planing. The previous rider input is consumed first.
+       Opposite input brakes one axis without erasing sideways momentum. */
+    int old_back=g_opts.keys[2], old_sneak=g_opts.keys[5];
+    g_opts.keys[2]='S';
+    g_opts.keys[5]=16;
+    g_player_yaw=90;
+    for (int i=0;i<34;++i) {
+        float mx=v->mx,mz=v->mz, yaw=v->yaw;
+        float expected_x=(mx+.2f*g_player_motion_x)*.99f;
+        float expected_z=(mz+.2f*g_player_motion_z)*.99f;
+        if (i==16) g_gamepad_vk_state['W']=0;
+        if (i==20) g_gamepad_vk_state['S']=1;
+        ingame_tick();
+        assert(fabsf(v->mx-expected_x)<.00001f && fabsf(v->mz-expected_z)<.00001f);
+        assert(g_player_yaw==90 && fabsf(v->yaw-yaw)<=20.001f);
+        assert(fabsf(hypotf(g_player_x-v->x,g_player_z-v->z)-.4f)<.00001f);
+        assert(v->mz>0 && (i==0 ? v->mz>mz : v->mz<mz));
+        if (i>0 && i<=16) assert(v->mx<mx);
+        if (i>16) assert(v->mx>mx);
+        if (i>=17 && i<20) assert(fabsf(v->mx-mx*.99f)<.00001f);
+        if (i>20) assert(v->mx>mx*.99f+.003f);
+    }
+    /* Installed 1.2.5 ep, forced rider input on a flat lake, tick 234. */
+    assert(fabsf(v->x-7.644071f)<.0001f && fabsf(v->z-51.922536f)<.0001f);
+    assert(fabsf(v->yaw+89.748009f)<.001f);
+    assert(fabsf(v->mx+.0008487f)<.00001f && fabsf(v->mz-.1929751f)<.00001f);
+    g_gamepad_vk_state['S']=0;
+    g_opts.keys[2]=old_back; g_opts.keys[5]=old_sneak;
+    g_gamepad_vk_state['W']=1;
+    v->x=8.5f; v->mx=g_player_motion_x=0;
     for (int x=7;x<11;++x) for (int z=12;z<60;++z) flat_set_block_raw(x,140,z,0);
     for (int chunk=1;chunk<=3;++chunk)
         g_flat_world_chunk_generated[flat_local_chunk_z(chunk*16)][flat_local_chunk_x(8)]=0;
@@ -1935,12 +1965,40 @@ static void test_boat_riding(void) {
     assert(player_near_boat());
     ingame_right_click();
     assert(g_ridden_boat==v);
+    /* Ambient flow contributes once even with both controls released. */
+    g_player_motion_x=.25f;
+    v->mx=v->mz=0;
+    v->yaw=0; v->x=8.1f; v->z=8.5f; v->y=141.12f;
+    seat_boat_rider(v);
+    flat_set_fluid(9,140,8,BLOCK_STILL_WATER,3);
+    ingame_tick();
+    assert(fabsf(g_player_motion_x-.014f*.8f)<.00001f);
+    flat_set_fluid(9,140,8,BLOCK_STILL_WATER,0);
     int particles=g_next_dig_particle;
     int water_particles=g_opts.sf_water_particles;
     g_opts.sf_water_particles=1;
     v->mx=.25f; v->mz=0;
     update_vehicles();
-    assert(g_next_dig_particle>particles && v->active);
+    assert(g_next_dig_particle-particles==16 && v->active);
+    for (int i=particles;i<g_next_dig_particle;++i) {
+        DigParticle *p=&g_dig_particles[i%MAX_DIG_PARTICLES];
+        assert(p->kind==PARTICLE_SPLASH && p->tile>=20 && p->tile<=23);
+        assert(hypotf(p->mx,p->mz)<=.05401f);
+    }
+    add_splash_particle(8.5f,141.5f,8.5f,.2f,0,0);
+    DigParticle *drop=&g_dig_particles[(g_next_dig_particle-1)%MAX_DIG_PARTICLES];
+    update_dig_particles();
+    assert(drop->active && fabsf(drop->y-141.56f)<.00002f && fabsf(drop->my-.0588f)<.00001f);
+    drop->x=8.5f; drop->y=140.95f; drop->my=-.04f;
+    update_dig_particles();
+    assert(!drop->active); /* submerged at this lake's surface */
+    flat_set_block_raw(5,140,8,BLOCK_STONE);
+    add_splash_particle(5.5f,141.12f,8.5f,0,0,0);
+    drop=&g_dig_particles[(g_next_dig_particle-1)%MAX_DIG_PARTICLES];
+    drop->my=-.05f;
+    update_dig_particles();
+    assert(fabsf(drop->y-141.1f)<.00002f && drop->my==0);
+    flat_set_block_raw(5,140,8,0);
     g_opts.sf_water_particles=water_particles;
     flat_set_block_raw(9,141,8,BLOCK_STONE);
     v->x=8.24f; v->y=141.12f; v->mx=.25f;
@@ -1953,6 +2011,30 @@ static void test_boat_riding(void) {
     flat_set_block_raw(8,141,8,BLOCK_SNOW_LAYER);
     boat_contacts(v);
     assert(v->mx<0 && g_vehicles[1].mx>0 && !flat_get_block(8,141,8));
+    g_vehicles[1].active=0;
+    v->mx=0;
+    g_player_x=7.20f; g_player_y=142.62f; g_player_z=8.5f;
+    g_player_motion_x=.3f; g_player_motion_y=g_player_motion_z=0;
+    g_player_pitch=0;
+    ingame_tick();
+    assert(fabsf(g_player_x-7.45f)<.0001f);
+    assert(fabsf(v->mx-.05f)<.00001f && fabsf(g_player_motion_x+.05f)<.00001f);
+    g_player_y=146;
+    PassiveMob cow={0};
+    passive_mob_init(&cow,PASSIVE_MOB_COW,9.95f,141,8.5f);
+    cow.mx=-.3f;
+    passive_mob_tick_living(&cow);
+    assert(fabsf(cow.x-9.7f)<.0001f && fabsf(cow.mx-.05f)<.00001f);
+    assert(fabsf(v->mx)<.00001f);
+    cow.y=142;
+    passive_mob_tick_living(&cow);
+    assert(fabsf(v->mx)<.00001f);
+    /* A low-speed glancing blow clips only the blocked component. */
+    flat_set_block_raw(9,141,8,BLOCK_STONE);
+    v->x=8.24f; v->mx=.16f; v->mz=.10f;
+    update_vehicles();
+    assert(v->active && v->x==8.25f && v->mx==0 && fabsf(v->mz-.099f)<.00001f);
+    flat_set_block_raw(9,141,8,0);
     memset(g_vehicles,0,sizeof(g_vehicles));
     for (int x=7;x<11;++x) for (int z=7;z<12;++z) flat_set_block_raw(x,140,z,0);
     assert(spawn_flat_vehicle(FLAT_VEHICLE_BOAT,8.5f,141.5f,8.5f,0));
