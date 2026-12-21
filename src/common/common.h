@@ -1204,6 +1204,7 @@ typedef struct PassiveMob {
     int potion_duration[32];
     int potion_amplifier[32];
 
+    float slime_strafe, slime_forward;
     PexMobSpeciesState species;
     PexMobSenses senses;
     PexMobNavigationState navigation;
@@ -2141,6 +2142,7 @@ typedef struct FlatVehicle {
     float yaw, prev_yaw;
     int age;
     int on_ground;
+    int hit_ticks, hit_direction;
     int damage_taken; /* transient impact damage, decays each tick */
 } FlatVehicle;
 
@@ -3075,7 +3077,7 @@ static Texture tex_mob_snowman, tex_mob_ocelot, tex_mob_cat_black, tex_mob_cat_r
 static Texture tex_mob_villager_golem, tex_mob_villager, tex_mob_villager_farmer, tex_mob_villager_librarian, tex_mob_villager_priest, tex_mob_villager_smith, tex_mob_villager_butcher;
 static Texture tex_chest_entity, tex_large_chest_entity, tex_clouds, tex_rain_local, tex_snow_local, tex_end_sky, tex_end_crystal;
 static Texture tex_sun, tex_moon, tex_moon_phases;
-static Texture tex_water_overlay, tex_shadow, tex_xporb, tex_arrows;
+static Texture tex_water_overlay, tex_shadow, tex_xporb, tex_arrows, tex_boat;
 static Texture tex_grasscolor, tex_foliagecolor, tex_watercolor;
 static Texture tex_pinecolor, tex_birchcolor, tex_swampgrasscolor, tex_swampfoliagecolor;
 static int stivufine_lilypad_color = -1;
@@ -3373,7 +3375,7 @@ static void update_held_map_item_tick(void);
 static void update_projectiles(void);
 static void update_xp_orbs(void);
 static float block_slipperiness_for_item(int id);
-static int flat_entity_handle_water_025(float x, float y, float z, float *mx, float *my, float *mz);
+static int entity_water_box(float min_x, float min_y, float min_z, float max_x, float max_y, float max_z, float *mx, float *my, float *mz);
 static PexDamageSource pex_damage_source_simple(PexDamageType type);
 static PexDamageSource pex_damage_source_mob(PassiveMob *mob);
 static PexDamageSource pex_damage_source_player(void);

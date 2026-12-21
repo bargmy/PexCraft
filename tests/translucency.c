@@ -439,6 +439,37 @@ int main(void) {
         glLoadIdentity();
         glOrtho(-1,1,-1,1,-2,2);
         glMatrixMode(GL_MODELVIEW);
+        g_current_dimension=0;
+        assert(try_release_texture(&tex_boat,"item/boat.png",0));
+        glLoadIdentity();
+        glRotatef(90,1,0,0);
+        glBindTexture(GL_TEXTURE_2D,tex_boat.id);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        draw_vehicle_boat_model();
+        float hull[32];
+        glReadPixels(0,16,32,1,GL_DEPTH_COMPONENT,GL_FLOAT,hull);
+        assert(hull[2]==1.f && hull[5]<.5f && hull[16]>.5f && hull[16]<.7f);
+        glLoadIdentity();
+        glTranslatef(-8.5f,-130.5f,-8.5f);
+        g_falling_blocks[0]=(FlatFallingBlock){.active=1,.block_id=BLOCK_SAND,.x=8.5f,.y=130.5f,.z=8.5f};
+        g_dig_particles[0]=(DigParticle){.active=1,.kind=PARTICLE_DIG,.tile=18,.scale=4,
+            .x=8.5f,.y=130.5f,.z=8.5f,.r=.6f,.g=.6f,.b=.6f};
+        for (int debris=0;debris<=1;++debris) {
+            unsigned char rgb[2][4];
+            for (int night=0;night<=1;++night) {
+                g_world_time=night ? 18000 : 6000;
+                glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+                if (debris) draw_dig_particles(1);
+                else draw_falling_blocks(1);
+                glReadPixels(16,16,1,1,GL_RGBA,GL_UNSIGNED_BYTE,rgb[night]);
+            }
+            fprintf(stderr,"%s red channel, day %d night %d\n",debris ? "Debris" : "Sand",rgb[0][0],rgb[1][0]);
+            assert(rgb[0][0]>rgb[1][0] && rgb[1][0]>0);
+        }
+        g_world_time=old_time;
+        g_falling_blocks[0]=(FlatFallingBlock){0};
+        g_dig_particles[0]=(DigParticle){0};
+        puts("Boat hull and day/night lighting for falling sand and debris passed");
         for (int south=0; south<=1; ++south) {
             chest_clear_all_tiles();
             flat_set_block(4,64,4,BLOCK_CHEST);

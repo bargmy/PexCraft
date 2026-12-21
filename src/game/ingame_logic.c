@@ -866,10 +866,10 @@ static void java47_player_move_entity(float move_x, float move_y, float move_z,
 
 /* acq.a_ checks the post-drag horizontal offset and the pre-move
    height. nn.e rejects both solid collisions and any liquid cell. */
-static void finish_water_travel(double start_feet) {
-    g_player_motion_x *= .8f;
-    g_player_motion_y = g_player_motion_y * .8f - .02f;
-    g_player_motion_z *= .8f;
+static void finish_fluid_travel(double start_feet, float drag) {
+    g_player_motion_x *= drag;
+    g_player_motion_y = g_player_motion_y * drag - .02f;
+    g_player_motion_z *= drag;
     if (!g_player_collided_horiz) return;
     Java47AABB box = java47_player_box();
     java47_aabb_offset(&box, g_player_motion_x,
@@ -1386,7 +1386,7 @@ static void ingame_tick(void) {
     if (!normal_jump) g_jump_ticks = 0;
     else if (g_jump_ticks > 0) --g_jump_ticks;
 
-    int swimming = in_water && !g_creative_flying;
+    int swimming = (in_water || in_lava) && !g_creative_flying;
 
     int suff_block = g_mp_connected ? 0 : flat_player_suffocation_block();
     if (suff_block) {
@@ -1593,12 +1593,8 @@ static void ingame_tick(void) {
         g_player_motion_y *= 0.60f;
         g_player_motion_x *= 0.91f;
         g_player_motion_z *= 0.91f;
-    } else if (in_water) {
-        finish_water_travel(start_feet);
-    } else if (in_lava) {
-        g_player_motion_x *= 0.50f;
-        g_player_motion_y = g_player_motion_y * 0.50f - 0.02f;
-        g_player_motion_z *= 0.50f;
+    } else if (in_water || in_lava) {
+        finish_fluid_travel(start_feet, in_water ? .8f : .5f);
     } else {
         g_player_motion_y *= 0.98f;
         g_player_motion_x *= ground_drag;

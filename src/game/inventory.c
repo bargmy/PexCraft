@@ -9302,6 +9302,8 @@ static FlatVehicle *pick_physical_entity(float x,float y,float z,float dx,float 
 static void damage_vehicle(FlatVehicle *v,int damage) {
     if (!v || !v->active || damage<=0) return;
     if (damage<=4) {
+        v->hit_direction = v->hit_direction < 0 ? 1 : -1;
+        v->hit_ticks = 10;
         v->damage_taken += 10*damage;
         if (v->damage_taken<=40) return;
     }
@@ -9486,6 +9488,11 @@ static void update_projectiles(void) {
            tick; never let 1.2.5 local impact/damage logic delete or explode
            them before the server sends Destroy Entities. */
         if (g_mp_connected && p->owner_type == 2) continue;
+        /* Base entity water contact is sampled before the flight step. */
+        float radius = projectile_half_width(p->type);
+        float extent = radius-.001f;
+        int in_water = entity_water_box(p->x-extent,p->y+.401f,p->z-extent,
+            p->x+extent,p->y+2.f*radius-.401f,p->z+extent,&p->mx,&p->my,&p->mz);
         if(p->type==FLAT_PROJECTILE_ARROW){
             if(p->arrow_shake>0)--p->arrow_shake;
             if(p->in_ground){
@@ -9588,7 +9595,6 @@ static void update_projectiles(void) {
         p->x = nx; p->y = ny; p->z = nz;
         pex_projectile_update_rotation_125(p);
         int cell = flat_get_block((int)floorf(p->x), (int)floorf(p->y), (int)floorf(p->z));
-        int in_water = block_is_water(cell);
         if (p->type == FLAT_PROJECTILE_ARROW) {
             if (in_water) p->fire_ticks = 0;
             else if (cell == BLOCK_FIRE && p->fire_ticks < 100) p->fire_ticks = 100;
@@ -9618,9 +9624,11 @@ static void update_projectiles(void) {
     }
 }
 
-static void xp_orb_move_entity(FlatXPOrb *o, float dx, float dy, float dz) {
-    FlatAABB box = {o->x - 0.25f, o->y - 0.25f, o->z - 0.25f,
-                    o->x + 0.25f, o->y + 0.25f, o->z + 0.25f};
+/* Centered bodies without a living entity's step-up retry. */
+static int move_centered_body(float *x, float *y, float *z, float *mx, float *my, float *mz,
+                              float w, float h, int *grounded) {
+    float dx=*mx, dy=*my, dz=*mz;
+    FlatAABB box = {*x-w,*y-h,*z-w,*x+w,*y+h,*z+w};
     FlatAABB sweep = box;
     if (dx < 0) sweep.minx += dx; else sweep.maxx += dx;
     if (dy < 0) sweep.miny += dy; else sweep.maxy += dy;
@@ -9634,9 +9642,12 @@ static void xp_orb_move_entity(FlatXPOrb *o, float dx, float dy, float dz) {
     aabb_offset(&box,dx,0,0);
     for (int i=0;i<n;++i) dz=aabb_clip_z(&boxes[i],&box,dz);
     aabb_offset(&box,0,0,dz);
-    o->x=(box.minx+box.maxx)*0.5f; o->y=(box.miny+box.maxy)*0.5f; o->z=(box.minz+box.maxz)*0.5f;
-    o->on_ground=(ody!=dy && ody<0.0f);
-    if (odx!=dx) o->mx=0.0f; if (ody!=dy) o->my=0.0f; if (odz!=dz) o->mz=0.0f;
+    *x+=dx; *y+=dy; *z+=dz;
+    *grounded = ody!=dy && ody<0;
+    if (odx!=dx) *mx=0;
+    if (ody!=dy) *my=0;
+    if (odz!=dz) *mz=0;
+    return odx!=dx || odz!=dz;
 }
 
 static void update_xp_orbs(void) {
@@ -9646,7 +9657,7 @@ static void update_xp_orbs(void) {
         if (!o->active) continue;
         if (o->pickup_delay > 0) --o->pickup_delay;
         o->prev_x=o->x; o->prev_y=o->y; o->prev_z=o->z;
-        (void)flat_entity_handle_water_025(o->x, o->y, o->z, &o->mx, &o->my, &o->mz);
+        (void)entity_water_box(o->x-.25f,o->y-.25f,o->z-.25f,o->x+.25f,o->y+.25f,o->z+.25f, &o->mx, &o->my, &o->mz);
         o->my -= 0.03f;
         int fluid = flat_get_block((int)floorf(o->x),(int)floorf(o->y),(int)floorf(o->z));
         if (fluid == BLOCK_LAVA || fluid == BLOCK_STILL_LAVA) {
@@ -9668,7 +9679,7 @@ static void update_xp_orbs(void) {
             o->my += ny/nd*pull*0.10f;
             o->mz += nz/nd*pull*0.10f;
         }
-        xp_orb_move_entity(o,o->mx,o->my,o->mz);
+        move_centered_body(&o->x,&o->y,&o->z,&o->mx,&o->my,&o->mz,.25f,.25f,&o->on_ground);
         float friction=0.98f;
         if (o->on_ground) {
             int below=flat_get_block((int)floorf(o->x),(int)floorf(o->y-0.25f)-1,(int)floorf(o->z));
@@ -10025,40 +10036,104 @@ static int spawn_flat_vehicle(int type, float x, float y, float z, float yaw) {
     return 1;
 }
 
+/* Boat buoyancy uses the fluid level in eighths, unlike the entity
+   current scan or the visible surface computed from adjacent cells. */
+static int boat_slice_wet(const FlatVehicle *v, float bottom) {
+    for (int y=(int)floorf(bottom);y<=(int)floorf(bottom+.12f);++y)
+        for (int z=(int)floorf(v->z-.75f);z<=(int)floorf(v->z+.75f);++z)
+            for (int x=(int)floorf(v->x-.75f);x<=(int)floorf(v->x+.75f);++x) {
+                if (!block_is_water(flat_get_block(x,y,z))) continue;
+                int level=flat_get_level(x,y,z);
+                if (y+1.f-(level<8 ? level*.125f : 0.f)>=bottom) return 1;
+            }
+    return 0;
+}
+
+static void move_boat(FlatVehicle *v) {
+    int wet = 0;
+    for (int i=0;i<5;++i) {
+        float bottom = v->y-.425f+.12f*i;
+        wet+=boat_slice_wet(v,bottom);
+    }
+    if (wet<5) v->my += .04f*(.4f*wet-1.f);
+    else {
+        if (v->my<0) v->my*=.5f;
+        v->my+=.007f;
+    }
+    float speed2=v->mx*v->mx+v->mz*v->mz;
+    v->mx=fmaxf(-.4f,fminf(v->mx,.4f));
+    v->mz=fmaxf(-.4f,fminf(v->mz,.4f));
+    if (v->on_ground) { v->mx*=.5f; v->my*=.5f; v->mz*=.5f; }
+    float old_x=v->x, old_z=v->z;
+    int wall=move_centered_body(&v->x,&v->y,&v->z,&v->mx,&v->my,&v->mz,.75f,.30f,&v->on_ground);
+    if (wall && speed2>.04f) { damage_vehicle(v,5); return; }
+    v->mx*=.99f; v->my*=.95f; v->mz*=.99f;
+    float dx=old_x-v->x, dz=old_z-v->z;
+    if (dx*dx+dz*dz>.001f) {
+        float turn=atan2f(dz,dx)*57.2957795f-v->yaw;
+        while (turn>=180.f) turn-=360.f;
+        while (turn< -180.f) turn+=360.f;
+        v->yaw+=fmaxf(-20.f,fminf(20.f,turn));
+    }
+}
+
+static void move_cart(FlatVehicle *v) {
+    int x=(int)floorf(v->x), y=(int)floorf(v->y), z=(int)floorf(v->z);
+    if (block_is_rail_id(flat_get_block(x,y-1,z))) --y;
+    int rail=flat_get_block(x,y,z);
+    if (!block_is_rail_id(rail)) {
+        v->my-=.04f;
+        v->mx=fmaxf(-.4f,fminf(v->mx,.4f));
+        v->mz=fmaxf(-.4f,fminf(v->mz,.4f));
+        if (v->on_ground) { v->mx*=.5f; v->my*=.5f; v->mz*=.5f; }
+        move_centered_body(&v->x,&v->y,&v->z,&v->mx,&v->my,&v->mz,.49f,.35f,&v->on_ground);
+        if (!v->on_ground) { v->mx*=.95f; v->my*=.95f; v->mz*=.95f; }
+        return;
+    }
+    /* Project onto the segment joining the two connected rail edges. */
+    static const int ends[10][4]={{0,-1,0,1},{-1,0,1,0},{-1,0,1,0},{-1,0,1,0},
+        {0,-1,0,1},{0,-1,0,1},{0,1,1,0},{0,1,-1,0},{0,-1,-1,0},{0,-1,1,0}};
+    int meta=flat_get_meta(x,y,z), shape=rail==BLOCK_RAILS ? meta&15 : meta&7;
+    if (shape>9) shape=0;
+    const int *e=ends[shape];
+    float ax=x+.5f+.5f*e[0], az=z+.5f+.5f*e[1];
+    float dx=.5f*(e[2]-e[0]), dz=.5f*(e[3]-e[1]);
+    float len=sqrtf(dx*dx+dz*dz);
+    dx/=len; dz/=len;
+    float along=(v->x-ax)*dx+(v->z-az)*dz;
+    v->x=ax+along*dx; v->z=az+along*dz;
+    int slope=(shape==2 || shape==5) - (shape==3 || shape==4);
+    float speed=hypotf(v->mx,v->mz);
+    if (v->mx*dx+v->mz*dz<0) speed=-speed;
+    speed-=slope*.0078125f;
+    if (rail==BLOCK_POWERED_RAIL && !(meta&8)) speed=fabsf(speed)<.03f ? 0 : speed*.5f;
+    float step=fmaxf(-.4f,fminf(.4f,speed));
+    v->y=y+.5f+(slope ? 1.f : 0.f);
+    v->mx=step*dx; v->my=0; v->mz=step*dz;
+    int wall=move_centered_body(&v->x,&v->y,&v->z,&v->mx,&v->my,&v->mz,.49f,.35f,&v->on_ground);
+    if (slope) v->y=y+.5f+(slope>0 ? along+step : 1.f-along-step);
+    speed=wall ? 0 : speed*.96f;
+    if (rail==BLOCK_POWERED_RAIL && (meta&8)) {
+        if (fabsf(speed)>.01f) speed+=copysignf(.06f,speed);
+        else if (shape<=1) {
+            if (block_opaque_cube_125(flat_get_block(x+e[0],y,z+e[1]))) speed=.02f;
+            else if (block_opaque_cube_125(flat_get_block(x+e[2],y,z+e[3]))) speed=-.02f;
+        }
+    }
+    v->mx=speed*dx; v->mz=speed*dz;
+}
+
 static void update_vehicles(void) {
     for (int i = 0; i < MAX_VEHICLE_ENTITIES; ++i) {
         FlatVehicle *v = &g_vehicles[i];
         if (!v->active) continue;
         v->prev_x = v->x; v->prev_y = v->y; v->prev_z = v->z; v->prev_yaw = v->yaw;
         v->age++;
+        if (v->hit_ticks>0) --v->hit_ticks;
         if (v->damage_taken>0) --v->damage_taken;
-        if (v->type == FLAT_VEHICLE_BOAT) {
-            int bx = (int)floorf(v->x), by = (int)floorf(v->y - 0.15f), bz = (int)floorf(v->z);
-            int id = flat_get_block(bx, by, bz);
-            if (block_is_water(id)) {
-                float target_y = (float)by + 0.62f;
-                v->my += (target_y - v->y) * 0.08f;
-                v->my *= 0.80f;
-            } else {
-                v->my -= 0.04f;
-                v->my *= 0.98f;
-            }
-            v->x += v->mx; v->y += v->my; v->z += v->mz;
-            v->mx *= 0.96f; v->mz *= 0.96f;
-            if (v->y < -32.0f) v->active = 0;
-        } else {
-            int bx = (int)floorf(v->x), by = (int)floorf(v->y - 0.35f), bz = (int)floorf(v->z);
-            if (block_is_rail_id(flat_get_block(bx, by, bz))) {
-                v->y = (float)by + 0.50f;
-                v->my = 0.0f;
-            } else {
-                v->my -= 0.04f;
-                v->y += v->my;
-                if (v->y < -32.0f) v->active = 0;
-            }
-            v->x += v->mx; v->z += v->mz;
-            v->mx *= 0.95f; v->mz *= 0.95f;
-        }
+        if (v->type == FLAT_VEHICLE_BOAT) move_boat(v);
+        else move_cart(v);
+        if (v->y < -32.f) v->active=0;
     }
 }
 
@@ -10131,7 +10206,7 @@ static int try_use_boat_item(ItemStack *held) {
     if (!flat_raycast_boat_target(&hit)) return 0;
     int by = hit.by;
     if (flat_get_block(hit.bx, hit.by, hit.bz) == BLOCK_SNOW_LAYER) by--;
-    if (!spawn_flat_vehicle(FLAT_VEHICLE_BOAT, (float)hit.bx + 0.5f, (float)by + 1.0f, (float)hit.bz + 0.5f, g_player_yaw)) return 0;
+    if (!spawn_flat_vehicle(FLAT_VEHICLE_BOAT, (float)hit.bx + 0.5f, (float)by + 1.3f, (float)hit.bz + 0.5f, 0.f)) return 0;
     consume_held_stack_one(held, 0);
     if (!g_mp_connected) g_save_dirty = 1;
     restart_hand_swing();
@@ -11012,7 +11087,7 @@ static void update_dropped_items(void) {
         int multiplayer_drop = g_mp_connected && e->net_id > 0;
         e->prev_x = e->x; e->prev_y = e->y; e->prev_z = e->z;
         if (e->pickup_delay > 0 && e->pickup_delay != 32767) e->pickup_delay--;
-        (void)flat_entity_handle_water_025(e->x, e->y, e->z, &e->mx, &e->my, &e->mz);
+        (void)entity_water_box(e->x-.125f,e->y-.125f,e->z-.125f,e->x+.125f,e->y+.125f,e->z+.125f, &e->mx, &e->my, &e->mz);
         e->my -= 0.04f;
         (void)flat_entity_push_out_025(&e->x, &e->y, &e->z, &e->mx, &e->my, &e->mz);
 
@@ -11355,23 +11430,8 @@ static int falling_block_can_fall_through(int id) {
 }
 
 static int move_falling_block(FlatFallingBlock *fb) {
-    float dx=fb->mx,dy=fb->my,dz=fb->mz;
-    FlatAABB box={fb->x-.49f,fb->y-.49f,fb->z-.49f,fb->x+.49f,fb->y+.49f,fb->z+.49f};
-    FlatAABB sweep=box,boxes[128];
-    if (dx<0) sweep.minx+=dx; else sweep.maxx+=dx;
-    if (dy<0) sweep.miny+=dy; else sweep.maxy+=dy;
-    if (dz<0) sweep.minz+=dz; else sweep.maxz+=dz;
-    int n=flat_get_collision_boxes(&sweep,boxes,128);
-    for (int i=0;i<n;i++) dy=aabb_clip_y(&boxes[i],&box,dy);
-    aabb_offset(&box,0,dy,0);
-    for (int i=0;i<n;i++) dx=aabb_clip_x(&boxes[i],&box,dx);
-    aabb_offset(&box,dx,0,0);
-    for (int i=0;i<n;i++) dz=aabb_clip_z(&boxes[i],&box,dz);
-    fb->x+=dx; fb->y+=dy; fb->z+=dz;
-    int grounded=dy!=fb->my && fb->my<0;
-    if (dx!=fb->mx) fb->mx=0;
-    if (dy!=fb->my) fb->my=0;
-    if (dz!=fb->mz) fb->mz=0;
+    int grounded;
+    move_centered_body(&fb->x,&fb->y,&fb->z,&fb->mx,&fb->my,&fb->mz,.49f,.49f,&grounded);
     if (grounded) { fb->mx*=.7f; fb->mz*=.7f; }
     return grounded;
 }
@@ -11738,11 +11798,11 @@ static float fluid_surface_y(int x, int y, int z, int water) {
     return (float)y + 1.0f - fluid_decay_height(flat_get_level(x, y, z));
 }
 
-static int flat_entity_handle_water_025(float x, float y, float z, float *mx, float *my, float *mz) {
-    const float half = 0.125f;
-    float min_x = x - half, max_x = x + half;
-    float min_y = y - half, max_y = y + half;
-    float min_z = z - half, max_z = z + half;
+/* World material acceleration normalizes the sum once per body.
+   A contact-only query must never apply a second impulse. */
+static int entity_water_box(float min_x, float min_y, float min_z,
+                            float max_x, float max_y, float max_z,
+                            float *mx, float *my, float *mz) {
     int x0 = (int)floorf(min_x), x1 = (int)floorf(max_x + 1.0f);
     int y0 = (int)floorf(min_y), y1 = (int)floorf(max_y + 1.0f);
     int z0 = (int)floorf(min_z), z1 = (int)floorf(max_z + 1.0f);
@@ -11750,7 +11810,7 @@ static int flat_entity_handle_water_025(float x, float y, float z, float *mx, fl
     int touched = 0;
     for (int yy = y0; yy < y1; ++yy) for (int zz = z0; zz < z1; ++zz) for (int xx = x0; xx < x1; ++xx) {
         if (!fluid_same_family(flat_get_block(xx, yy, zz), 1)) continue;
-        if (min_y >= fluid_surface_y(xx, yy, zz, 1) || max_y <= yy) continue;
+        if (!mx) return 1;
         touched = 1;
         fluid_flow_vector_at(xx, yy, zz, 1, &vx, &vy, &vz);
     }
@@ -11764,41 +11824,23 @@ static int flat_entity_handle_water_025(float x, float y, float z, float *mx, fl
 }
 
 static int player_fluid_contact(int is_water, int apply_current) {
-    int touched = 0;
-    float vx = 0.0f, vy = 0.0f, vz = 0.0f;
     /* nn.g_ contracts the body vertically by .4, then all faces by
        .001. xd compares the integer upper scan bound to the water level,
        so even shallow flowing cells count throughout this scan. */
-    float inset = is_water ? .001f : 0;
-    float vertical = is_water ? .401f : .001f;
+    float inset = is_water ? .001f : .1f;
+    float vertical = is_water ? .401f : .4f;
     float min_x = g_player_x - (.30f - inset), max_x = g_player_x + (.30f - inset);
     float min_y = g_player_y - 1.62f + vertical, max_y = g_player_y + .18f - vertical;
     float min_z = g_player_z - (.30f - inset), max_z = g_player_z + (.30f - inset);
 
-    int x0 = (int)floorf(min_x), x1 = (int)floorf(max_x + 1.0f);
-    int y0 = (int)floorf(min_y), y1 = (int)floorf(max_y + 1.0f);
-    int z0 = (int)floorf(min_z), z1 = (int)floorf(max_z + 1.0f);
-    for (int y = y0; y < y1; y++) {
-        for (int z = z0; z < z1; z++) {
-            for (int x = x0; x < x1; x++) {
-                if (!fluid_same_family(flat_get_block(x, y, z), is_water)) continue;
-                if (!is_water && (min_y >= fluid_surface_y(x, y, z, 0) || max_y <= y ||
-                    min_x >= x + 1 || max_x <= x || min_z >= z + 1 || max_z <= z)) continue;
-                if (!apply_current) return 1;
-                touched = 1;
-                fluid_flow_vector_at(x, y, z, is_water, &vx, &vy, &vz);
-            }
-        }
-    }
-
-    float len = sqrtf(vx * vx + vy * vy + vz * vz);
-    if (len > 0.0001f) {
-        const float push = 0.014f;
-        g_player_motion_x += (vx / len) * push;
-        g_player_motion_y += (vy / len) * push;
-        g_player_motion_z += (vz / len) * push;
-    }
-    return touched;
+    if (is_water) return entity_water_box(min_x,min_y,min_z,max_x,max_y,max_z,
+        apply_current ? &g_player_motion_x : NULL, &g_player_motion_y, &g_player_motion_z);
+    /* Lava checks material alone, with no current or surface test. */
+    for (int y=(int)floorf(min_y);y<=(int)floorf(max_y);++y)
+        for (int z=(int)floorf(min_z);z<=(int)floorf(max_z);++z)
+            for (int x=(int)floorf(min_x);x<=(int)floorf(max_x);++x)
+                if (block_is_lava(flat_get_block(x,y,z))) return 1;
+    return 0;
 }
 
 static void update_liquids(void) {

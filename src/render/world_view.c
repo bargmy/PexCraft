@@ -3787,9 +3787,9 @@ static void draw_dig_particles(float partial) {
             float py = p->prev_y + (p->y - p->prev_y) * partial;
             float pz = p->prev_z + (p->z - p->prev_z) * partial;
             float q = 0.1f * p->scale;
-            float br = flat_light_brightness((int)floorf(px), (int)floorf(py), (int)floorf(pz));
+            int light = flat_pack_sky_block_light((int)floorf(p->x), (int)floorf(p->y), (int)floorf(p->z), 0);
 
-            glColor4f(p->r * br, p->g * br, p->b * br, 1.0f);
+            flat_direct_set_color_light4f(p->r, p->g, p->b, 1.0f, light);
             world_tex_vertex(px - cos_yaw * q - x_rot * q, py - yz_rot * q, pz - sin_yaw * q - z_rot * q, su0, sv1);
             world_tex_vertex(px - cos_yaw * q + x_rot * q, py + yz_rot * q, pz - sin_yaw * q + z_rot * q, su0, sv0);
             world_tex_vertex(px + cos_yaw * q + x_rot * q, py + yz_rot * q, pz + sin_yaw * q + z_rot * q, su1, sv0);
@@ -3813,13 +3813,13 @@ static void draw_dig_particles(float partial) {
             float py = p->prev_y + (p->y - p->prev_y) * partial;
             float pz = p->prev_z + (p->z - p->prev_z) * partial;
             float q = 0.1f * p->scale;
-            float br = flat_light_brightness((int)floorf(px), (int)floorf(py), (int)floorf(pz));
+            int light = flat_pack_sky_block_light((int)floorf(p->x), (int)floorf(p->y), (int)floorf(p->z), 0);
             if (p->kind == PARTICLE_PORTAL) {
                 float life = ((float)p->age + partial) / (float)(p->max_age > 0 ? p->max_age : 1);
                 if (life < 0.0f) life = 0.0f; if (life > 1.0f) life = 1.0f;
                 float grow = 1.0f - (1.0f - life) * (1.0f - life);
                 q = 0.1f * p->scale * grow;
-                br = 1.0f;
+                light = flat_fullbright_packed_light();
             } else if (p->kind == PARTICLE_CRIT || p->kind == PARTICLE_SMOKE) {
                 float grow = (((float)p->age + partial) / (float)(p->max_age > 0 ? p->max_age : 1)) * 32.0f;
                 if (grow < 0.0f) grow = 0.0f; if (grow > 1.0f) grow = 1.0f;
@@ -3828,11 +3828,11 @@ static void draw_dig_particles(float partial) {
                 float life = ((float)p->age + partial) / (float)(p->max_age > 0 ? p->max_age : 1);
                 if (life < 0.0f) life = 0.0f; if (life > 1.0f) life = 1.0f;
                 q = 0.1f * p->base_scale * (1.0f - life * life * 0.5f);
-                br = 1.0f;
+                light = flat_fullbright_packed_light();
             } else if (p->kind == PARTICLE_EXPLODE) {
                 q = 0.1f * p->base_scale;
             }
-            glColor4f(p->r * br, p->g * br, p->b * br, 1.0f);
+            flat_direct_set_color_light4f(p->r, p->g, p->b, 1.0f, light);
             world_tex_vertex(px - cos_yaw * q - x_rot * q, py - yz_rot * q, pz - sin_yaw * q - z_rot * q, u0, v1);
             world_tex_vertex(px - cos_yaw * q + x_rot * q, py + yz_rot * q, pz - sin_yaw * q + z_rot * q, u0, v0);
             world_tex_vertex(px + cos_yaw * q + x_rot * q, py + yz_rot * q, pz + sin_yaw * q + z_rot * q, u1, v0);
@@ -4249,14 +4249,15 @@ static void draw_falling_blocks(float partial) {
                 glScalef(scale,scale,scale);
             }
         }
-        /* Falling block entities are not baked into the terrain light mesh yet.
-           Render them like Java entity blocks: stable entity brightness, not the
-           last sampled world face light, which made falling sand/gravel black. */
+        /* All faces share the entity cell light, with separate directional shading. */
+        int saved_light = g_item_model_light;
+        g_item_model_light = flat_pack_sky_block_light((int)floorf(x),(int)floorf(y),(int)floorf(z),0);
         g_force_fullbright_item_model++;
         world_style_set_pos((int)floorf(x), (int)floorf(y), (int)floorf(z));
         world_light_set_pos((int)floorf(x), (int)floorf(y), (int)floorf(z));
         draw_world_block_id(fb->block_id, -0.5f, -0.5f, -0.5f);
         g_force_fullbright_item_model--;
+        g_item_model_light = saved_light;
         if (fb->block_id==BLOCK_TNT && !g_mp_connected && (fb->fuse/5)%2==0) {
             float alpha=.8f*(1.f-(fb->fuse+1.f-partial)*.01f);
             glDisable(GL_TEXTURE_2D);
@@ -4561,14 +4562,39 @@ static void draw_vehicle_box_tile(int tile, float x0, float y0, float z0, float 
     glEnd();
 }
 
+static void draw_entity_model_box(Texture *tex, float x0, float y0, float z0, float x1, float y1, float z1,
+                                  int model_w, int model_h, int model_d, int off_x, int off_y, int axis_x);
+
+static float vehicle_hit_angle(const FlatVehicle *v, float partial) {
+    float t = v->hit_ticks - partial;
+    if (t <= 0.f) return 0.f;
+    return sinf(t)*t*fmaxf(0.f,v->damage_taken-partial)*.1f*v->hit_direction;
+}
+
 static void draw_vehicle_boat_model(void) {
-    /* ModelBoat parity is still pending.  This keeps spawned boats visible with
-       the correct wooden atlas while the item function/entity path is wired. */
-    draw_vehicle_box_tile(4, -0.70f, -0.18f, -0.38f, 0.70f, 0.00f, 0.38f);  /* floor */
-    draw_vehicle_box_tile(4, -0.78f, -0.15f, -0.46f, -0.62f, 0.42f, 0.46f); /* left side */
-    draw_vehicle_box_tile(4,  0.62f, -0.15f, -0.46f,  0.78f, 0.42f, 0.46f); /* right side */
-    draw_vehicle_box_tile(4, -0.62f, -0.15f, -0.54f,  0.62f, 0.42f,-0.38f); /* front */
-    draw_vehicle_box_tile(4, -0.62f, -0.15f,  0.38f,  0.62f, 0.42f, 0.54f); /* back */
+    /* Hull dimensions in texture pixels. Rotate the floor so its broad
+       face uses the 24 x 16 panel below the wall strip. */
+    glPushMatrix();
+    glScalef(1.f/16,1.f/16,1.f/16);
+    for (int i=0;i<5;++i) {
+        glPushMatrix();
+        if (!i) {
+            glTranslatef(0,-4,0);
+            glRotatef(-90,1,0,0);
+        } else {
+            glRotatef(90.f*(i-1),0,1,0);
+            glTranslatef(0,0,(i&1) ? 9 : 11);
+        }
+        BlockBounds b = i ? (BlockBounds){-10,-3,-1,10,3,1} : (BlockBounds){-12,-8,-3,12,8,1};
+        if (tex_boat.id) {
+            glBegin(GL_QUADS);
+            draw_entity_model_box(&tex_boat,b.x0,b.y0,b.z0,b.x1,b.y1,b.z1,
+                                  i ? 20 : 24,i ? 6 : 16,i ? 2 : 4,0,i ? 0 : 8,1);
+            glEnd();
+        } else draw_vehicle_box_tile(4,b.x0,b.y0,b.z0,b.x1,b.y1,b.z1);
+        glPopMatrix();
+    }
+    glPopMatrix();
 }
 
 static void draw_vehicle_minecart_model(int type) {
@@ -4605,8 +4631,13 @@ static void draw_vehicles(float partial) {
         glBindTexture(GL_TEXTURE_2D, tex_terrain.id);
         glPushMatrix();
         glTranslatef(x, y, z);
-        glRotatef(yaw, 0.0f, 1.0f, 0.0f);
-        if (v->type == FLAT_VEHICLE_BOAT) draw_vehicle_boat_model();
+        world_light_set_pos((int)floorf(x),(int)floorf(y),(int)floorf(z));
+        glRotatef(180.f-yaw, 0.0f, 1.0f, 0.0f);
+        glRotatef(vehicle_hit_angle(v,partial),1,0,0);
+        if (v->type == FLAT_VEHICLE_BOAT) {
+            if (tex_boat.id) glBindTexture(GL_TEXTURE_2D,tex_boat.id);
+            draw_vehicle_boat_model();
+        }
         else draw_vehicle_minecart_model(v->type);
         glPopMatrix();
     }
@@ -6359,7 +6390,7 @@ static void draw_block_item_model(int id, float x, float y, float z) {
 
 static void entity_texture_uv(Texture *tex, int px, int py, float *u, float *v) {
     float tw = tex == &tex_large_chest_entity ? 128.f : 64.f;
-    float th = 64.f;
+    float th = tex == &tex_boat ? 32.f : 64.f;
     *u = (float)px / tw;
     *v = (float)py / th;
 }
@@ -6370,7 +6401,7 @@ static void entity_tex_vertex(Texture *tex, float x, float y, float z, int px, i
     world_tex_vertex(x, y, z, u, v);
 }
 
-static void draw_entity_chest_box(Texture *tex, float x0, float y0, float z0, float x1, float y1, float z1,
+static void draw_entity_model_box(Texture *tex, float x0, float y0, float z0, float x1, float y1, float z1,
                                   int model_w, int model_h, int model_d, int off_x, int off_y, int axis_x) {
     int u_side0 = off_x;
     int u_front = off_x + model_d;
@@ -6413,7 +6444,7 @@ static void draw_entity_chest_model(Texture *tex, float x0, float y0, float z0, 
     glBegin(GL_QUADS);
     int model_w = wide ? 30 : 14;
     int model_d = 14;
-    draw_entity_chest_box(tex, x0, y0, z0, x1, y0 + 10.0f / 16.0f, z1, model_w, 10, model_d, 0, 19, axis_x);
+    draw_entity_model_box(tex, x0, y0, z0, x1, y0 + 10.0f / 16.0f, z1, model_w, 10, model_d, 0, 19, axis_x);
     glEnd();
     glPushMatrix();
     float hinge = y0 + 9.f / 16.f;
@@ -6421,14 +6452,14 @@ static void draw_entity_chest_model(Texture *tex, float x0, float y0, float z0, 
     glRotatef(lid_angle, 1, 0, 0);
     glTranslatef(0, -hinge, -z0);
     glBegin(GL_QUADS);
-    draw_entity_chest_box(tex, x0, y0 + 9.0f / 16.0f, z0, x1, y0 + 14.0f / 16.0f, z1, model_w, 5, model_d, 0, 0, axis_x);
+    draw_entity_model_box(tex, x0, y0 + 9.0f / 16.0f, z0, x1, y0 + 14.0f / 16.0f, z1, model_w, 5, model_d, 0, 0, axis_x);
     float cx0 = (x0 + x1) * 0.5f - 1.0f / 16.0f;
     float cx1 = (x0 + x1) * 0.5f + 1.0f / 16.0f;
     float kz0 = axis_x ? z1 : ((z0 + z1) * 0.5f - 1.0f / 32.0f);
     float kz1 = axis_x ? (z1 + 1.0f / 16.0f) : ((z0 + z1) * 0.5f + 1.0f / 32.0f);
     float kx0 = axis_x ? cx0 : (x1 - 1.0f / 16.0f);
     float kx1 = axis_x ? cx1 : x1;
-    draw_entity_chest_box(tex, kx0, y0 + 7.0f / 16.0f, kz0, kx1, y0 + 11.0f / 16.0f, kz1, 2, 4, 1, 0, 0, axis_x);
+    draw_entity_model_box(tex, kx0, y0 + 7.0f / 16.0f, kz0, kx1, y0 + 11.0f / 16.0f, kz1, 2, 4, 1, 0, 0, axis_x);
     glEnd();
     glPopMatrix();
     glDisable(GL_ALPHA_TEST);

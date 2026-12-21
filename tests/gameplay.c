@@ -1758,6 +1758,108 @@ static void test_revenge_and_ocelots(void) {
     g_opts.difficulty=difficulty;
 }
 
+static void test_entity_movement(void) {
+    /* Java 1.2.5 a_(0, .38*.98) for 20 ticks in open water, zero initial
+       velocity. These are forced travel inputs, independent of AI goals. */
+    static const int fast[]={50,51,54,90,91,92,93,95,96,97,98,99,120};
+    for (size_t i=0;i<sizeof(g_pex_mob_info)/sizeof(*g_pex_mob_info);++i) {
+        PassiveMob m={0};
+        int id=g_pex_mob_info[i].entity_id;
+        int type=passive_mob_type_from_egg(id);
+        passive_mob_init(&m,type,8.f,137.f,5.f);
+        m.yaw=0; m.on_ground=0; m.in_water=1;
+        int modern=0, panic=0, swim=0;
+        for (size_t j=0;j<sizeof(fast)/sizeof(*fast);++j) modern |= id==fast[j];
+        for (int j=0;j<m.goal_task_count;++j) {
+            PexMobAITaskEntry *e=&m.goal_tasks[j];
+            if (e->id==PEX_MOB_TASK_SWIM) ++swim;
+            if (e->id!=PEX_MOB_TASK_PANIC) continue;
+            ++panic;
+            assert(e->speed==.38f);
+            m.has_path_target=1; m.revenge_timer=0;
+            assert(passive_ai_task_continue(&m,e,0));
+            m.has_path_target=0;
+            assert(!passive_ai_task_continue(&m,e,0));
+        }
+        assert(panic==((id>=90 && id<=93) || id==96));
+        assert(swim==(id!=55 && id!=56 && id!=62 && id!=63 && id!=94 && id!=97 && id!=99));
+        for (int t=0;t<20;++t) {
+            passive_move_helper_set_move_to(&m,m.x,m.y,m.z+3,.38f);
+            passive_mob_apply_physics(&m,passive_move_helper_update(&m,1),1);
+        }
+        float dist=id==94 ? 0.f : modern ? 1.19511489f : .59755745f;
+        assert(fabsf(m.z-5.f-dist)<.00003f);
+        assert(fabsf(m.my-((id==56 || id==94) ? 0.f : -.09884708f))<.00001f);
+    }
+    PassiveMob cow={0};
+    passive_mob_init(&cow,PASSIVE_MOB_COW,8.5f,121.f,8.5f);
+    flat_set_fluid(8,121,8,BLOCK_STILL_WATER,0);
+    flat_set_fluid(9,121,8,BLOCK_WATER,4);
+    assert(passive_mob_update_liquid_state(&cow));
+    assert(passive_mob_in_water(&cow) && fabsf(cow.mx-.014f)<1e-6f);
+    flat_set_block_raw(9,121,8,BLOCK_STONE);
+    flat_set_block_raw(8,122,8,BLOCK_STILL_WATER);
+    cow.mx=.15f;
+    passive_mob_apply_physics(&cow,0,1);
+    assert(cow.collided_horizontal && fabsf(cow.my+.02f)<1e-6f);
+    flat_set_block_raw(9,121,8,0);
+    flat_set_block_raw(8,121,8,0);
+    flat_set_block_raw(8,122,8,0);
+    cow.in_water=0; cow.on_ground=1; cow.y=121;
+    passive_mob_request_jump(&cow,"test");
+    passive_mob_apply_physics(&cow,0,0);
+    assert(fabsf(cow.y-121.42f)<.00002f && fabsf(cow.my-.3332f)<1e-6f);
+    FlatVehicle boat={.active=1,.type=FLAT_VEHICLE_BOAT,.x=8.5f,.y=121.5f,.z=8.5f,.my=-.1f};
+    flat_set_block_raw(8,121,8,BLOCK_STILL_WATER);
+    flat_set_fluid(8,121,8,BLOCK_WATER,4);
+    assert(boat_slice_wet(&boat,121.5f) && !boat_slice_wet(&boat,121.51f));
+    flat_set_fluid(8,121,8,BLOCK_STILL_WATER,0);
+    move_boat(&boat);
+    assert(fabsf(boat.my-(-.05f+.007f)*.95f)<1e-6f);
+    flat_set_block_raw(8,121,8,BLOCK_STONE);
+    g_player_x=g_player_z=8.5f;
+    g_player_y=125;
+    g_player_pitch=90;
+    g_game_mode=0;
+    ItemStack held=make_stack(ITEM_BOAT,1,0);
+    assert(try_use_boat_item(&held) && stack_empty(&held));
+    FlatVehicle *placed=&g_vehicles[0];
+    for (int i=0;i<100;++i) update_vehicles();
+    assert(placed->active && placed->on_ground && fabsf(placed->y-122.3f)<.00002f);
+    damage_vehicle(placed,1);
+    assert(placed->hit_ticks==10 && vehicle_hit_angle(placed,.5f)>0);
+    damage_vehicle(placed,1);
+    assert(vehicle_hit_angle(placed,.5f)<0);
+    for (int i=0;i<10;++i) update_vehicles();
+    assert(vehicle_hit_angle(placed,0)==0);
+    *placed=(FlatVehicle){0};
+    flat_set_block_raw(8,121,8,BLOCK_STILL_WATER);
+    held=make_stack(ITEM_BOAT,1,0);
+    assert(try_use_boat_item(&held));
+    for (int i=0;i<100;++i) update_vehicles();
+    assert(placed->active && placed->y>121.6f && placed->y<122.4f);
+    *placed=(FlatVehicle){0};
+    for (int type=FLAT_PROJECTILE_POTION;type<=FLAT_PROJECTILE_PEARL;++type) {
+        FlatProjectile *shot=&g_projectiles[0];
+        *shot=(FlatProjectile){.active=1,.age=1,.type=type,.x=8.5f,.y=121.5f,.z=8.5f,.mx=1};
+        update_projectiles();
+        int fireball=type==FLAT_PROJECTILE_SMALL_FIREBALL || type==FLAT_PROJECTILE_LARGE_FIREBALL;
+        assert(shot->active && fabsf(shot->mx-(fireball ? .88f : .8f))<.00001f);
+        *shot=(FlatProjectile){0};
+    }
+    flat_set_block_raw(8,121,8,BLOCK_STONE);
+    FlatVehicle cart={.active=1,.type=FLAT_VEHICLE_MINECART_RIDEABLE,.x=8.5f,.y=122.36f,.z=8.5f};
+    move_cart(&cart);
+    assert(cart.on_ground && fabsf(cart.y-122.35f)<.00002f);
+    flat_set_block_raw(8,122,8,BLOCK_POWERED_RAIL);
+    flat_set_meta_raw(8,122,8,9);
+    cart.mx=.1f;
+    move_cart(&cart);
+    assert(fabsf(cart.mx-.156f)<1e-6f && cart.mz==0);
+    flat_set_block_raw(8,121,8,0);
+    flat_set_block_raw(8,122,8,0);
+}
+
 static void test_entity_boxes(void) {
     /* Registry IDs and base sizes. The two slime entries use size two. */
     static const struct { int id; float w,h; } mobs[] = {
@@ -3353,6 +3455,7 @@ int main(int argc, char **argv) {
     test_local_targeting();
     test_entity_boxes();
     test_revenge_and_ocelots();
+    test_entity_movement();
     test_end_rails_commands();
 
     g_game_mode = g_mp_connected = g_player_dead = g_hearts_life = 0;

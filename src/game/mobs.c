@@ -627,11 +627,16 @@ static int passive_mob_aabb_has_liquid_box(float minx, float miny, float minz, f
     return 0;
 }
 
+static int passive_water_contact(const PassiveMob *m, PassiveMob *push) {
+    int squid = m->type == PASSIVE_MOB_SQUID;
+    float hw = m->width * .5f - (squid ? 0.f : .001f);
+    float inset = squid ? .6f : .401f;
+    return entity_water_box(m->x-hw,m->y+inset,m->z-hw,m->x+hw,m->y+m->height-inset,m->z+hw,
+                            push ? &push->mx : NULL, push ? &push->my : NULL, push ? &push->mz : NULL);
+}
+
 static int passive_mob_in_water(const PassiveMob *m) {
-    /* expand(0,-.4,0) contracts both vertical faces before the inset. */
-    float hw = m->width * .5f;
-    return passive_mob_aabb_has_liquid_box(m->x-hw+.001f,m->y+.401f,m->z-hw+.001f,
-                                           m->x+hw,m->y+m->height-.4f,m->z+hw,1);
+    return passive_water_contact(m,NULL);
 }
 
 static int passive_mob_in_lava_125(const PassiveMob *m);
@@ -2783,7 +2788,7 @@ static void passive_mob_request_jump(PassiveMob *m, const char *why) {
         m->mx += -sinf(yaw_rad) * 0.20f;
         m->mz +=  cosf(yaw_rad) * 0.20f;
     }
-    m->on_ground = 0;
+    /* Ground contact remains valid through takeoff acceleration. */
     m->jump_cooldown = 10; /* EntityLiving.jumpTicks */
     pex_logf_trace("passive mob jump type=%s reason=%s pos=%.2f,%.2f,%.2f", passive_mob_name(m->type), why ? why : "", m->x, m->y, m->z);
 }
@@ -2906,7 +2911,7 @@ static void passive_mob_tick_sounds(PassiveMob *m) {
 
 static int passive_mob_update_liquid_state(PassiveMob *m) {
     m->was_in_water = m->in_water;
-    m->in_water = passive_mob_in_water(m);
+    m->in_water = passive_water_contact(m,m);
     int in_lava_now = passive_mob_in_lava_125(m);
     int in_liquid = m->in_water || in_lava_now;
     if (m->type == PASSIVE_MOB_MAGMA_CUBE && in_lava_now) in_liquid = m->in_water;
@@ -3658,11 +3663,30 @@ done:
     return result;
 }
 
-static int passive_random_position_away_from_player(PassiveMob *m, int h_range, int v_range,
+static int passive_ai_find_nearest_type_125(const PassiveMob *self, int type, float range, float *ox, float *oy, float *oz) {
+    if (!self) return -1;
+    float best2 = range * range;
+    int best = -1;
+    for (int i = 0; i < MAX_PASSIVE_MOBS; ++i) {
+        const PassiveMob *t = &g_passive_mobs[i];
+        if (!t->active || t->death_time > 0 || t == self || t->type != type) continue;
+        float dx=t->x-self->x, dy=t->y-self->y, dz=t->z-self->z;
+        float d2=dx*dx+dy*dy+dz*dz;
+        if (d2 < best2) { best2=d2; best=i; }
+    }
+    if (best >= 0) {
+        if (ox) *ox=g_passive_mobs[best].x;
+        if (oy) *oy=g_passive_mobs[best].y;
+        if (oz) *oz=g_passive_mobs[best].z;
+    }
+    return best;
+}
+
+static int passive_random_position_away_from_point_125(PassiveMob *m, float px, float pz, int h_range, int v_range,
                                                     float *out_x, float *out_y, float *out_z) {
     if (!m || !out_x || !out_y || !out_z) return 0;
-    float away_x = m->x - g_player_x;
-    float away_z = m->z - g_player_z;
+    float away_x = m->x - px;
+    float away_z = m->z - pz;
     float away_len = sqrtf(away_x * away_x + away_z * away_z);
     if (away_len < 0.001f) {
         float a = pex_rand_float01() * (float)M_PI * 2.0f;
@@ -3693,10 +3717,11 @@ static int passive_random_position_away_from_player(PassiveMob *m, int h_range, 
         float d2 = dx * dx + dz * dz;
         if (d2 < 1.0f) continue;
         float dir = (dx * away_x + dz * away_z) / sqrtf(d2);
-        if (dir < 0.2f) continue;
-        float pdx = wx - g_player_x;
-        float pdz = wz - g_player_z;
-        float score = dir * 24.0f + pdx * pdx + pdz * pdz + passive_mob_path_weight_125(m, x, y, z);
+        if (dir < 0.f) continue;
+        float pdx = wx - px;
+        float pdz = wz - pz;
+        if (pdx*pdx+pdz*pdz < away_len*away_len) continue;
+        float score = passive_mob_path_weight_125(m, x, y, z);
         if (score > best_score) {
             best_score = score;
             best_x = x;
@@ -3709,49 +3734,6 @@ static int passive_random_position_away_from_player(PassiveMob *m, int h_range, 
     *out_y = (float)best_y;
     *out_z = (float)best_z + 0.5f;
     return 1;
-}
-
-static int passive_ai_find_nearest_type_125(const PassiveMob *self, int type, float range, float *ox, float *oy, float *oz) {
-    if (!self) return -1;
-    float best2 = range * range;
-    int best = -1;
-    for (int i = 0; i < MAX_PASSIVE_MOBS; ++i) {
-        const PassiveMob *t = &g_passive_mobs[i];
-        if (!t->active || t->death_time > 0 || t == self || t->type != type) continue;
-        float dx=t->x-self->x, dy=t->y-self->y, dz=t->z-self->z;
-        float d2=dx*dx+dy*dy+dz*dz;
-        if (d2 < best2) { best2=d2; best=i; }
-    }
-    if (best >= 0) {
-        if (ox) *ox=g_passive_mobs[best].x;
-        if (oy) *oy=g_passive_mobs[best].y;
-        if (oz) *oz=g_passive_mobs[best].z;
-    }
-    return best;
-}
-
-static int passive_random_position_away_from_point_125(PassiveMob *m, float px, float pz, int h_range, int v_range,
-                                                        float *out_x, float *out_y, float *out_z) {
-    if (!m || !out_x || !out_y || !out_z) return 0;
-    float away_x=m->x-px, away_z=m->z-pz;
-    float away_len=sqrtf(away_x*away_x+away_z*away_z);
-    if (away_len < 0.001f) { float a=pex_rand_float01()*(float)M_PI*2.0f; away_x=cosf(a); away_z=sinf(a); away_len=1.0f; }
-    away_x/=away_len; away_z/=away_len;
-    int bx=(int)floorf(m->x), by=(int)floorf(m->y), bz=(int)floorf(m->z);
-    float best_score=-999999.0f; int bestx=0,besty=0,bestz=0;
-    for (int n=0;n<10;++n) {
-        int x=bx+(rand()%(h_range*2+1))-h_range;
-        int y=by+(rand()%(v_range*2+1))-v_range;
-        int z=bz+(rand()%(h_range*2+1))-h_range;
-        if (!passive_path_can_stand_at(m->type,x,y,z)) continue;
-        float dx=(float)x+0.5f-m->x, dz=(float)z+0.5f-m->z;
-        float d2=dx*dx+dz*dz; if (d2<1.0f) continue;
-        float dir=(dx*away_x+dz*away_z)/sqrtf(d2); if (dir<0.2f) continue;
-        float score=dir*24.0f+d2+passive_mob_path_weight_125(m,x,y,z);
-        if (score>best_score) {best_score=score;bestx=x;besty=y;bestz=z;}
-    }
-    if (best_score<=-99999.0f) return 0;
-    *out_x=(float)bestx+0.5f; *out_y=(float)besty; *out_z=(float)bestz+0.5f; return 1;
 }
 
 static int passive_ghast_course_traversable_125(const PassiveMob *m, float wx, float wy, float wz, float dist) {
@@ -5836,6 +5818,8 @@ static float passive_mob_ai_speed(const PassiveMob *m) {
     switch (m->type) {
         case PASSIVE_MOB_SPIDER:
         case PASSIVE_MOB_CAVE_SPIDER: sp = 0.80f; break;
+        case PASSIVE_MOB_COW:
+        case PASSIVE_MOB_MOOSHROOM: sp = .20f; break;
         case PASSIVE_MOB_ZOMBIE: sp = 0.23f; break;
         case PASSIVE_MOB_PIG_ZOMBIE: if (m->species.pig_zombie_anger > 0) sp = 0.95f; break;
         case PASSIVE_MOB_SKELETON: sp = 0.25f; break;
@@ -5933,18 +5917,14 @@ static float passive_move_helper_update(PassiveMob *m, int in_liquid) {
        EntityLiving's normal on-ground jump path. */
     if (dy > 0.0f && horizontal_sq < 1.0f) passive_jump_helper_set_jumping(m);
     float speed = m->move_controller.speed;
-    float forward = speed * .10f;
-    if (passive_mob_uses_new_ai_125(m->type)) {
-        /* MoveHelper sets both AI speed and forward input. Travel scales
-           the input before applying acceleration and then liquid drag. */
-        float acceleration = m->in_water ? .04f : .02f;
-        if (!in_liquid && m->on_ground) {
-            int below = flat_get_block((int)floorf(m->x),(int)floorf(m->y)-1,(int)floorf(m->z));
-            float friction = .91f * passive_block_slipperiness_125(below);
-            acceleration = speed * .16277136f / (friction*friction*friction);
-        }
-        forward = fminf(.98f*speed,1.f) * acceleration;
-    } else if (in_liquid) forward = .02f * fminf(.98f*speed,1.f);
+    int modern = passive_mob_uses_new_ai_125(m->type);
+    float acceleration = m->in_water && modern ? .04f : .02f;
+    if (!in_liquid && m->on_ground) {
+        int below = flat_get_block((int)floorf(m->x),(int)floorf(m->y)-1,(int)floorf(m->z));
+        float friction = .91f * passive_block_slipperiness_125(below);
+        acceleration = (modern ? speed : .10f) * .16277136f / (friction*friction*friction);
+    }
+    float forward = fminf(.98f*speed,1.f) * acceleration;
     if (pex_passive_has_potion(m, PEX_POTION_SPEED))
         forward *= 1.0f + 0.20f * (float)(pex_passive_potion_amplifier(m, PEX_POTION_SPEED) + 1);
     if (pex_passive_has_potion(m, PEX_POTION_SLOWNESS)) {
@@ -6143,14 +6123,18 @@ static void passive_ai_init_runtime(PassiveMob *m) {
     m->target_entity_id = -1;
     m->navigation.pass_open_doors = 1;
     m->navigation.pass_closed_doors = (m->type == PASSIVE_MOB_ZOMBIE);
-    m->navigation.can_swim = 1;
     m->navigation.last_x = m->x;
     m->navigation.last_y = m->y;
     m->navigation.last_z = m->z;
     passive_mob_sync_named_state_from_legacy(m);
 
     float sp = passive_mob_ai_speed(m);
-    if (m->type != PASSIVE_MOB_ENDER_DRAGON && m->type != PASSIVE_MOB_GHAST)
+    /* Legacy wandering creatures also jump in fluids. Golems, slimes
+       and dedicated swimmers/flyers have no generic swimming goal. */
+    m->navigation.can_swim = m->type != PASSIVE_MOB_ENDER_DRAGON && m->type != PASSIVE_MOB_GHAST &&
+        m->type != PASSIVE_MOB_SQUID && m->type != PASSIVE_MOB_IRON_GOLEM &&
+        m->type != PASSIVE_MOB_SNOWMAN && !passive_mob_is_slime_family(m->type);
+    if (m->navigation.can_swim)
         passive_ai_add(m->goal_tasks, &m->goal_task_count, PEX_MOB_TASK_SWIM, 0,
                        PEX_AI_MUTEX_JUMP, 1, sp, 0.0f, 0, 0);
     if ((passive_mob_category(m->type) == PEX_CAT_MONSTER && m->type != PASSIVE_MOB_SKELETON &&
@@ -6168,7 +6152,7 @@ static void passive_ai_init_runtime(PassiveMob *m) {
             passive_ai_add(m->goal_tasks, &m->goal_task_count, PEX_MOB_TASK_PANIC, 1, PEX_AI_MUTEX_MOVE, 1, 0.38f, 0.0f, 0, 0);
             passive_ai_add(m->goal_tasks, &m->goal_task_count, PEX_MOB_TASK_MATE, 2, PEX_AI_MUTEX_MOVE, 1, sp, 8.0f, 0, 0);
             passive_ai_add(m->goal_tasks, &m->goal_task_count, PEX_MOB_TASK_TEMPT, 3, PEX_AI_MUTEX_MOVE, 1, 0.25f, 10.0f, 0, 0);
-            passive_ai_add(m->goal_tasks, &m->goal_task_count, PEX_MOB_TASK_FOLLOW_PARENT, 4, PEX_AI_MUTEX_MOVE, 1, sp, 8.0f, 0, 0);
+            passive_ai_add(m->goal_tasks, &m->goal_task_count, PEX_MOB_TASK_FOLLOW_PARENT, 4, PEX_AI_MUTEX_MOVE, 1, m->type==PASSIVE_MOB_PIG ? .28f : .25f, 8.0f, 0, 0);
             passive_ai_add(m->goal_tasks, &m->goal_task_count, PEX_MOB_TASK_WANDER, 5, PEX_AI_MUTEX_MOVE, 1, sp, 0.0f, 0, 0);
             passive_ai_add_common_look(m, 6, 6.0f);
             break;
@@ -6499,15 +6483,20 @@ static int passive_ai_task_should(PassiveMob *m, PexMobAITaskEntry *e, int targe
         case PEX_MOB_TASK_PANIC: {
             if (m->revenge_timer <= 0 || m->revenge_entity_id < 0) return 0;
             int bx = (int)floorf(m->x), by = (int)floorf(m->y), bz = (int)floorf(m->z);
+            float best=-FLT_MAX;
             for (int n = 0; n < 10; ++n) {
                 int x = bx + (rand() % 11) - 5;
                 int y = by + (rand() % 9) - 4;
                 int z = bz + (rand() % 11) - 5;
-                if (!passive_path_can_stand_at(m->type, x, y, z)) continue;
+                while (y>by-4 && flat_get_block(x,y-1,z)==0) --y;
+                while (y<by+4 && flat_get_block(x,y,z)!=0) ++y;
+                if ((x==bx && z==bz) || !passive_path_can_stand_at(m->type, x, y, z)) continue;
+                float weight=passive_mob_path_weight_125(m,x,y,z);
+                if (weight<=best) continue;
+                best=weight;
                 e->target_x = (float)x + 0.5f; e->target_y = (float)y; e->target_z = (float)z + 0.5f;
-                return 1;
             }
-            return 0;
+            return best>-FLT_MAX;
         }
         case PEX_MOB_TASK_EAT_GRASS: {
             if (m->type != PASSIVE_MOB_SHEEP) return 0;
@@ -6556,7 +6545,7 @@ static int passive_ai_task_should(PassiveMob *m, PexMobAITaskEntry *e, int targe
         case PEX_MOB_TASK_AVOID_PLAYER:
             if (g_player_dead || m->type != PASSIVE_MOB_OCELOT || passive_mob_is_owned_by_player(m)) return 0;
             return player_d2 < e->range * e->range &&
-                passive_random_position_away_from_player(m,16,7,&e->target_x,&e->target_y,&e->target_z);
+                passive_random_position_away_from_point_125(m,g_player_x,g_player_z,16,7,&e->target_x,&e->target_y,&e->target_z);
         case PEX_MOB_TASK_ATTACK:
             return passive_ai_target_valid(m, m->target_entity_id, e->range, 0);
         case PEX_MOB_TASK_FOLLOW_OWNER:
@@ -6669,7 +6658,7 @@ static int passive_ai_task_continue(PassiveMob *m, PexMobAITaskEntry *e, int tar
         case PEX_MOB_TASK_CREEPER_SWELL:
             return m->species.creeper_fuse > 0 || (m->target_entity_id == 0 && passive_mob_player_distance2(m) < 49.0f);
         case PEX_MOB_TASK_PANIC:
-            return m->revenge_timer > 0 && m->has_path_target;
+            return m->has_path_target; /* Hurt memory starts panic. Navigation ends it. */
         case PEX_MOB_TASK_EAT_GRASS:
             return e->timer > 0;
         case PEX_MOB_TASK_RESTRICT_SUN:
@@ -6971,9 +6960,14 @@ static void passive_ai_task_update(PassiveMob *m, PexMobAITaskEntry *e, int targ
             else passive_navigation_set_goal(m, g_player_x, g_player_y - 1.62f, g_player_z, e->speed);
             break;
         case PEX_MOB_TASK_AVOID_MOB: {
-            float speed=e->speed; PassiveMob*t=passive_mob_by_entity_id(e->target_entity_id);
-            if(t){float dx=t->x-m->x,dz=t->z-m->z;if(dx*dx+dz*dz<49.0f)speed=e->speed+0.05f;}
-            if(!m->has_path_target)passive_navigation_set_goal(m,e->target_x,e->target_y,e->target_z,speed);break; }
+            PassiveMob *t = passive_mob_by_entity_id(e->target_entity_id);
+            m->navigation.speed = e->speed;
+            if (t) {
+                float dx=t->x-m->x, dy=t->y-m->y, dz=t->z-m->z;
+                if (dx*dx+dy*dy+dz*dz < 49.f) m->navigation.speed += .05f;
+            }
+            break;
+        }
         case PEX_MOB_TASK_MOVE_INDOORS:
             passive_navigation_set_goal(m,e->target_x,e->target_y,e->target_z,e->speed); break;
         case PEX_MOB_TASK_RESTRICT_OPEN_DOOR:
@@ -7332,6 +7326,11 @@ static float passive_mob_tick_ai(PassiveMob *m, int in_liquid) {
     m->look_controller.update = 0;
     m->jump_controller.jump = 0;
 
+    if (m->type==PASSIVE_MOB_SQUID) return 0.f;
+    if (passive_mob_is_slime_family(m->type)) {
+        passive_slime_combat_update_125(m);
+        return 0.f;
+    }
     passive_ai_update_task_set(m, m->target_tasks, m->target_task_count, 1);
     if (m->type == PASSIVE_MOB_GHAST) {
         passive_ghast_update_125(m);
@@ -7457,14 +7456,16 @@ static void passive_mob_tick_species_behavior(PassiveMob *m) {
         }
         if (m->on_ground && --m->species.slime_jump_delay<=0) {
             m->species.slime_jump_delay=(10+rand()%20)*(m->type==PASSIVE_MOB_MAGMA_CUBE?4:1);
-            if (passive_mob_player_distance2(m)<256.0f) m->species.slime_jump_delay/=3;
-            m->my=m->type==PASSIVE_MOB_MAGMA_CUBE?0.42f+(float)size*0.1f:0.42f;
-            m->chicken_wing_rot=1.0f;
-            float strafe=1.0f-pex_rand_float01()*2.0f;
-            float yaw=m->yaw*(float)M_PI/180.0f;
-            m->mx+=(-sinf(yaw)*(float)size+cosf(yaw)*strafe)*0.10f;
-            m->mz+=( cosf(yaw)*(float)size+sinf(yaw)*strafe)*0.10f;
-        } else if (m->on_ground) { m->mx*=0.80f; m->mz*=0.80f; }
+            if (!g_player_dead && !player_is_creative() && passive_mob_player_distance2(m)<256.f)
+                m->species.slime_jump_delay/=3;
+            if (m->in_water || (m->in_lava && m->type!=PASSIVE_MOB_MAGMA_CUBE)) m->my+=.04f;
+            else m->my=m->type==PASSIVE_MOB_MAGMA_CUBE ? .42f+size*.1f : .42f;
+            m->chicken_wing_rot=1.f;
+            m->slime_strafe=1.f-pex_rand_float01()*2.f;
+            m->slime_forward=(float)size;
+        } else if (m->on_ground) m->slime_strafe=m->slime_forward=0.f;
+        m->slime_strafe*=.98f;
+        m->slime_forward*=.98f;
         m->species.slime_was_on_ground=m->on_ground;
         m->chicken_wing_rot*=m->type==PASSIVE_MOB_MAGMA_CUBE?0.9f:0.6f;
     } else if (m->type == PASSIVE_MOB_BLAZE) {
@@ -7486,7 +7487,7 @@ static void passive_mob_tick_species_behavior(PassiveMob *m) {
         PexMobSpeciesState *s=&m->species;
         s->squid_prev_pitch=s->squid_pitch; s->squid_prev_body_rotation=s->squid_body_rotation; s->squid_prev_tentacle_angle=s->squid_tentacle_angle;
         s->squid_phase+=s->squid_phase_speed; if(s->squid_phase>(float)M_PI*2.0f){s->squid_phase-=(float)M_PI*2.0f;if((rand()%10)==0)s->squid_phase_speed=1.0f/(pex_rand_float01()+1.0f)*0.2f;}
-        if(++s->squid_motion_age>100){s->squid_random_x=s->squid_random_y=s->squid_random_z=0.0f;}
+        if(m->ai_age>100){s->squid_random_x=s->squid_random_y=s->squid_random_z=0.0f;}
         else if((rand()%50)==0 || !m->in_water || (s->squid_random_x==0&&s->squid_random_y==0&&s->squid_random_z==0)){
             float a=pex_rand_float01()*(float)M_PI*2.0f;s->squid_random_x=cosf(a)*0.2f;s->squid_random_y=-0.1f+pex_rand_float01()*0.2f;s->squid_random_z=sinf(a)*0.2f;}
         if(m->in_water){float p=s->squid_phase/(float)M_PI;if(s->squid_phase<(float)M_PI){s->squid_tentacle_angle=sinf(p*p*(float)M_PI)*(float)M_PI*0.25f;if(p>0.75f){s->squid_motion_speed=1.0f;s->squid_rotation_velocity=1.0f;}else s->squid_rotation_velocity*=0.8f;}else{s->squid_tentacle_angle=0;s->squid_motion_speed*=0.9f;s->squid_rotation_velocity*=0.99f;}
@@ -7566,15 +7567,26 @@ static int passive_mob_ignores_fall_damage_125(int type) {
 
 static void passive_mob_apply_physics(PassiveMob *m, float forward, int in_liquid) {
     if (m->type == PASSIVE_MOB_SQUID) { passive_mob_move_entity(m,m->mx,m->my,m->mz); m->fall_distance=0.0f; return; }
-    if (m->type == PASSIVE_MOB_GHAST && !in_liquid) {
-        passive_mob_move_entity(m,m->mx,m->my,m->mz);
-        m->mx*=0.91f; m->my*=0.91f; m->mz*=0.91f; m->fall_distance=0.0f;
-        return;
-    }
+    int floor_id = m->on_ground ? flat_get_block((int)floorf(m->x),(int)floorf(m->y)-1,(int)floorf(m->z)) : 0;
+    float friction = m->on_ground ? passive_block_slipperiness_125(floor_id) * .91f : .91f;
     float yaw_rad = m->yaw * (float)M_PI / 180.0f;
     if (forward > 0.0f) {
         m->mx += -sinf(yaw_rad) * forward;
         m->mz +=  cosf(yaw_rad) * forward;
+    }
+
+    if (m->type == PASSIVE_MOB_GHAST) {
+        if (in_liquid) friction = m->in_water ? .8f : .5f;
+        passive_mob_move_entity(m,m->mx,m->my,m->mz);
+        m->mx*=friction; m->my*=friction; m->mz*=friction; m->fall_distance=0.0f;
+        return;
+    }
+    if (passive_mob_is_slime_family(m->type)) {
+        float strafe=m->slime_strafe, drive=m->slime_forward;
+        float gain = in_liquid || !m->on_ground ? .02f : .1f*.16277136f/(friction*friction*friction);
+        gain /= fmaxf(1.f,hypotf(strafe,drive));
+        m->mx += (cosf(yaw_rad)*strafe-sinf(yaw_rad)*drive)*gain;
+        m->mz += (sinf(yaw_rad)*strafe+cosf(yaw_rad)*drive)*gain;
     }
 
     if (m->in_web) {
@@ -7585,6 +7597,7 @@ static void passive_mob_apply_physics(PassiveMob *m, float forward, int in_liqui
     }
 
     float previous_motion_y = m->my;
+    float previous_y = m->y;
     int was_on_ground = m->on_ground;
     if (in_liquid) {
         passive_mob_move_entity(m, m->mx, m->my, m->mz);
@@ -7592,7 +7605,14 @@ static void passive_mob_apply_physics(PassiveMob *m, float forward, int in_liqui
         m->my *= m->in_water ? 0.80f : 0.50f;
         m->mz *= m->in_water ? 0.80f : 0.50f;
         m->my -= 0.02f;
-        if (m->collided_horizontal && m->my < 0.30f) m->my = 0.30f;
+        if (m->collided_horizontal) {
+            FlatAABB exit, hit;
+            passive_mob_aabb(m,&exit);
+            aabb_offset(&exit,m->mx,m->my+.6f-(m->y-previous_y),m->mz);
+            if (!flat_get_collision_boxes(&exit,&hit,1) &&
+                !passive_mob_aabb_has_liquid_box(exit.minx,exit.miny,exit.minz,exit.maxx,exit.maxy,exit.maxz,0))
+                m->my = .30f;
+        }
         m->fall_distance = 0.0f;
     } else {
         if (m->on_ladder) {
@@ -7602,17 +7622,14 @@ static void passive_mob_apply_physics(PassiveMob *m, float forward, int in_liqui
             m->fall_distance = 0.0f;
         }
 
-        m->my -= 0.08f;
-        if (m->my < -1.0f) m->my = -1.0f;
         passive_mob_move_entity(m, m->mx, m->my, m->mz);
         if (m->on_ladder && m->collided_horizontal) m->my = 0.20f;
 
         int below = flat_get_block((int)floorf(m->x), (int)floorf(m->y) - 1, (int)floorf(m->z));
-        float friction = m->on_ground ? passive_block_slipperiness_125(below) * 0.91f : 0.91f;
+        m->my -= .08f;
         m->mx *= friction;
         m->mz *= friction;
         m->my *= 0.98f;
-        if (m->on_ground && m->my < 0.0f) m->my = 0.0f;
 
         if (m->on_ground) {
             /* EntityPig.fall: a saddled pig carrying the local player grants

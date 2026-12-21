@@ -1721,6 +1721,7 @@ static int load_release_textures_from_pack(void) {
     }
     try_release_texture(&tex_xporb, "item\\xporb.png", 0);
     try_release_texture(&tex_arrows, "item\\arrows.png", 0);
+    try_release_texture(&tex_boat, "item\\boat.png", 0);
     for (int m = 0; m < 5; m++) for (int l = 0; l < 2; l++) free_texture(&tex_armor[m][l]);
     try_release_texture(&tex_armor[0][0], "armor\\cloth_1.png", 0);
     try_release_texture(&tex_armor[0][1], "armor\\cloth_2.png", 0);
@@ -1936,6 +1937,7 @@ static int load_default_textures(void) {
     PEX_LOAD_OPT(&tex_items, "gui_items.mcrw", 0, 256, 256);
     free_texture(&tex_xporb);
     free_texture(&tex_arrows);
+    free_texture(&tex_boat);
     PEX_LOAD_REQ(&tex_steve, "mob_char.mcrw", 0, 64, 32);
     PEX_LOAD_OPT(&tex_mob_pig, "mob_pig.mcrw", 0, 64, 32);
     PEX_LOAD_OPT(&tex_mob_sheep, "mob_sheep.mcrw", 0, 64, 32);
@@ -2216,6 +2218,7 @@ static void apply_texture_pack_index(int index) {
         try_pack_texture(e, &tex_chest_gui, "gui\\chest.png", 0);
         try_pack_texture(e, &tex_chest_entity, "item\\chest.png", 0);
         try_pack_texture(e, &tex_arrows, "item\\arrows.png", 0);
+        try_pack_texture(e, &tex_boat, "item\\boat.png", 0);
         try_pack_texture(e, &tex_large_chest_entity, "item\\largechest.png", 0);
         try_pack_texture(e, &tex_items, "gui\\items.png", 0);
         {
