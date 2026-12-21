@@ -1860,6 +1860,84 @@ static void test_entity_movement(void) {
     flat_set_block_raw(8,122,8,0);
 }
 
+static void test_boat_riding(void) {
+    g_screen=SCREEN_INGAME;
+    g_player_dead=g_mp_connected=g_game_mode=0;
+    g_player_health=20;
+    g_player_x=8.5f; g_player_y=141.5f; g_player_z=6.5f;
+    g_player_yaw=g_player_pitch=0;
+    g_selected_hotbar_slot=0;
+    g_inventory[0]=(ItemStack){0};
+    g_opts.keys[0]='W';
+    g_opts.keys[3]='D';
+    memset(g_vehicles,0,sizeof(g_vehicles));
+    FlatVehicle *v=g_vehicles;
+    for (int x=7;x<11;++x) for (int z=7;z<12;++z)
+        flat_set_fluid(x,140,z,BLOCK_STILL_WATER,0);
+    assert(spawn_flat_vehicle(FLAT_VEHICLE_BOAT,8.5f,141.12f,8.5f,0));
+    flat_set_block_raw(8,141,7,BLOCK_STONE);
+    assert(!player_target_boat());
+    flat_set_block_raw(8,141,7,0);
+    assert(placement_obstructed(BLOCK_STONE,0,8,141,8));
+    assert(ingame_has_context_use_target());
+    ingame_right_click();
+    assert(g_ridden_boat==v && fabsf(g_player_y-v->y-.82f)<.00002f);
+    assert(fabsf(g_player_x-v->x-.4f)<.00002f);
+    g_gamepad_vk_state['W']=1;
+    ingame_tick();
+    assert(g_player_motion_z>0 && !g_player_on_ground);
+    PexPlayerRenderState rider;
+    player_render_capture_current(&rider);
+    assert(rider.riding_boat);
+    float input=g_player_motion_z;
+    ingame_tick();
+    assert(fabsf(v->mz-input*.2f*.99f)<.00001f);
+    g_gamepad_vk_state['W']=0;
+    g_gamepad_vk_state['D']=1;
+    ingame_tick();
+    ingame_tick();
+    g_gamepad_vk_state['D']=0;
+    assert(v->mx<0 && fabsf(g_player_y-v->y-.82f)<.00002f);
+    g_player_pitch=90;
+    ingame_right_click();
+    assert(!g_ridden_boat && fabsf(g_player_y-v->y-1.92f)<.00002f);
+    assert(player_near_boat());
+    ingame_right_click();
+    assert(g_ridden_boat==v);
+    int particles=g_next_dig_particle;
+    int water_particles=g_opts.sf_water_particles;
+    g_opts.sf_water_particles=1;
+    v->mx=.25f; v->mz=0;
+    update_vehicles();
+    assert(g_next_dig_particle>particles && v->active);
+    g_opts.sf_water_particles=water_particles;
+    flat_set_block_raw(9,141,8,BLOCK_STONE);
+    v->x=8.24f; v->y=141.12f; v->mx=.25f;
+    update_vehicles();
+    assert(!v->active && !g_ridden_boat);
+    flat_set_block_raw(9,141,8,0);
+    g_player_y=146;
+    assert(spawn_flat_vehicle(FLAT_VEHICLE_BOAT,8.5f,141.12f,8.5f,0));
+    assert(spawn_flat_vehicle(FLAT_VEHICLE_BOAT,10.05f,141.12f,8.5f,0));
+    flat_set_block_raw(8,141,8,BLOCK_SNOW_LAYER);
+    boat_contacts(v);
+    assert(v->mx<0 && g_vehicles[1].mx>0 && !flat_get_block(8,141,8));
+    memset(g_vehicles,0,sizeof(g_vehicles));
+    for (int x=7;x<11;++x) for (int z=7;z<12;++z) flat_set_block_raw(x,140,z,0);
+    assert(spawn_flat_vehicle(FLAT_VEHICLE_BOAT,8.5f,141.5f,8.5f,0));
+    flat_set_block_raw(8,141,8,BLOCK_FIRE);
+    boat_environment(v);
+    assert(v->damage_taken==10 && v->fire_ticks>0);
+    flat_set_fluid(8,141,8,BLOCK_STILL_WATER,0);
+    boat_environment(v);
+    assert(v->in_water && v->fire_ticks==0);
+    flat_set_block_raw(8,141,8,0);
+    FlatProjectile blast={.x=8.5f,.y=141.5f,.z=8.5f};
+    pex_local_explosion(&blast,1,0,pex_damage_source_simple(PEX_DAMAGE_EXPLOSION));
+    assert(!v->active);
+    puts("Boat targeting, riding, steering, wake, dismount, crash, push, snow, fire and blast passed");
+}
+
 static void test_entity_boxes(void) {
     /* Registry IDs and base sizes. The two slime entries use size two. */
     static const struct { int id; float w,h; } mobs[] = {
@@ -3456,6 +3534,7 @@ int main(int argc, char **argv) {
     test_entity_boxes();
     test_revenge_and_ocelots();
     test_entity_movement();
+    test_boat_riding();
     test_end_rails_commands();
 
     g_game_mode = g_mp_connected = g_player_dead = g_hearts_life = 0;

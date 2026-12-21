@@ -120,7 +120,7 @@ static void draw_armor_model_for_slots(const ItemStack armor_slots[4], int allow
                                        float body_pitch, float head_pitch, float head_yaw,
                                        float right_arm_pitch, float right_arm_yaw, float right_arm_roll,
                                        float left_arm_pitch, float left_arm_yaw, float left_arm_roll,
-                                       float right_leg_pitch, float left_leg_pitch);
+                                       float right_leg_pitch, float left_leg_pitch, float leg_yaw);
 
 #include "game/inventory.c"
 #include "game/block_logic.c"

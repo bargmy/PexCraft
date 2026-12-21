@@ -554,8 +554,8 @@ static void dimension_tick_portal_collision(void) {
     if (g_mp_connected) return;
     if (g_player_dead) return;
 
-    int in_nether_portal = dimension_player_intersects_block_id(BLOCK_PORTAL);
-    int in_end_portal = dimension_player_intersects_block_id(BLOCK_END_PORTAL);
+    int in_nether_portal = !g_ridden_boat && dimension_player_intersects_block_id(BLOCK_PORTAL);
+    int in_end_portal = !g_ridden_boat && dimension_player_intersects_block_id(BLOCK_END_PORTAL);
 
     if (in_end_portal) {
         /* End portal: instant teleport */

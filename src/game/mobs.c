@@ -1,11 +1,12 @@
 /* Minecraft 1.2.5-style local mobs. Included in the unity build after
    inventory.c so it can reuse the existing world/item/collision helpers. */
 
+#include <float.h>
 #define PASSIVE_MOB_SAVE_VERSION 38
 
 static float player_mob_pick_limit(void) {
     float blocks = player_is_creative() ? 5.f : 4.f;
-    return g_mp_connected ? blocks : local_nonliving_pick(local_entity_limit(player_block_ray(blocks, 0)), 0);
+    return g_mp_connected ? blocks : local_nonliving_pick(local_entity_limit(player_block_ray(blocks, 0)), 0, NULL);
 }
 static void passive_mob_assign_owner(PassiveMob *m);
 static int passive_mob_is_owned_by_player(const PassiveMob *m);
@@ -1363,7 +1364,7 @@ static void passive_mob_move_entity(PassiveMob *m, float dx, float dy, float dz)
     if (dz < 0.0f) sweep.minz += dz; else sweep.maxz += dz;
 
     FlatAABB boxes[192];
-    int n = flat_get_collision_boxes(&sweep, boxes, 192);
+    int n = movement_boxes(&sweep, boxes, 192, NULL);
     float odx = dx, ody = dy, odz = dz;
     for (int i = 0; i < n; ++i) dy = aabb_clip_y(&boxes[i], &box, dy);
     aabb_offset(&box, 0.0f, dy, 0.0f);
@@ -1383,7 +1384,7 @@ static void passive_mob_move_entity(PassiveMob *m, float dx, float dy, float dz)
         step_sweep.maxy += step_height;
         if (odz < 0.0f) step_sweep.minz += odz; else step_sweep.maxz += odz;
         FlatAABB step_boxes[192];
-        int sn = flat_get_collision_boxes(&step_sweep, step_boxes, 192);
+        int sn = movement_boxes(&step_sweep, step_boxes, 192, NULL);
         float sy = step_height, sx = odx, sz = odz;
         for (int i = 0; i < sn; ++i) sy = aabb_clip_y(&step_boxes[i], &step_box, sy);
         aabb_offset(&step_box, 0.0f, sy, 0.0f);
@@ -2573,7 +2574,7 @@ static int player_melee_enchantment_roll(const ItemStack *held, const PassiveMob
 }
 
 static int player_melee_can_crit(void) {
-    if (g_player_fall_distance <= 0 || g_player_on_ground || g_player_riding_passive_mob >= 0 ||
+    if (g_player_fall_distance <= 0 || g_player_on_ground || g_ridden_boat || g_player_riding_passive_mob >= 0 ||
         player_has_potion(PEX_POTION_BLINDNESS) || flat_player_in_water()) return 0;
     int feet = flat_get_block((int)floorf(g_player_x), (int)floorf(g_player_y - 1.62f),
                               (int)floorf(g_player_z));
@@ -2616,7 +2617,7 @@ static int passive_mobs_attack_from_player(void) {
     float reach = local_entity_limit(player_block_ray(player_is_creative() ? 5.f : 4.f, 0));
     PassiveMob *m = passive_mob_raycast(reach, &mob_t);
     float limit = m ? mob_t : reach;
-    if (local_nonliving_pick(limit, 1) < limit) return 1;
+    if (local_nonliving_pick(limit, 1, NULL) < limit) return 1;
     if (!m) return 0;
     restart_hand_swing();
     if (m->type == PASSIVE_MOB_WOLF && !passive_mob_is_owned_by_player(m)) { m->rideable = 1; m->tame_state = 2; }
@@ -2640,9 +2641,19 @@ static int wild_ocelot_accepts_fish(const PassiveMob *m) {
     return 0;
 }
 
+static FlatVehicle *player_target_boat(void) {
+    if (g_mp_connected) return NULL;
+    float reach=local_entity_limit(player_block_ray(player_is_creative() ? 5.f : 4.f,0));
+    float mob_t=reach;
+    if (!passive_mob_raycast(reach,&mob_t)) mob_t=reach;
+    FlatVehicle *picked=NULL;
+    local_nonliving_pick(mob_t,0,&picked);
+    return picked && picked->type==FLAT_VEHICLE_BOAT ? picked : NULL;
+}
+
 static int passive_mobs_player_can_interact(void) {
     if (g_player_dead) return 0;
-    if (g_player_riding_passive_mob >= 0) return 1;
+    if (g_player_riding_passive_mob >= 0 || player_target_boat()) return 1;
 
     float mob_t = 0.0f;
     float reach = player_mob_pick_limit();
@@ -2677,6 +2688,11 @@ static int passive_mobs_player_interact(void) {
     if (g_mp_connected) {
         float reach = player_is_creative() ? 5.0f : 4.0f;
         return pex_java47_try_interact_entity(reach);
+    }
+    FlatVehicle *boat=player_target_boat();
+    if (boat) {
+        toggle_boat_rider(boat);
+        return 1;
     }
     if (g_player_riding_passive_mob >= 0) {
         passive_mobs_dismount_player();
@@ -2769,6 +2785,7 @@ static int passive_mobs_player_interact(void) {
         return 1;
     }
     if (m->type == PASSIVE_MOB_PIG && m->rideable) {
+        g_ridden_boat = NULL;
         g_player_riding_passive_mob = (int)(m - g_passive_mobs);
         hud_add_chat("Mounted pig.");
         restart_hand_swing();
@@ -2916,7 +2933,7 @@ static int passive_mob_update_liquid_state(PassiveMob *m) {
     int in_liquid = m->in_water || in_lava_now;
     if (m->type == PASSIVE_MOB_MAGMA_CUBE && in_lava_now) in_liquid = m->in_water;
     if (m->in_water && !m->was_in_water) {
-        spawn_water_entry_particles(m->x, m->y + 0.15f, m->z, m->mx, m->mz);
+        spawn_water_entry_particles(m->x, m->y, m->z, m->mx, m->my, m->mz, m->width);
         pex_sound_play_at("random.splash", m->x, m->y, m->z, pex_splash_volume(m->mx, m->my, m->mz),
                           1.0f + (pex_rand_float01() - pex_rand_float01()) * 0.4f);
     }
@@ -4911,7 +4928,7 @@ static int passive_dragon_crystal_segment_hit_125(float x0, float y0, float z0,
 
 /* Only collidable entities participate in cursor picking. Drops, XP,
    arrows, small fireballs and thrown items let the cursor pass through. */
-static float local_nonliving_pick(float limit, int attack) {
+static float local_nonliving_pick(float limit, int attack, FlatVehicle **picked) {
     float dx,dy,dz,t;
     pex_touch_aware_look_vector(&dx,&dy,&dz);
     float best = limit;
@@ -4931,6 +4948,7 @@ static float local_nonliving_pick(float limit, int attack) {
     if (g_current_dimension==PEX_DIM_END &&
         passive_dragon_crystal_segment_hit_125(g_player_x,g_player_y,g_player_z,
             g_player_x+dx,g_player_y+dy,g_player_z+dz,best,.1f,&t,&crystal)) best=t;
+    if (picked) *picked = crystal || fireball ? NULL : vehicle;
     if (!attack || best>=limit) return best;
     restart_hand_swing();
     if (crystal) {

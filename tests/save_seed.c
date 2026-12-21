@@ -117,6 +117,8 @@ int main(void) {
     g_notes[0] = (PexNote){7, 65, -8, 0, 24};
     g_note_count = 1;
     g_home_bed = (BedPosition){1, -22, 65, 33};
+    g_vehicles[3]=(FlatVehicle){.active=1,.type=FLAT_VEHICLE_BOAT,.x=-5.5f,.y=65.25f,.z=4,
+        .mx=.125f,.yaw=83,.hit_ticks=7,.damage_taken=15};
     g_falling_blocks[3]=(FlatFallingBlock){.active=1,.block_id=BLOCK_TNT,.x=-3.5f,.y=64,.z=4,.my=.125f,.fuse=19};
     circuit_schedule(2,65,3,BLOCK_REDSTONE_REPEATER_OFF,6);
     g_button_timers[0]=(ButtonTimer){1,-5,67,9,13};
@@ -133,6 +135,9 @@ int main(void) {
     g_button_timers[0].active=g_pressure_plate_timers[0].active=0;
     g_ingame_ticks+=100;
     assert(load_current_world_state());
+    assert(g_vehicles[0].active && g_vehicles[0].type==FLAT_VEHICLE_BOAT && g_vehicles[0].x==-5.5f);
+    assert(g_vehicles[0].prev_y==65.25f && g_vehicles[0].mx==.125f && g_vehicles[0].prev_yaw==83);
+    assert(!g_vehicles[0].hit_ticks && !g_vehicles[0].damage_taken && !g_ridden_boat);
     assert(g_falling_blocks[0].active && g_falling_blocks[0].fuse==19 && g_falling_blocks[0].my==.125f);
     assert(g_falling_blocks[0].prev_x==-3.5f && g_falling_blocks[0].block_id==BLOCK_TNT);
     assert(g_button_timers[0].active && g_button_timers[0].ticks_left==13 && g_button_timers[0].x==-5);

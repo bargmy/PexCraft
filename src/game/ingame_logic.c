@@ -323,6 +323,7 @@ static void player_die(const char *reason) {
     cancel_sword_item_use();
     cancel_food_use();
     g_right_use_button_down = 0;
+    g_ridden_boat = NULL;
     g_player_dead = 1;
     g_sleep_ticks = 0;
     g_jump_ticks = 0;
@@ -672,7 +673,7 @@ static int java47_get_collision_boxes(const Java47AABB *query, FlatAABB *boxes, 
         (float)(query->minx - 1.0e-7), (float)(query->miny - 1.0e-7), (float)(query->minz - 1.0e-7),
         (float)(query->maxx + 1.0e-7), (float)(query->maxy + 1.0e-7), (float)(query->maxz + 1.0e-7)
     };
-    return flat_get_collision_boxes(&q, boxes, max_boxes);
+    return movement_boxes(&q, boxes, max_boxes, g_ridden_boat);
 }
 
 static double java47_clip_x(const FlatAABB *b, const Java47AABB *a, double dx) {
@@ -938,6 +939,7 @@ static void player_render_capture_current(PexPlayerRenderState *s) {
     s->prev_render_arm_yaw = g_prev_render_arm_yaw;
     s->render_arm_pitch = g_render_arm_pitch;
     s->prev_render_arm_pitch = g_prev_render_arm_pitch;
+    s->riding_boat = g_ridden_boat!=NULL;
     s->dead = g_player_dead;
     s->death_time = g_player_death_time;
     s->hurt_time = g_player_hurt_time;
@@ -1098,6 +1100,34 @@ static int player_tick_fire(int in_water) {
     return wet;
 }
 
+static int player_near_boat(void) {
+    if (g_mp_connected) return 0;
+    for (int i=0;i<MAX_VEHICLE_ENTITIES;++i) {
+        FlatVehicle *v=&g_vehicles[i];
+        if (v->active && v->type==FLAT_VEHICLE_BOAT &&
+            fabsf(v->x-g_player_x)<1.1f+fabsf(g_player_motion_x) &&
+            fabsf(v->z-g_player_z)<1.1f+fabsf(g_player_motion_z) &&
+            fabsf(v->y-g_player_y)<2.f+fabsf(g_player_motion_y)) return 1;
+    }
+    return 0;
+}
+
+/* The rider produces new motion each tick. The hull consumes a fifth of
+   that motion on its next update. Turning carries the view gradually. */
+static void travel_boat_rider(float strafe,float forward,int water,int lava) {
+    float a=g_player_yaw*(float)M_PI/180.f;
+    float drag=water ? .8f : lava ? .5f : .91f;
+    float gain=.02f*drag/fmaxf(1.f,hypotf(strafe,forward));
+    g_player_motion_x=(strafe*cosf(a)-forward*sinf(a))*gain;
+    g_player_motion_z=(forward*cosf(a)+strafe*sinf(a))*gain;
+    g_player_motion_y=0;
+    seat_boat_rider(g_ridden_boat);
+    float turn=fmaxf(-10.f,fminf(10.f,g_boat_turn_remaining*.5f));
+    g_boat_turn_remaining-=turn;
+    g_player_yaw+=turn;
+    g_camera_yaw=g_camera_pitch=g_limb_swing_amount=0;
+}
+
 static void ingame_tick(void) {
     player_capabilities_apply_game_mode();
     double prof_ingame_start = profile_begin();
@@ -1247,7 +1277,7 @@ static void ingame_tick(void) {
     }
     int leaving_water = !in_water && g_player_was_in_water && !in_lava;
     if (in_water && !g_player_was_in_water) {
-        spawn_water_entry_particles(g_player_x, g_player_y - 1.0f, g_player_z, g_player_motion_x, g_player_motion_z);
+        spawn_water_entry_particles(g_player_x, g_player_y - 1.62f, g_player_z, g_player_motion_x, g_player_motion_y, g_player_motion_z, .6f);
         pex_sound_play("random.splash", pex_splash_volume(g_player_motion_x, g_player_motion_y, g_player_motion_z),
                        1.0f + (pex_rand_float01() - pex_rand_float01()) * 0.4f);
     }
@@ -1355,7 +1385,7 @@ static void ingame_tick(void) {
         g_prev_sprint_forward = 0;
     }
 
-    if (!player_is_creative()) {
+    if (!player_is_creative() || g_ridden_boat) {
         g_creative_flying = 0;
         g_creative_fly_toggle_timer = 0;
     } else {
@@ -1399,6 +1429,10 @@ static void ingame_tick(void) {
         g_suffocation_damage_timer = 0;
     }
 
+    if (g_ridden_boat) {
+        travel_boat_rider(strafe*.98f,forward*.98f,in_water,in_lava);
+        goto finish_player_travel;
+    }
     if (normal_jump && (in_water || in_lava)) {
         g_player_motion_y += 0.04f;
     } else if (normal_jump && g_player_on_ground && g_jump_ticks == 0) {
@@ -1506,7 +1540,7 @@ static void ingame_tick(void) {
             g_player_motion_z *= 0.4f;
         }
         if (java_in_web) g_player_motion_x = g_player_motion_y = g_player_motion_z = 0.0f;
-    } else if (swimming || (leaving_water && !in_ladder && !g_creative_flying)) {
+    } else if (swimming || player_near_boat() || (leaving_water && !in_ladder && !g_creative_flying)) {
         /* Clip vertically first even on the first dry tick, when the
            player's feet can clear the bank during the move. */
         java47_player_move_entity(g_player_motion_x, g_player_motion_y, g_player_motion_z,
@@ -1644,6 +1678,7 @@ static void ingame_tick(void) {
     if (g_player_on_ground) target_pitch = 0.0f;
     g_camera_yaw += (target_yaw - g_camera_yaw) * 0.4f;
     g_camera_pitch += (target_pitch - g_camera_pitch) * 0.8f;
+finish_player_travel:
     /* Java 1.2.5 EntityPlayerSP.updateEntityActionState(): the first-person
        hand/item uses smoothed renderArmYaw/renderArmPitch, which lag half-way
        toward the real rotation and create the familiar item sway when looking
@@ -1657,7 +1692,7 @@ static void ingame_tick(void) {
             PassiveMob *mount = &g_passive_mobs[g_player_riding_passive_mob];
             riding_pig = mount->active && mount->type == PASSIVE_MOB_PIG;
         }
-        pex_stats_track_player_position(in_water, in_ladder, g_creative_flying, riding_pig, 0, 0);
+        pex_stats_track_player_position(in_water, in_ladder, g_creative_flying, riding_pig, 0, g_ridden_boat!=NULL);
     }
 
     g_prev_sprint_forward = (input_active && !sneaking && !using_item && forward_for_sprint) ? 1 : 0;

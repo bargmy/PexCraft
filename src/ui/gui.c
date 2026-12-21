@@ -1008,7 +1008,7 @@ static void draw_inventory_steve(int inv_x, int inv_y) {
                                0.0f, head_pitch, head_yaw,
                                arm_pitch, 0.0f, arm_roll,
                                -arm_pitch, 0.0f, -arm_roll,
-                               0.0f, 0.0f);
+                               0.0f, 0.0f, 0.0f);
 
     glDisable(GL_ALPHA_TEST);
     glDisable(GL_DEPTH_TEST);

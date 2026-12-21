@@ -1514,6 +1514,7 @@ static int load_current_world_state(void) {
             if(i<MAX_PROJECTILE_ENTITIES && temp.active) g_projectiles[i]=temp;
         }
     }
+    g_ridden_boat = NULL;
     memset(g_vehicles, 0, sizeof(g_vehicles));
     memset(g_jukebox_tiles, 0, sizeof(g_jukebox_tiles));
     if (version >= 21) {

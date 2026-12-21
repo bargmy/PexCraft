@@ -100,6 +100,13 @@ static void pex_local_explosion(const FlatProjectile *p,float strength,int incen
         int damage=blast_impact(p,radius,o->x,o->y,o->z,o->y-.25f,.5f,.5f,&o->mx,&o->my,&o->mz);
         if (damage && (o->health-=damage)<=0) o->active=0;
     }
+    for (int i=0;i<MAX_VEHICLE_ENTITIES;++i) {
+        FlatVehicle *v=&g_vehicles[i];
+        if (!v->active) continue;
+        float h=vehicle_half_height(v->type), w=v->type==FLAT_VEHICLE_BOAT ? 1.5f : .98f;
+        int damage=blast_impact(p,radius,v->x,v->y,v->z,v->y-h,w,2*h,&v->mx,&v->my,&v->mz);
+        if (damage) damage_vehicle(v,damage);
+    }
     for (int i=0;i<MAX_PASSIVE_MOBS;i++) {
         PassiveMob *m=&g_passive_mobs[i];
         if (!m->active || m->death_time>0 || (p->type==0 && p->owner_type==1 && i==p->owner_mob_index)) continue;

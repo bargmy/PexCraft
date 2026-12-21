@@ -4268,6 +4268,7 @@ static void flat_world_reset_blocks(void) {
     memset(g_flat_levels, 0, sizeof(g_flat_levels));
     memset(g_drops, 0, sizeof(g_drops));
     g_pending_drop_count = 0;
+    g_ridden_boat = NULL;
     memset(g_vehicles, 0, sizeof(g_vehicles));
     g_note_count = 0;
     memset(g_jukebox_tiles, 0, sizeof(g_jukebox_tiles));
@@ -4331,6 +4332,7 @@ static void flat_world_unload_state(void) {
     memset(g_flat_levels, 0, sizeof(g_flat_levels));
     memset(g_drops, 0, sizeof(g_drops));
     g_pending_drop_count = 0;
+    g_ridden_boat = NULL;
     memset(g_vehicles, 0, sizeof(g_vehicles));
     g_note_count = 0;
     memset(g_jukebox_tiles, 0, sizeof(g_jukebox_tiles));
@@ -5396,6 +5398,31 @@ static int flat_get_collision_boxes(const FlatAABB *query, FlatAABB *boxes, int 
     return count;
 }
 
+/* Keep dynamic hulls out of terrain-only queries (placement, AI maps,
+   lighting) and add them to movement sweeps only. */
+static int movement_boxes(const FlatAABB *query, FlatAABB *boxes, int capacity, const FlatVehicle *self) {
+    int count=flat_get_collision_boxes(query,boxes,capacity);
+    if (g_mp_connected) return count;
+    for (int i=0;i<MAX_VEHICLE_ENTITIES;++i) {
+        const FlatVehicle *v=&g_vehicles[i];
+        if (!v->active || v==self || v->type!=FLAT_VEHICLE_BOAT) continue;
+        flat_add_collision_box(boxes,&count,capacity,query,v->x-.75f,v->y-.3f,v->z-.75f,
+                               v->x+.75f,v->y+.3f,v->z+.75f);
+    }
+    if (self && self->type==FLAT_VEHICLE_BOAT) {
+        if (self!=g_ridden_boat && !g_player_dead)
+            flat_add_collision_box(boxes,&count,capacity,query,g_player_x-.3f,g_player_y-1.62f,g_player_z-.3f,
+                                   g_player_x+.3f,g_player_y+.18f,g_player_z+.3f);
+        for (int i=0;i<MAX_PASSIVE_MOBS && count<capacity;++i) {
+            const PassiveMob *m=&g_passive_mobs[i];
+            if (!m->active || m->death_time) continue;
+            float w=m->width*.5f;
+            flat_add_collision_box(boxes,&count,capacity,query,m->x-w,m->y,m->z-w,m->x+w,m->y+m->height,m->z+w);
+        }
+    }
+    return count;
+}
+
 static int flat_player_has_sneak_support(float x, float eye, float z) {
     float feet = eye - 1.62f;
     FlatAABB query = {x-.30f,feet-1.f+.001f,z-.30f,x+.30f,feet+.80f-.001f,z+.30f}, support;
@@ -5461,7 +5488,7 @@ static void dropped_item_move_entity(FlatDroppedItem *e, float dx, float dy, flo
     if (dy < 0) sweep.miny += dy; else sweep.maxy += dy;
     if (dz < 0) sweep.minz += dz; else sweep.maxz += dz;
     FlatAABB boxes[128];
-    int n = flat_get_collision_boxes(&sweep, boxes, 128);
+    int n = movement_boxes(&sweep, boxes, 128, NULL);
     float odx = dx, ody = dy, odz = dz;
     for (int i = 0; i < n; ++i) dy = aabb_clip_y(&boxes[i], &box, dy);
     aabb_offset(&box, 0.0f, dy, 0.0f);
@@ -6774,7 +6801,7 @@ static float local_entity_limit(FlatRayHit block) {
 }
 
 static PassiveMob *passive_mob_raycast(float max_dist, float *out_t);
-static float local_nonliving_pick(float limit, int attack);
+static float local_nonliving_pick(float limit, int attack, FlatVehicle **picked);
 
 static float projectile_half_width(int type) {
     if (type == FLAT_PROJECTILE_LARGE_FIREBALL) return .5f;
@@ -6790,7 +6817,7 @@ static FlatRayHit flat_raycast(void) {
     FlatRayHit block = player_block_ray(player_is_creative() ? 5.f : 4.f, 0);
     if (!g_mp_connected && block.hit) {
         float limit = local_entity_limit(block);
-        if (passive_mob_raycast(limit, NULL) || local_nonliving_pick(limit, 0) < limit)
+        if (passive_mob_raycast(limit, NULL) || local_nonliving_pick(limit, 0, NULL) < limit)
             block.hit = 0;
     }
     return block;
@@ -9167,6 +9194,7 @@ static void small_fireball_ignite(const FlatRayHit *hit) {
 }
 
 
+static void damage_vehicle(FlatVehicle *v,int damage);
 #include "explosion.c"
 
 static void pex_projectile_large_fireball_explode_125(const FlatProjectile *p) {
@@ -9299,14 +9327,44 @@ static FlatVehicle *pick_physical_entity(float x,float y,float z,float dx,float 
     return vehicle;
 }
 
+static void seat_boat_rider(const FlatVehicle *v) {
+    float angle=v->yaw*(float)M_PI/180.f;
+    g_player_x=v->x+.4f*cosf(angle);
+    g_player_z=v->z+.4f*sinf(angle);
+    g_player_y=v->y-.3f+1.62f-.5f;
+    g_player_fall_distance=0;
+    g_player_on_ground=g_player_server_on_ground=g_player_collided_horiz=0;
+}
+
+static void toggle_boat_rider(FlatVehicle *v) {
+    g_boat_turn_remaining=0;
+    g_player_motion_x=g_player_motion_y=g_player_motion_z=0;
+    g_player_fall_distance=0;
+    if (v==g_ridden_boat) {
+        g_ridden_boat=NULL;
+        g_player_x=v->x;
+        g_player_y=v->y+.3f+1.62f;
+        g_player_z=v->z;
+    } else {
+        g_player_riding_passive_mob=-1;
+        g_ridden_boat=v;
+        seat_boat_rider(v);
+    }
+    g_player_prev_x=g_player_x;
+    g_player_prev_y=g_player_y;
+    g_player_prev_z=g_player_z;
+    g_save_dirty=1;
+}
+
 static void damage_vehicle(FlatVehicle *v,int damage) {
-    if (!v || !v->active || damage<=0) return;
+    if (!v || !v->active || damage<0) return;
     if (damage<=4) {
         v->hit_direction = v->hit_direction < 0 ? 1 : -1;
         v->hit_ticks = 10;
         v->damage_taken += 10*damage;
         if (v->damage_taken<=40) return;
     }
+    if (g_ridden_boat==v) toggle_boat_rider(v);
     v->active=0;
     g_save_dirty=1;
     if (v->type==FLAT_VEHICLE_BOAT) {
@@ -9625,7 +9683,7 @@ static void update_projectiles(void) {
 }
 
 /* Centered bodies without a living entity's step-up retry. */
-static int move_centered_body(float *x, float *y, float *z, float *mx, float *my, float *mz,
+static int move_centered_body(const FlatVehicle *self, float *x, float *y, float *z, float *mx, float *my, float *mz,
                               float w, float h, int *grounded) {
     float dx=*mx, dy=*my, dz=*mz;
     FlatAABB box = {*x-w,*y-h,*z-w,*x+w,*y+h,*z+w};
@@ -9634,7 +9692,7 @@ static int move_centered_body(float *x, float *y, float *z, float *mx, float *my
     if (dy < 0) sweep.miny += dy; else sweep.maxy += dy;
     if (dz < 0) sweep.minz += dz; else sweep.maxz += dz;
     FlatAABB boxes[128];
-    int n = flat_get_collision_boxes(&sweep, boxes, 128);
+    int n = movement_boxes(&sweep, boxes, 128, self);
     float odx=dx, ody=dy, odz=dz;
     for (int i=0;i<n;++i) dy=aabb_clip_y(&boxes[i],&box,dy);
     aabb_offset(&box,0,dy,0);
@@ -9679,7 +9737,7 @@ static void update_xp_orbs(void) {
             o->my += ny/nd*pull*0.10f;
             o->mz += nz/nd*pull*0.10f;
         }
-        move_centered_body(&o->x,&o->y,&o->z,&o->mx,&o->my,&o->mz,.25f,.25f,&o->on_ground);
+        move_centered_body(NULL,&o->x,&o->y,&o->z,&o->mx,&o->my,&o->mz,.25f,.25f,&o->on_ground);
         float friction=0.98f;
         if (o->on_ground) {
             int below=flat_get_block((int)floorf(o->x),(int)floorf(o->y-0.25f)-1,(int)floorf(o->z));
@@ -10023,7 +10081,7 @@ static int spawn_flat_vehicle(int type, float x, float y, float z, float yaw) {
     int slot = -1;
     if (type <= 0) return 0;
     for (int i = 0; i < MAX_VEHICLE_ENTITIES; ++i) if (!g_vehicles[i].active) { slot = i; break; }
-    if (slot < 0) slot = 0;
+    if (slot < 0) return 0;
     FlatVehicle *v = &g_vehicles[slot];
     memset(v, 0, sizeof(*v));
     v->active = 1;
@@ -10049,7 +10107,82 @@ static int boat_slice_wet(const FlatVehicle *v, float bottom) {
     return 0;
 }
 
+static void boat_wake(const FlatVehicle *v, float speed) {
+    if (speed<=.15f) return;
+    float angle=v->yaw*(float)M_PI/180.f, c=cosf(angle), s=sinf(angle);
+    for (int i=0;i<1.f+speed*60.f;++i) {
+        float u=pex_rand_float01()*2.f-1.f, side=(rand()&1) ? .7f : -.7f;
+        float along=-u*.8f;
+        if (rand()&1) { along=1.f; side=u*.7f; }
+        add_splash_particle(v->x+c*along+s*side,v->y-.125f,v->z+s*along-c*side,v->mx,v->my,v->mz);
+    }
+}
+
+static void push_from_boat(FlatVehicle *v,float x,float z,float range,float *mx,float *mz) {
+    float dx=x-v->x, dz=z-v->z;
+    float inf=fmaxf(fabsf(dx),fabsf(dz));
+    if (inf<.01f || inf>=range) return;
+    float inv=1.f/sqrtf(inf), force=.05f*inv*fminf(1.f,inv);
+    v->mx-=dx*force; v->mz-=dz*force;
+    *mx+=dx*force; *mz+=dz*force;
+}
+
+static void boat_contacts(FlatVehicle *v) {
+    for (int i=0;i<MAX_VEHICLE_ENTITIES;++i) {
+        FlatVehicle *other=&g_vehicles[i];
+        if (!other->active || other==v || other->type!=FLAT_VEHICLE_BOAT) continue;
+        if (fabsf(other->y-v->y)<.6f)
+            push_from_boat(v,other->x,other->z,1.7f,&other->mx,&other->mz);
+    }
+    if (v!=g_ridden_boat && !g_player_dead && g_player_y-1.62f<v->y+.3f && g_player_y+.18f>v->y-.3f)
+        push_from_boat(v,g_player_x,g_player_z,1.25f,&g_player_motion_x,&g_player_motion_z);
+    for (int i=0;i<MAX_PASSIVE_MOBS;++i) {
+        PassiveMob *m=&g_passive_mobs[i];
+        if (!m->active || m->death_time || m->y>=v->y+.3f || m->y+m->height<=v->y-.3f) continue;
+        push_from_boat(v,m->x,m->z,.95f+m->width*.5f,&m->mx,&m->mz);
+    }
+    for (int i=0;i<4;++i) {
+        int x=(int)floorf(v->x+((i&1) ? .4f : -.4f)), y=(int)floorf(v->y);
+        int z=(int)floorf(v->z+((i&2) ? .4f : -.4f));
+        if (flat_get_block(x,y,z)==BLOCK_SNOW_LAYER) flat_set_block(x,y,z,0);
+    }
+}
+
+/* Base entity contact is distinct from the five buoyancy slices. */
+static void boat_environment(FlatVehicle *v) {
+    int water=entity_water_box(v->x-.749f,v->y+.101f,v->z-.749f,
+        v->x+.749f,v->y-.101f,v->z+.749f,&v->mx,&v->my,&v->mz);
+    if (water && !v->in_water && v->age>1) {
+        float volume=fminf(1.f,.2f*sqrtf(v->my*v->my+.2f*(v->mx*v->mx+v->mz*v->mz)));
+        pex_sound_play_at("random.splash",v->x,v->y,v->z,volume,1.f+(pex_rand_float01()-pex_rand_float01())*.4f);
+        spawn_water_entry_particles(v->x,v->y-.3f,v->z,v->mx,v->my,v->mz,1.5f);
+    }
+    v->in_water=water;
+    if (water || (v->fire_ticks>0 && fire_rain_at((int)floorf(v->x),(int)floorf(v->y),(int)floorf(v->z))))
+        v->fire_ticks=0;
+    if (v->fire_ticks>0) {
+        if (v->fire_ticks%20==0) damage_vehicle(v,1);
+        --v->fire_ticks;
+    }
+    int heat=0;
+    for (int x=(int)floorf(v->x-.749f);x<=(int)floorf(v->x+.749f);++x)
+    for (int y=(int)floorf(v->y-.299f);y<=(int)floorf(v->y+.299f);++y)
+    for (int z=(int)floorf(v->z-.749f);z<=(int)floorf(v->z+.749f);++z) {
+        int id=flat_get_block(x,y,z);
+        if (block_is_lava(id)) heat=4;
+        else if (id==BLOCK_FIRE && !heat) heat=1;
+    }
+    if (heat) {
+        damage_vehicle(v,heat);
+        if (!water) v->fire_ticks=heat==4 ? 300 : 160;
+    }
+}
+
 static void move_boat(FlatVehicle *v) {
+    boat_environment(v);
+    if (!v->active) return;
+    float speed=hypotf(v->mx,v->mz);
+    boat_wake(v,speed);
     int wet = 0;
     for (int i=0;i<5;++i) {
         float bottom = v->y-.425f+.12f*i;
@@ -10060,13 +10193,16 @@ static void move_boat(FlatVehicle *v) {
         if (v->my<0) v->my*=.5f;
         v->my+=.007f;
     }
-    float speed2=v->mx*v->mx+v->mz*v->mz;
+    if (v==g_ridden_boat) {
+        v->mx+=.2f*g_player_motion_x;
+        v->mz+=.2f*g_player_motion_z;
+    }
     v->mx=fmaxf(-.4f,fminf(v->mx,.4f));
     v->mz=fmaxf(-.4f,fminf(v->mz,.4f));
     if (v->on_ground) { v->mx*=.5f; v->my*=.5f; v->mz*=.5f; }
     float old_x=v->x, old_z=v->z;
-    int wall=move_centered_body(&v->x,&v->y,&v->z,&v->mx,&v->my,&v->mz,.75f,.30f,&v->on_ground);
-    if (wall && speed2>.04f) { damage_vehicle(v,5); return; }
+    int wall=move_centered_body(v,&v->x,&v->y,&v->z,&v->mx,&v->my,&v->mz,.75f,.30f,&v->on_ground);
+    if (wall && speed>.2f) { damage_vehicle(v,5); return; }
     v->mx*=.99f; v->my*=.95f; v->mz*=.99f;
     float dx=old_x-v->x, dz=old_z-v->z;
     if (dx*dx+dz*dz>.001f) {
@@ -10075,6 +10211,13 @@ static void move_boat(FlatVehicle *v) {
         while (turn< -180.f) turn+=360.f;
         v->yaw+=fmaxf(-20.f,fminf(20.f,turn));
     }
+    boat_contacts(v);
+    if (v==g_ridden_boat) {
+        g_boat_turn_remaining+=v->yaw-v->prev_yaw;
+        while (g_boat_turn_remaining>=180.f) g_boat_turn_remaining-=360.f;
+        while (g_boat_turn_remaining< -180.f) g_boat_turn_remaining+=360.f;
+    }
+    if (dx || dz || v->y!=v->prev_y) g_save_dirty=1;
 }
 
 static void move_cart(FlatVehicle *v) {
@@ -10086,7 +10229,7 @@ static void move_cart(FlatVehicle *v) {
         v->mx=fmaxf(-.4f,fminf(v->mx,.4f));
         v->mz=fmaxf(-.4f,fminf(v->mz,.4f));
         if (v->on_ground) { v->mx*=.5f; v->my*=.5f; v->mz*=.5f; }
-        move_centered_body(&v->x,&v->y,&v->z,&v->mx,&v->my,&v->mz,.49f,.35f,&v->on_ground);
+        move_centered_body(v,&v->x,&v->y,&v->z,&v->mx,&v->my,&v->mz,.49f,.35f,&v->on_ground);
         if (!v->on_ground) { v->mx*=.95f; v->my*=.95f; v->mz*=.95f; }
         return;
     }
@@ -10110,7 +10253,7 @@ static void move_cart(FlatVehicle *v) {
     float step=fmaxf(-.4f,fminf(.4f,speed));
     v->y=y+.5f+(slope ? 1.f : 0.f);
     v->mx=step*dx; v->my=0; v->mz=step*dz;
-    int wall=move_centered_body(&v->x,&v->y,&v->z,&v->mx,&v->my,&v->mz,.49f,.35f,&v->on_ground);
+    int wall=move_centered_body(v,&v->x,&v->y,&v->z,&v->mx,&v->my,&v->mz,.49f,.35f,&v->on_ground);
     if (slope) v->y=y+.5f+(slope>0 ? along+step : 1.f-along-step);
     speed=wall ? 0 : speed*.96f;
     if (rail==BLOCK_POWERED_RAIL && (meta&8)) {
@@ -10124,6 +10267,8 @@ static void move_cart(FlatVehicle *v) {
 }
 
 static void update_vehicles(void) {
+    if (g_ridden_boat && (g_player_dead || g_mp_connected || !g_ridden_boat->active))
+        g_ridden_boat=NULL;
     for (int i = 0; i < MAX_VEHICLE_ENTITIES; ++i) {
         FlatVehicle *v = &g_vehicles[i];
         if (!v->active) continue;
@@ -10133,7 +10278,10 @@ static void update_vehicles(void) {
         if (v->damage_taken>0) --v->damage_taken;
         if (v->type == FLAT_VEHICLE_BOAT) move_boat(v);
         else move_cart(v);
-        if (v->y < -32.f) v->active=0;
+        if (v->y < -64.f) {
+            if (v==g_ridden_boat) g_ridden_boat=NULL;
+            v->active=0;
+        }
     }
 }
 
@@ -10204,12 +10352,16 @@ static int try_use_boat_item(ItemStack *held) {
     if (!held || stack_empty(held) || held->id != ITEM_BOAT) return 0;
     FlatRayHit hit;
     if (!flat_raycast_boat_target(&hit)) return 0;
+    /* ItemBoat checks the eye against expanded entity bounds. An entity
+       farther down the ray does not by itself cancel the placement. */
+    float t;
+    if (!g_mp_connected && ((passive_mob_raycast(5.f,&t) && t==0.f) ||
+        local_nonliving_pick(5.f,0,NULL)==0.f)) return 0;
     int by = hit.by;
     if (flat_get_block(hit.bx, hit.by, hit.bz) == BLOCK_SNOW_LAYER) by--;
     if (!spawn_flat_vehicle(FLAT_VEHICLE_BOAT, (float)hit.bx + 0.5f, (float)by + 1.3f, (float)hit.bz + 0.5f, 0.f)) return 0;
     consume_held_stack_one(held, 0);
     if (!g_mp_connected) g_save_dirty = 1;
-    restart_hand_swing();
     return 1;
 }
 
@@ -10415,7 +10567,7 @@ static int try_throw_item(ItemStack *held, int clicked_block) {
         if (clicked_block) pex_net_send_use_item_air();
         return 1;
     }
-    if (id == ITEM_ENDER_PEARL && (player_is_creative() || g_player_riding_passive_mob >= 0)) return 0;
+    if (id == ITEM_ENDER_PEARL && (player_is_creative() || g_ridden_boat || g_player_riding_passive_mob >= 0)) return 0;
     if (!pex_spawn_projectile_with_speed(type,0,1.5f,0,0)) return 0;
     pex_sound_play("random.bow",0.5f,0.4f / (pex_rand_float01()*0.4f+0.8f));
     consume_held_stack_one(held,0);
@@ -10448,6 +10600,13 @@ static int placement_obstructed(int id, int meta, int x, int y, int z) {
     FlatAABB player = {g_player_x-.3f,g_player_y-1.619f,g_player_z-.3f,
                        g_player_x+.3f,g_player_y+.179f,g_player_z+.3f};
     for (int i=0; i<count; ++i) if (flat_aabb_intersects_aabb(&player,&boxes[i])) return 1;
+    for (int j=0;j<MAX_VEHICLE_ENTITIES;++j) {
+        const FlatVehicle *v=&g_vehicles[j];
+        if (!v->active) continue;
+        float w=v->type==FLAT_VEHICLE_BOAT ? .75f : .49f, h=vehicle_half_height(v->type);
+        FlatAABB body={v->x-w,v->y-h,v->z-w,v->x+w,v->y+h,v->z+w};
+        for (int i=0;i<count;++i) if (flat_aabb_intersects_aabb(&body,&boxes[i])) return 1;
+    }
     for (int j=0; j<MAX_PASSIVE_MOBS; ++j) {
         const PassiveMob *m = &g_passive_mobs[j];
         if (!m->active || m->death_time > 0) continue;
@@ -10718,6 +10877,7 @@ static void use_local_bed(int x, int y, int z) {
     world_left_mouse_released();
     g_sleep_consumed_attack = key_down_vk(VK_LBUTTON);
     g_sleep_bed = bed;
+    if (g_ridden_boat) toggle_boat_rider(g_ridden_boat);
     g_sleep_ticks = 1;
     g_right_use_button_down = 0;
     g_player_motion_x = g_player_motion_y = g_player_motion_z = 0;
@@ -11431,7 +11591,7 @@ static int falling_block_can_fall_through(int id) {
 
 static int move_falling_block(FlatFallingBlock *fb) {
     int grounded;
-    move_centered_body(&fb->x,&fb->y,&fb->z,&fb->mx,&fb->my,&fb->mz,.49f,.49f,&grounded);
+    move_centered_body(NULL,&fb->x,&fb->y,&fb->z,&fb->mx,&fb->my,&fb->mz,.49f,.49f,&grounded);
     if (grounded) { fb->mx*=.7f; fb->mz*=.7f; }
     return grounded;
 }

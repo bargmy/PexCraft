@@ -3657,19 +3657,18 @@ static void update_portal_ambient_effects(void) {
     }
 }
 
-static void spawn_water_entry_particles(float x, float y, float z, float mx, float mz) {
-    float width = 0.6f; /* player width in Entity.java */
+static void spawn_water_entry_particles(float x, float y, float z, float mx, float my, float mz, float width) {
     int n = (int)(1.0f + width * 20.0f);
     float floor_y = floorf(y);
     for (int i = 0; i < n; ++i) {
         float ox = (frand01() * 2.0f - 1.0f) * width;
         float oz = (frand01() * 2.0f - 1.0f) * width;
-        add_bubble_particle(x + ox, floor_y + 1.0f, z + oz, mx, -frand01() * 0.2f, mz);
+        add_bubble_particle(x + ox, floor_y + 1.0f, z + oz, mx, my-frand01() * 0.2f, mz);
     }
     for (int i = 0; i < n; ++i) {
         float ox = (frand01() * 2.0f - 1.0f) * width;
         float oz = (frand01() * 2.0f - 1.0f) * width;
-        add_splash_particle(x + ox, floor_y + 1.0f, z + oz, mx, 0.0f, mz);
+        add_splash_particle(x + ox, floor_y + 1.0f, z + oz, mx, my, mz);
     }
 }
 
@@ -4611,6 +4610,8 @@ static void draw_vehicle_minecart_model(int type) {
     }
 }
 
+static void draw_entity_flames(float x, float y, float z, float scale, int layers);
+
 static void draw_vehicles(float partial) {
     if (!tex_terrain.id) return;
     glEnable(GL_TEXTURE_2D);
@@ -4640,21 +4641,27 @@ static void draw_vehicles(float partial) {
         }
         else draw_vehicle_minecart_model(v->type);
         glPopMatrix();
+        if (v->fire_ticks>0) {
+            glEnable(GL_ALPHA_TEST);
+            glAlphaFunc(GL_GREATER,.1f);
+            draw_entity_flames(x,y-.3f,z,2.1f,1);
+            glDisable(GL_ALPHA_TEST);
+        }
     }
 }
 
 static int entity_item_light_prepare(float x, float y, float z);
 
-static void draw_projectile_fire_overlay_125(float x, float y, float z) {
+static void draw_entity_flames(float x, float y, float z, float scale, int layers) {
     if (!tex_terrain.id) return;
     glBindTexture(GL_TEXTURE_2D, tex_terrain.id);
     glPushMatrix();
     glTranslatef(x, y, z);
-    glScalef(0.7f, 0.7f, 0.7f); /* EntityArrow width 0.5 * Render fire scale 1.4. */
+    glScalef(scale,scale,scale);
     glRotatef(-g_player_yaw, 0, 1, 0);
     glColor4f(1, 1, 1, 1);
     float half = 0.5f, yoff = 0.0f, zoff = 0.0f;
-    for (int layer = 0; layer < 2; ++layer) {
+    for (int layer = 0; layer < layers; ++layer) {
         int tile = 31 + (layer & 1) * 16;
         float u0, v0, u1, v1;
         terrain_tile_uv(tile, &u0, &v0, &u1, &v1);
@@ -4768,7 +4775,7 @@ static void draw_projectiles(float partial) {
             draw_projectile_billboard_quad(item == ITEM_POTION ? 154 : item_icon_tile(item));
         }
         glPopMatrix();
-        if (p->fire_ticks > 0) draw_projectile_fire_overlay_125(x, y, z);
+        if (p->fire_ticks > 0) draw_entity_flames(x, y, z,.7f,2);
     }
     glDisable(GL_ALPHA_TEST);
     glBindTexture(GL_TEXTURE_2D,tex_items.id);
@@ -10337,7 +10344,7 @@ static void draw_armor_model_for_slots(const ItemStack armor_slots[4], int allow
                                        float body_pitch, float head_pitch, float head_yaw,
                                        float right_arm_pitch, float right_arm_yaw, float right_arm_roll,
                                        float left_arm_pitch, float left_arm_yaw, float left_arm_roll,
-                                       float right_leg_pitch, float left_leg_pitch) {
+                                       float right_leg_pitch, float left_leg_pitch, float leg_yaw) {
     if (!armor_slots) return;
 
     for (int pass = 0; pass < 4; pass++) {
@@ -10373,12 +10380,12 @@ static void draw_armor_model_for_slots(const ItemStack armor_slots[4], int allow
         } else if (pass == 2) {
             /* Leggings pass: Beta uses armor layer 2 with the slimmer 0.5F model and includes the waist. */
             steve_part(16, 16, 0, 0, 0, -4, 0, -2, 8, 12, 4, 0.5f, 0, body_pitch, 0, 0);
-            steve_part(0, 16, -2, leg_pivot_y, leg_pivot_z, -2, 0, -2, 4, 12, 4, 0.5f, 0, right_leg_pitch, 0, 0);
-            steve_part(0, 16,  2, leg_pivot_y, leg_pivot_z, -2, 0, -2, 4, 12, 4, 0.5f, 1, left_leg_pitch, 0, 0);
+            steve_part(0, 16, -2, leg_pivot_y, leg_pivot_z, -2, 0, -2, 4, 12, 4, 0.5f, 0, right_leg_pitch, leg_yaw, 0);
+            steve_part(0, 16,  2, leg_pivot_y, leg_pivot_z, -2, 0, -2, 4, 12, 4, 0.5f, 1, left_leg_pitch, -leg_yaw, 0);
         } else {
             /* Boots pass: both legs from armor layer 1. */
-            steve_part(0, 16, -2, leg_pivot_y, leg_pivot_z, -2, 0, -2, 4, 12, 4, 1.0f, 0, right_leg_pitch, 0, 0);
-            steve_part(0, 16,  2, leg_pivot_y, leg_pivot_z, -2, 0, -2, 4, 12, 4, 1.0f, 1, left_leg_pitch, 0, 0);
+            steve_part(0, 16, -2, leg_pivot_y, leg_pivot_z, -2, 0, -2, 4, 12, 4, 1.0f, 0, right_leg_pitch, leg_yaw, 0);
+            steve_part(0, 16,  2, leg_pivot_y, leg_pivot_z, -2, 0, -2, 4, 12, 4, 1.0f, 1, left_leg_pitch, -leg_yaw, 0);
         }
         steve_set_tint(1.0f, 1.0f, 1.0f);
         glColor4f(1, 1, 1, 1);
@@ -10421,6 +10428,15 @@ static void draw_third_person_player(void) {
     float arm_extra_pitch = 0.0f;
     float leg_pivot_y = 12.0f;
     float leg_pivot_z = 0.0f;
+
+    float leg_yaw=0;
+    if (pr->riding_boat) {
+        right_arm_pitch-=36.f;
+        left_arm_pitch-=36.f;
+        right_leg_pitch=left_leg_pitch=-72.f;
+        leg_yaw=18.f;
+        sneaking=0;
+    }
 
     /* ModelBiped.heldItemRight = 3 while blocking. */
     if (player_is_blocking_125())
@@ -10487,15 +10503,15 @@ static void draw_third_person_player(void) {
     steve_part(16, 16, 0, 0, 0, -4, 0, -2, 8, 12, 4, 0.0f, 0, body_pitch, 0, 0);
     steve_part(40, 16, -5, 2, 0, -3, -2, -2, 4, 12, 4, 0.0f, 0, right_arm_pitch, right_arm_yaw, right_arm_roll);
     steve_part(40, 16,  5, 2, 0, -1, -2, -2, 4, 12, 4, 0.0f, 1, left_arm_pitch, left_arm_yaw, left_arm_roll);
-    steve_part(0, 16, -2, leg_pivot_y, leg_pivot_z, -2, 0, -2, 4, 12, 4, 0.0f, 0, right_leg_pitch, 0, 0);
-    steve_part(0, 16,  2, leg_pivot_y, leg_pivot_z, -2, 0, -2, 4, 12, 4, 0.0f, 1, left_leg_pitch, 0, 0);
+    steve_part(0, 16, -2, leg_pivot_y, leg_pivot_z, -2, 0, -2, 4, 12, 4, 0.0f, 0, right_leg_pitch, leg_yaw, 0);
+    steve_part(0, 16,  2, leg_pivot_y, leg_pivot_z, -2, 0, -2, 4, 12, 4, 0.0f, 1, left_leg_pitch, -leg_yaw, 0);
     steve_part(0, 0, 0, head_pivot_y, 0, -4, -8, -4, 8, 8, 8, 0.0f, 0, pitch, 0, 0);
     steve_part(32, 0, 0, head_pivot_y, 0, -4, -8, -4, 8, 8, 8, 0.5f, 0, pitch, 0, 0);
     draw_armor_model_for_slots(g_armor_inventory, 0, head_pivot_y, leg_pivot_y, leg_pivot_z,
                                body_pitch, pitch, 0.0f,
                                right_arm_pitch, right_arm_yaw, right_arm_roll,
                                left_arm_pitch, left_arm_yaw, left_arm_roll,
-                               right_leg_pitch, left_leg_pitch);
+                               right_leg_pitch, left_leg_pitch, leg_yaw);
     draw_local_player_held_item_125(x, eye_y, z, right_arm_pitch, right_arm_yaw, right_arm_roll);
 
     glDisable(GL_ALPHA_TEST);
@@ -10788,7 +10804,7 @@ static void draw_multiplayer_remote_players(const FlatFrustum *fr, int remote_pl
                                        body_pitch, pitch, 0.0f,
                                        right_arm_pitch, right_arm_yaw, right_arm_roll,
                                        left_arm_pitch, left_arm_yaw, left_arm_roll,
-                                       right_leg_pitch, left_leg_pitch);
+                                       right_leg_pitch, left_leg_pitch, 0);
             draw_remote_player_held_item(r, right_arm_pitch, right_arm_yaw, right_arm_roll);
         }
         glPopMatrix();

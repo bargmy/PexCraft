@@ -2143,6 +2143,7 @@ typedef struct FlatVehicle {
     int age;
     int on_ground;
     int hit_ticks, hit_direction;
+    int in_water, fire_ticks;
     int damage_taken; /* transient impact damage, decays each tick */
 } FlatVehicle;
 
@@ -2540,6 +2541,9 @@ static int reserve_pending_drops(int required) {
     return 1;
 }
 static FlatVehicle g_vehicles[MAX_VEHICLE_ENTITIES];
+/* Local rider only. The network backend owns its mounts. */
+static FlatVehicle *g_ridden_boat;
+static float g_boat_turn_remaining;
 static JukeboxTile g_jukebox_tiles[MAX_JUKEBOX_TILES];
 static PexPotionEffectState g_player_potion_effects[PEX_POTION_MAX];
 static PexMapData g_map_data[MAX_MAP_DATA];
@@ -2721,6 +2725,7 @@ static float g_render_arm_pitch = 0.0f, g_prev_render_arm_pitch = 0.0f;
 static float g_frame_partial = 0.0f;
 
 typedef struct PexPlayerRenderState {
+    int riding_boat;
     float x, y, z;
     float prev_x, prev_y, prev_z;
     float yaw, pitch;
@@ -3335,7 +3340,7 @@ static float frand01(void);
 static void spawn_food_particles(int id, int count);
 static void spawn_block_destroy_particles(int bx, int by, int bz, int block_id);
 static void spawn_block_hit_particle(int bx, int by, int bz, int face, int block_id);
-static void spawn_water_entry_particles(float x, float y, float z, float mx, float mz);
+static void spawn_water_entry_particles(float x, float y, float z, float mx, float my, float mz, float width);
 static void start_melee_particles(const PassiveMob *mob, int critical, int enchanted);
 static void add_crit_particle(float x, float y, float z, float mx, float my, float mz);
 static void add_smoke_particle(float x, float y, float z, float mx, float my, float mz, float size);
