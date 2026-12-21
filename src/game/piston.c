@@ -94,8 +94,10 @@ static void piston_push_entities(PistonMotion *p,float cut,float step) {
     }
     for (int i=0;i<MAX_VEHICLE_ENTITIES;i++) {
         FlatVehicle *v=&g_vehicles[i];
-        if (v->active) piston_displace(cell,d,step,&v->x,&v->y,&v->z,
-            v->type==FLAT_VEHICLE_BOAT ? .75f : .49f,.35f,.35f);
+        if (!v->active) continue;
+        int boat = v->type == FLAT_VEHICLE_BOAT;
+        float half_height = vehicle_half_height(v->type);
+        piston_displace(cell,d,step,&v->x,&v->y,&v->z,boat ? .75f : .49f,half_height,half_height);
     }
     for (int i=0;i<MAX_XP_ORBS;i++) {
         FlatXPOrb *o=&g_xp_orbs[i];

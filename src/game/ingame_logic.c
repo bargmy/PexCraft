@@ -1006,9 +1006,7 @@ static void player_set_sprinting_125(int sprinting) {
 }
 
 static int player_can_sprint_125(void) {
-    /* Java 1.2.5 EntityPlayerSP uses FoodStats > 6.0F.  Creative players keep
-       damage disabled and effectively have food for client sprint gating. */
-    return player_is_creative() || g_player_food_level > 6;
+    return g_player_food_level > 6 || (g_mp_connected && player_is_creative());
 }
 
 static int player_is_using_bow_125(void) {
@@ -1311,7 +1309,7 @@ static void ingame_tick(void) {
         if (key_down_vk(g_opts.keys[3])) strafe -= 1.0f;
         jumping = key_down_vk(g_opts.keys[4]);
         sneaking = key_down_vk(g_opts.keys[5]);
-        sprint_key_down = key_down_vk(g_opts.keys[PEX_KEY_SPRINT]);
+        sprint_key_down = g_mp_connected && key_down_vk(g_opts.keys[PEX_KEY_SPRINT]);
         forward_for_sprint = (raw_forward_input >= 0.8f) ? 1 : 0;
 
         /* Keep Java 1.2.5's double-tap-forward sprint, and also expose the
@@ -1321,7 +1319,8 @@ static void ingame_tick(void) {
            normal food/item/sneak gates permit it; releasing the key does not
            cancel an already-started sprint, matching EntityPlayerSP 1.8.8. */
         if (g_player_on_ground && !g_prev_sprint_forward && forward_for_sprint &&
-            !g_player_sprinting && player_can_sprint_125() && !sneaking && !using_item) {
+            !g_player_sprinting && player_can_sprint_125() && !sneaking && !using_item &&
+            (g_mp_connected || !player_has_potion(PEX_POTION_BLINDNESS))) {
             if (g_sprint_toggle_timer == 0 && !sprint_key_down) {
                 g_sprint_toggle_timer = 7;
             } else {
@@ -1423,12 +1422,9 @@ static void ingame_tick(void) {
     /* Use the same support block for acceleration and drag through takeoff. */
     float ground_drag = player_ground_drag();
 
-    if (!g_creative_flying || g_mp_join_backend == PEX_MP_JOIN_BACKEND_JAVA_PROTOCOL_47JE) {
-        /* EntityLivingBase.onLivingUpdate applies this after MovementInput has
-           already handled sneak's 0.3 multiplier. */
-        strafe *= 0.98f;
-        forward *= 0.98f;
-    }
+    /* Living input is damped before the flight acceleration override. */
+    strafe *= 0.98f;
+    forward *= 0.98f;
 
     float input_len = sqrtf(strafe * strafe + forward * forward);
     if (input_len >= 0.01f) {

@@ -3,7 +3,10 @@
 
 #define PASSIVE_MOB_SAVE_VERSION 38
 
-static PassiveMob *passive_mob_raycast(float max_dist, float *out_t);
+static float player_mob_pick_limit(void) {
+    float blocks = player_is_creative() ? 5.f : 4.f;
+    return g_mp_connected ? blocks : local_nonliving_pick(local_entity_limit(player_block_ray(blocks, 0)), 0);
+}
 static void passive_mob_assign_owner(PassiveMob *m);
 static int passive_mob_is_owned_by_player(const PassiveMob *m);
 static void passive_owned_wolves_target_mob_125(PassiveMob *target);
@@ -25,7 +28,6 @@ static void passive_dragon_tick_living_125(PassiveMob *m);
 static int passive_dragon_tick_death_125(PassiveMob *m);
 static void passive_dragon_crystals_tick_125(PassiveMob *dragon);
 static void passive_dragon_crystals_draw_125(float partial);
-static int passive_dragon_crystal_player_attack_125(float max_dist, float mob_t);
 static int passive_dragon_player_part_damage_125(const PassiveMob *dragon, int base_damage);
 static int passive_dragon_segment_part_hit_125(const PassiveMob *dragon,
                                                 float x0, float y0, float z0,
@@ -626,15 +628,16 @@ static int passive_mob_aabb_has_liquid_box(float minx, float miny, float minz, f
 }
 
 static int passive_mob_in_water(const PassiveMob *m) {
-    float hw = m->width * 0.5f;
-    return passive_mob_aabb_has_liquid_box(m->x - hw, m->y - 0.40f, m->z - hw,
-                                           m->x + hw, m->y + m->height, m->z + hw, 1);
+    /* expand(0,-.4,0) contracts both vertical faces before the inset. */
+    float hw = m->width * .5f;
+    return passive_mob_aabb_has_liquid_box(m->x-hw+.001f,m->y+.401f,m->z-hw+.001f,
+                                           m->x+hw,m->y+m->height-.4f,m->z+hw,1);
 }
 
+static int passive_mob_in_lava_125(const PassiveMob *m);
+
 static int passive_mob_in_liquid(const PassiveMob *m) {
-    float hw = m->width * 0.5f;
-    return passive_mob_aabb_has_liquid_box(m->x - hw, m->y - 0.40f, m->z - hw,
-                                           m->x + hw, m->y + m->height, m->z + hw, 0);
+    return passive_mob_in_water(m) || passive_mob_in_lava_125(m);
 }
 
 static int passive_mob_aabb_has_block_125(const PassiveMob *m, int wanted) {
@@ -652,7 +655,7 @@ static int passive_mob_in_lava_125(const PassiveMob *m) {
     if (!m) return 0;
     float hw = m->width * 0.5f;
     int x0 = (int)floorf(m->x - hw + 0.10f), x1 = (int)floorf(m->x + hw - 0.10f);
-    int y0 = (int)floorf(m->y - 0.30f), y1 = (int)floorf(m->y + m->height - 0.10f);
+    int y0 = (int)floorf(m->y + 0.40f), y1 = (int)floorf(m->y + m->height - 0.40f);
     int z0 = (int)floorf(m->z - hw + 0.10f), z1 = (int)floorf(m->z + hw - 0.10f);
     for (int y = y0; y <= y1; ++y) for (int z = z0; z <= z1; ++z) for (int x = x0; x <= x1; ++x) {
         int id = flat_get_block(x, y, z);
@@ -1105,6 +1108,7 @@ static int passive_path_reserve(PassiveMob *m, int need) {
 }
 
 static void passive_mobs_reset(void) {
+    memset(g_melee_bursts, 0, sizeof(g_melee_bursts));
     for (int i = 0; i < MAX_PASSIVE_MOBS; ++i) passive_path_release_storage(&g_passive_mobs[i]);
     memset(g_passive_mobs, 0, sizeof(g_passive_mobs));
     g_passive_next_entity_id = 1;
@@ -2121,7 +2125,7 @@ static int passive_mobs_apply_dye_to_target(int dye_damage) {
     int wool_meta;
     if (g_mp_connected || g_player_dead) return 0;
     if ((dye_damage & 15) == 15) return 0; /* Bone meal uses block code, not sheep dyeing. */
-    float reach = player_is_creative() ? 5.0f : 4.0f;
+    float reach = player_mob_pick_limit();
     m = passive_mob_raycast(reach, &mob_t);
     if (!m || m->type != PASSIVE_MOB_SHEEP || m->sheared) return 0;
     wool_meta = dye_to_wool_meta(dye_damage & 15);
@@ -2267,8 +2271,11 @@ static void passive_mob_on_attacked_by_source(PassiveMob *m, const PexDamageSour
             int owner_hit = ((m->type == PASSIVE_MOB_WOLF || m->type == PASSIVE_MOB_OCELOT) &&
                              passive_mob_is_owned_by_player(m));
             m->revenge_entity_id = 0;
-            m->revenge_timer = 100;
-            if (owner_hit) {
+            m->revenge_timer = 60;
+            /* Hurt memory drives panic independently of attack selection.
+               Skeleton retaliation is selected by the revenge task below. */
+            if (m->type == PASSIVE_MOB_SKELETON) return;
+            if (owner_hit || (passive_mob_is_breedable_type(m->type) && m->type != PASSIVE_MOB_WOLF)) {
                 m->target_entity_id = -1;
                 m->target_mob_index = -1;
                 if (m->type == PASSIVE_MOB_WOLF) {
@@ -2284,10 +2291,12 @@ static void passive_mob_on_attacked_by_source(PassiveMob *m, const PexDamageSour
                    source->true_mob_index >= 0 && source->true_mob_index < MAX_PASSIVE_MOBS) {
             PassiveMob *attacker = &g_passive_mobs[source->true_mob_index];
             if (attacker->active && attacker->death_time <= 0) {
-                m->target_mob_index = source->true_mob_index;
-                m->target_entity_id = attacker->entity_id;
+                if (m->type != PASSIVE_MOB_SKELETON && m->type != PASSIVE_MOB_OCELOT) {
+                    m->target_mob_index = source->true_mob_index;
+                    m->target_entity_id = attacker->entity_id;
+                }
                 m->revenge_entity_id = attacker->entity_id;
-                m->revenge_timer = 100;
+                m->revenge_timer = 60;
             }
         }
         /* Village.addOrRenewAgressor is invoked by EntityVillager when hurt.
@@ -2352,7 +2361,8 @@ static void passive_mob_start_death(PassiveMob *m, const PexDamageSource *source
 }
 
 static int pex_mob_attack_entity_from(PassiveMob *m, PexDamageSource source, int damage) {
-    if (!m || !m->active || m->death_time > 0 || damage <= 0) return 0;
+    if (!m || !m->active || m->death_time > 0 || damage < 0 ||
+        (damage == 0 && source.type != PEX_DAMAGE_THROWN)) return 0;
     if (m->type == PASSIVE_MOB_ENDERMAN && source.projectile) {
         /* EntityEnderman.attackEntityFrom: indirect projectiles do not damage it;
            retry random teleport up to 64 times before discarding the hit. */
@@ -2369,7 +2379,9 @@ static int pex_mob_attack_entity_from(PassiveMob *m, PexDamageSource source, int
     } else if (m->type == PASSIVE_MOB_OCELOT) {
         m->sitting = 0;
     }
-    if (source.fire_damage && (passive_mob_is_fire_immune_125(m->type) || pex_passive_has_potion(m, PEX_POTION_FIRE_RESISTANCE))) return 0;
+    if (m->type==PASSIVE_MOB_GHAST && source.type==PEX_DAMAGE_FIREBALL && source.true_kind==PEX_DAMAGE_ENTITY_PLAYER)
+        damage = 1000;
+    else if (source.fire_damage && (passive_mob_is_fire_immune_125(m->type) || pex_passive_has_potion(m, PEX_POTION_FIRE_RESISTANCE))) return 0;
     m->age = 0;
     int incoming = damage;
     int play_hurt = 1;
@@ -2569,7 +2581,9 @@ static void player_melee_hit_125(PassiveMob *m) {
     int extra = player_melee_enchantment_roll(held, m);
     if (damage <= 0 && !extra) return;
     int crit_range = damage / 2 + 2;
-    if (crit_range > 0 && player_melee_can_crit()) extra += rand() % crit_range;
+    int critical = player_melee_can_crit();
+    int enchanted = extra > 0;
+    if (crit_range > 0 && critical) extra += rand() % crit_range;
     damage = damage > INT32_MAX - extra ? INT32_MAX : damage + extra;
     if (m->type == PASSIVE_MOB_ENDER_DRAGON) damage = passive_dragon_player_part_damage_125(m, damage);
 
@@ -2577,8 +2591,10 @@ static void player_melee_hit_125(PassiveMob *m) {
        apply to attempts during the target's hurt cooldown. */
     PexDamageSource source = pex_damage_source_player();
     source.hunger_damage = 0;
-    if (pex_mob_attack_entity_from(m, source, damage))
+    if (pex_mob_attack_entity_from(m, source, damage)) {
         player_melee_bonus_impulse(m, item_stack_enchant_level_125(held, PEX_ENCHANT_KNOCKBACK));
+        if (critical || enchanted) start_melee_particles(m, critical, enchanted);
+    }
     if (held_is_sword(held->id)) damage_held_item(held, 1);
     else if (held_is_pickaxe(held->id) || held_is_axe(held->id) || held_is_shovel(held->id))
         damage_held_item(held, 2);
@@ -2592,18 +2608,11 @@ static void player_melee_hit_125(PassiveMob *m) {
 static int passive_mobs_attack_from_player(void) {
     if (g_mp_connected || g_player_dead) return 0;
     float mob_t = 0.0f;
-    float reach = player_is_creative() ? 5.0f : 4.0f;
+    float reach = local_entity_limit(player_block_ray(player_is_creative() ? 5.f : 4.f, 0));
     PassiveMob *m = passive_mob_raycast(reach, &mob_t);
-    if (passive_dragon_crystal_player_attack_125(reach, m ? mob_t : reach)) return 1;
+    float limit = m ? mob_t : reach;
+    if (local_nonliving_pick(limit, 1) < limit) return 1;
     if (!m) return 0;
-    FlatRayHit block = flat_raycast();
-    if (block.hit) {
-        float bx = block.hx - g_player_x;
-        float by = block.hy - g_player_y;
-        float bz = block.hz - g_player_z;
-        float block_dist = sqrtf(bx * bx + by * by + bz * bz);
-        if (block_dist + 0.20f < mob_t) return 0;
-    }
     restart_hand_swing();
     if (m->type == PASSIVE_MOB_WOLF && !passive_mob_is_owned_by_player(m)) { m->rideable = 1; m->tame_state = 2; }
     g_player_last_attacked_mob_entity_id=m->entity_id; g_player_last_attacked_mob_ticks=100;
@@ -2617,12 +2626,21 @@ static void passive_mobs_dismount_player(void) {
     hud_add_chat("Dismounted.");
 }
 
+static float passive_mob_player_distance2(const PassiveMob *m);
+
+static int wild_ocelot_accepts_fish(const PassiveMob *m) {
+    if (passive_mob_is_owned_by_player(m) || passive_mob_player_distance2(m) >= 9.f) return 0;
+    for (int i=0; i<m->goal_task_count; ++i)
+        if (m->goal_tasks[i].id == PEX_MOB_TASK_TEMPT && m->goal_tasks[i].running) return 1;
+    return 0;
+}
+
 static int passive_mobs_player_can_interact(void) {
     if (g_player_dead) return 0;
     if (g_player_riding_passive_mob >= 0) return 1;
 
     float mob_t = 0.0f;
-    float reach = player_is_creative() ? 5.0f : 4.0f;
+    float reach = player_mob_pick_limit();
     PassiveMob *m = passive_mob_raycast(reach, &mob_t);
     if (!m || !m->active || m->death_time > 0) return 0;
 
@@ -2640,7 +2658,7 @@ static int passive_mobs_player_can_interact(void) {
     if (m->type == PASSIVE_MOB_WOLF && has_item && held->id == ITEM_BONE &&
         !passive_mob_is_owned_by_player(m)) return 1;
     if (m->type == PASSIVE_MOB_OCELOT && has_item && held->id == ITEM_FISH_RAW &&
-        !passive_mob_is_owned_by_player(m) && mob_t < 3.0f) return 1;
+        !passive_mob_is_owned_by_player(m)) return wild_ocelot_accepts_fish(m);
     if ((m->type == PASSIVE_MOB_WOLF || m->type == PASSIVE_MOB_OCELOT) &&
         passive_mob_is_owned_by_player(m)) return 1;
     if (has_item && passive_mob_breeding_item_for_type(m->type, held->id)) return 1;
@@ -2661,7 +2679,7 @@ static int passive_mobs_player_interact(void) {
         return 1;
     }
     float mob_t = 0.0f;
-    float reach = player_is_creative() ? 5.0f : 4.0f;
+    float reach = player_mob_pick_limit();
     PassiveMob *m = passive_mob_raycast(reach, &mob_t);
     if (!m) return 0;
     ItemStack *held = &g_inventory[g_selected_hotbar_slot];
@@ -2701,7 +2719,8 @@ static int passive_mobs_player_interact(void) {
         return 1;
     }
     if (m->type == PASSIVE_MOB_OCELOT && held && !stack_empty(held) && held->id == ITEM_FISH_RAW &&
-        !passive_mob_is_owned_by_player(m) && mob_t < 3.0f) {
+        !passive_mob_is_owned_by_player(m)) {
+        if (!wild_ocelot_accepts_fish(m)) return 0;
         if ((rand() % 3) == 0) { m->sheared = 1; m->fleece_color = 1 + (rand() % 3); passive_mob_assign_owner(m); m->tame_state = m->fleece_color; m->sitting = 1; hud_add_chat("Ocelot tamed."); }
         consume_held_stack_one(held, 0);
         restart_hand_swing();
@@ -2815,7 +2834,14 @@ static void passive_mob_tick_timers(PassiveMob *m) {
     if (m->wander_cooldown > 0) --m->wander_cooldown;
     if (m->type == PASSIVE_MOB_PIG_ZOMBIE && m->egg_timer > 0) --m->egg_timer;
     if (m->attack_time > 0) --m->attack_time;
-    if (m->burn_time > 0) --m->burn_time;
+    if (m->burn_time > 0) {
+        if (passive_mob_is_fire_immune_125(m->type)) m->burn_time = 0;
+        else {
+            if (m->burn_time % 20 == 0)
+                (void)pex_mob_attack_entity_from(m, pex_damage_source_simple(PEX_DAMAGE_ON_FIRE), 1);
+            --m->burn_time;
+        }
+    }
     if (m->love_time > 0) --m->love_time;
     if (m->door_open_time > 0) --m->door_open_time;
     if (m->path_recalc_cooldown > 0) --m->path_recalc_cooldown;
@@ -2882,7 +2908,7 @@ static int passive_mob_update_liquid_state(PassiveMob *m) {
     m->was_in_water = m->in_water;
     m->in_water = passive_mob_in_water(m);
     int in_lava_now = passive_mob_in_lava_125(m);
-    int in_liquid = m->in_water || passive_mob_in_liquid(m);
+    int in_liquid = m->in_water || in_lava_now;
     if (m->type == PASSIVE_MOB_MAGMA_CUBE && in_lava_now) in_liquid = m->in_water;
     if (m->in_water && !m->was_in_water) {
         spawn_water_entry_particles(m->x, m->y + 0.15f, m->z, m->mx, m->mz);
@@ -3656,6 +3682,9 @@ static int passive_random_position_away_from_player(PassiveMob *m, int h_range, 
         int x = base_x + (rand() % (h_range * 2 + 1)) - h_range;
         int y = base_y + (rand() % (v_range * 2 + 1)) - v_range;
         int z = base_z + (rand() % (h_range * 2 + 1)) - h_range;
+        /* Resolve the sampled column to a walkable surface within the search volume. */
+        while (y > base_y-v_range && flat_get_block(x,y-1,z)==0) --y;
+        while (y < base_y+v_range && flat_get_block(x,y,z)!=0) ++y;
         if (!passive_path_can_stand_at(m->type, x, y, z)) continue;
         float wx = (float)x + 0.5f;
         float wz = (float)z + 0.5f;
@@ -4877,7 +4906,7 @@ static void passive_dragon_crystals_tick_125(PassiveMob *dragon) {
 
 static int passive_dragon_crystal_segment_hit_125(float x0, float y0, float z0,
                                                   float x1, float y1, float z1,
-                                                  float max_t, float *out_t,
+                                                  float max_t, float padding, float *out_t,
                                                   PexDragonCrystalRuntime125 **out_crystal) {
     float dx = x1 - x0, dy = y1 - y0, dz = z1 - z0;
     float best = max_t;
@@ -4885,10 +4914,9 @@ static int passive_dragon_crystal_segment_hit_125(float x0, float y0, float z0,
     for (int i = 0; i < PEX_DRAGON_CRYSTAL_MAX_125; ++i) {
         PexDragonCrystalRuntime125 *c = &g_dragon_crystals_125[i];
         if (!c->active || c->health <= 0) continue;
-        FlatAABB b;
-        b.minx = c->px - 1.0f; b.maxx = c->px + 1.0f;
-        b.miny = c->py;        b.maxy = c->py + 2.0f;
-        b.minz = c->pz - 1.0f; b.maxz = c->pz + 1.0f;
+        float radius = 1.f + padding;
+        FlatAABB b = {c->px-radius,c->py-radius,c->pz-radius,
+                      c->px+radius,c->py+radius,c->pz+radius};
         float t = 0.0f;
         if (!passive_ray_intersect_aabb(&b, x0, y0, z0, dx, dy, dz, max_t, &t)) continue;
         if (t >= 0.0f && t < best) { best = t; best_c = c; }
@@ -4899,33 +4927,57 @@ static int passive_dragon_crystal_segment_hit_125(float x0, float y0, float z0,
     return 1;
 }
 
-static int passive_dragon_crystal_player_attack_125(float max_dist, float mob_t) {
-    if (g_current_dimension != PEX_DIM_END || passive_dragon_crystal_count_active_125() <= 0) return 0;
-    float dx, dy, dz;
-    pex_touch_aware_look_vector(&dx, &dy, &dz);
-    PexDragonCrystalRuntime125 *c = NULL;
-    float t = 1.0f;
-    if (!passive_dragon_crystal_segment_hit_125(g_player_x, g_player_y, g_player_z,
-                                                g_player_x + dx * max_dist, g_player_y + dy * max_dist, g_player_z + dz * max_dist,
-                                                1.0f, &t, &c)) return 0;
-    float crystal_dist = t * max_dist;
-    if (crystal_dist > mob_t + 0.05f) return 0;
-    FlatRayHit block = flat_raycast();
-    if (block.hit) {
-        float bx = block.hx - g_player_x;
-        float by = block.hy - g_player_y;
-        float bz = block.hz - g_player_z;
-        float block_dist = sqrtf(bx*bx + by*by + bz*bz);
-        if (block_dist + 0.20f < crystal_dist) return 0;
+/* Only collidable entities participate in cursor picking. Drops, XP,
+   arrows, small fireballs and thrown items let the cursor pass through. */
+static float local_nonliving_pick(float limit, int attack) {
+    float dx,dy,dz,t;
+    pex_touch_aware_look_vector(&dx,&dy,&dz);
+    float best = limit;
+    FlatProjectile *fireball = NULL;
+    PexDragonCrystalRuntime125 *crystal = NULL;
+    for (int i=0; i<MAX_FALLING_BLOCK_ENTITIES; ++i) {
+        FlatFallingBlock *f = &g_falling_blocks[i];
+        if (!f->active) continue;
+        FlatAABB box = {f->x-.59f,f->y-.59f,f->z-.59f,f->x+.59f,f->y+.59f,f->z+.59f};
+        if (passive_ray_intersect_aabb(&box,g_player_x,g_player_y,g_player_z,dx,dy,dz,best,&t)) best=t;
     }
-    PassiveMob *dragon = NULL;
-    for (int i = 0; i < MAX_PASSIVE_MOBS; ++i) {
-        PassiveMob *m = &g_passive_mobs[i];
-        if (m->active && m->type == PASSIVE_MOB_ENDER_DRAGON && m->death_time <= 0) { dragon = m; break; }
+    for (int i=0; i<MAX_VEHICLE_ENTITIES; ++i) {
+        FlatVehicle *v = &g_vehicles[i];
+        if (!v->active) continue;
+        float r = v->type==FLAT_VEHICLE_BOAT ? .85f : .59f;
+        float h = vehicle_half_height(v->type)+.1f;
+        FlatAABB box = {v->x-r,v->y-h,v->z-r,v->x+r,v->y+h,v->z+r};
+        if (passive_ray_intersect_aabb(&box,g_player_x,g_player_y,g_player_z,dx,dy,dz,best,&t)) best=t;
     }
+    for (int i=0; i<MAX_PROJECTILE_ENTITIES; ++i) {
+        FlatProjectile *p = &g_projectiles[i];
+        if (!p->active || p->type!=FLAT_PROJECTILE_LARGE_FIREBALL) continue;
+        /* Large fireballs have a full block of extra picking distance. */
+        FlatAABB box = {p->x-1.5f,p->y-1.f,p->z-1.5f,p->x+1.5f,p->y+2.f,p->z+1.5f};
+        if (passive_ray_intersect_aabb(&box,g_player_x,g_player_y,g_player_z,dx,dy,dz,best,&t) && t<best) {
+            best=t;
+            fireball=p;
+        }
+    }
+    if (g_current_dimension==PEX_DIM_END &&
+        passive_dragon_crystal_segment_hit_125(g_player_x,g_player_y,g_player_z,
+            g_player_x+dx,g_player_y+dy,g_player_z+dz,best,.1f,&t,&crystal)) best=t;
+    if (!attack || best>=limit) return best;
     restart_hand_swing();
-    passive_dragon_crystal_destroy_125(c, dragon);
-    return 1;
+    if (crystal) {
+        PassiveMob *dragon = NULL;
+        for (int i=0; i<MAX_PASSIVE_MOBS; ++i) {
+            PassiveMob *m=&g_passive_mobs[i];
+            if (m->active && m->type==PASSIVE_MOB_ENDER_DRAGON && !m->death_time) { dragon=m; break; }
+        }
+        passive_dragon_crystal_destroy_125(crystal,dragon);
+    } else if (fireball) {
+        fireball->mx=dx; fireball->my=dy; fireball->mz=dz;
+        fireball->owner_type=0;
+        fireball->owner_mob_index=-1;
+        fireball->owner_mob_type=0;
+    }
+    return best;
 }
 
 static void passive_dragon_crystal_state_write_binary_125(FILE *f) {
@@ -4995,7 +5047,7 @@ static int pex_dragon_crystal_projectile_hit_125(const FlatProjectile *p, float 
     if (g_current_dimension != PEX_DIM_END || passive_dragon_crystal_count_active_125() <= 0) return 0;
     PexDragonCrystalRuntime125 *c = NULL;
     float t = 1.0f;
-    if (!passive_dragon_crystal_segment_hit_125(x0, y0, z0, x1, y1, z1, max_t, &t, &c)) return 0;
+    if (!passive_dragon_crystal_segment_hit_125(x0, y0, z0, x1, y1, z1, max_t, .3f, &t, &c)) return 0;
     PassiveMob *dragon = NULL;
     for (int i = 0; i < MAX_PASSIVE_MOBS; ++i) {
         PassiveMob *m = &g_passive_mobs[i];
@@ -5614,11 +5666,8 @@ static void passive_mob_tick_burning(PassiveMob *m) {
         int bx = (int)floorf(m->x), by = (int)floorf(m->y), bz = (int)floorf(m->z);
         float br = flat_light_brightness(bx, by, bz);
         if (br > 0.5f && passive_can_see_sky(bx, by, bz) && pex_rand_float01() * 30.0f < (br - 0.4f) * 2.0f) {
-            m->burn_time = 8 * 20; /* Entity.setFire(8) */
+            if (m->burn_time < 160) m->burn_time = 160; /* Entity.setFire(8) */
         }
-    }
-    if (m->burn_time > 0 && (m->burn_time % 20) == 0) {
-        (void)pex_mob_attack_entity_from(m, pex_damage_source_simple(PEX_DAMAGE_ON_FIRE), 1);
     }
 }
 
@@ -5855,6 +5904,29 @@ static void passive_navigation_update(PassiveMob *m) {
     }
 }
 
+static int passive_mob_uses_new_ai_125(int type) {
+    switch (type) {
+        case PASSIVE_MOB_PIG:
+        case PASSIVE_MOB_SHEEP:
+        case PASSIVE_MOB_COW:
+        case PASSIVE_MOB_MOOSHROOM: /* inherits EntityCow */
+        case PASSIVE_MOB_CHICKEN:
+        case PASSIVE_MOB_CREEPER:
+        case PASSIVE_MOB_SKELETON:
+        case PASSIVE_MOB_ZOMBIE:
+        case PASSIVE_MOB_WOLF:
+        case PASSIVE_MOB_OCELOT:
+        case PASSIVE_MOB_VILLAGER:
+        case PASSIVE_MOB_IRON_GOLEM:
+        case PASSIVE_MOB_SNOWMAN:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+static float passive_block_slipperiness_125(int id);
+
 static float passive_move_helper_update(PassiveMob *m, int in_liquid) {
     if (!m || !m->move_controller.update) return 0.0f;
     float dx = m->move_controller.x - m->x;
@@ -5873,7 +5945,19 @@ static float passive_move_helper_update(PassiveMob *m, int in_liquid) {
        horizontal block of an upward waypoint.  The jump controller then feeds
        EntityLiving's normal on-ground jump path. */
     if (dy > 0.0f && horizontal_sq < 1.0f) passive_jump_helper_set_jumping(m);
-    float forward = in_liquid ? 0.04f : m->move_controller.speed * 0.10f;
+    float speed = m->move_controller.speed;
+    float forward = speed * .10f;
+    if (passive_mob_uses_new_ai_125(m->type)) {
+        /* MoveHelper sets both AI speed and forward input. Travel scales
+           the input before applying acceleration and then liquid drag. */
+        float acceleration = m->in_water ? .04f : .02f;
+        if (!in_liquid && m->on_ground) {
+            int below = flat_get_block((int)floorf(m->x),(int)floorf(m->y)-1,(int)floorf(m->z));
+            float friction = .91f * passive_block_slipperiness_125(below);
+            acceleration = speed * .16277136f / (friction*friction*friction);
+        }
+        forward = fminf(.98f*speed,1.f) * acceleration;
+    } else if (in_liquid) forward = .02f * fminf(.98f*speed,1.f);
     if (pex_passive_has_potion(m, PEX_POTION_SPEED))
         forward *= 1.0f + 0.20f * (float)(pex_passive_potion_amplifier(m, PEX_POTION_SPEED) + 1);
     if (pex_passive_has_potion(m, PEX_POTION_SLOWNESS)) {
@@ -5903,7 +5987,8 @@ static void passive_look_helper_update(PassiveMob *m) {
 static void passive_jump_helper_update(PassiveMob *m) {
     if (!m || !m->jump_controller.jump) return;
     m->jump_controller.jump = 0;
-    passive_mob_request_jump(m, "ai-jump-helper");
+    if (m->in_water || passive_mob_in_lava_125(m)) m->my += .04f;
+    else passive_mob_request_jump(m, "ai-jump-helper");
 }
 
 static PexMobAITaskEntry *passive_ai_add(PexMobAITaskEntry *tasks, int *count,
@@ -6081,7 +6166,8 @@ static void passive_ai_init_runtime(PassiveMob *m) {
     if (m->type != PASSIVE_MOB_ENDER_DRAGON && m->type != PASSIVE_MOB_GHAST)
         passive_ai_add(m->goal_tasks, &m->goal_task_count, PEX_MOB_TASK_SWIM, 0,
                        PEX_AI_MUTEX_JUMP, 1, sp, 0.0f, 0, 0);
-    if (passive_mob_category(m->type) == PEX_CAT_MONSTER || m->type == PASSIVE_MOB_WOLF ||
+    if ((passive_mob_category(m->type) == PEX_CAT_MONSTER && m->type != PASSIVE_MOB_SKELETON &&
+         m->type != PASSIVE_MOB_OCELOT) || m->type == PASSIVE_MOB_WOLF ||
         m->type == PASSIVE_MOB_IRON_GOLEM || m->type == PASSIVE_MOB_SNOWMAN) {
         passive_ai_add(m->target_tasks, &m->target_task_count, PEX_MOB_TASK_TARGET_CURRENT,
                        0, 0, 1, 0.0f, 64.0f, 0, 0);
@@ -6122,6 +6208,7 @@ static void passive_ai_init_runtime(PassiveMob *m) {
             passive_ai_add(m->goal_tasks, &m->goal_task_count, PEX_MOB_TASK_ATTACK, 4, PEX_AI_MUTEX_MOVE | PEX_AI_MUTEX_LOOK, 1, sp, 16.0f, 1, 0);
             passive_ai_add(m->goal_tasks, &m->goal_task_count, PEX_MOB_TASK_WANDER, 5, PEX_AI_MUTEX_MOVE, 1, sp, 0.0f, 0, 0);
             passive_ai_add_common_look(m, 6, 8.0f);
+            passive_ai_add(m->target_tasks, &m->target_task_count, PEX_MOB_TASK_TARGET_REVENGE, 1, 0, 1, 0.0f, 16.0f, 0, 0);
             passive_ai_add(m->target_tasks, &m->target_task_count, PEX_MOB_TASK_TARGET_PLAYER, 2, 0, 1, 0.0f, 16.0f, 1, 0);
             break;
         case PASSIVE_MOB_ZOMBIE:
@@ -6219,6 +6306,12 @@ static int passive_ai_player_target_allowed_125(const PassiveMob *m) {
     /* EntityAIHurtByTarget calls isSuitableTarget(..., true): a mob directly
        hurt by an invulnerable Creative player may retaliate even though normal
        target acquisition must ignore that player. */
+    if (m && m->type == PASSIVE_MOB_SKELETON) {
+        for (int i=0; i<m->target_task_count; ++i) {
+            const PexMobAITaskEntry *e = &m->target_tasks[i];
+            if (e->id == PEX_MOB_TASK_TARGET_REVENGE && e->running && e->target_entity_id == 0) return 1;
+        }
+    }
     return m && m->revenge_timer > 0 && m->revenge_entity_id == 0;
 }
 
@@ -6371,6 +6464,13 @@ static int passive_ai_task_should(PassiveMob *m, PexMobAITaskEntry *e, int targe
         }
         if (e->id == PEX_MOB_TASK_TARGET_REVENGE) {
             if (m->revenge_timer <= 0 || m->revenge_entity_id < 0 || !passive_ai_target_valid(m,m->revenge_entity_id,e->range,0)) return 0;
+            /* Vertical overlap is only required when acquiring revenge. */
+            if (m->type == PASSIVE_MOB_SKELETON) {
+                PassiveMob *t = passive_mob_by_entity_id(m->revenge_entity_id);
+                float bottom = t ? t->y : g_player_y - 1.62f;
+                float top = bottom + (t ? t->height : 1.8f);
+                if (top <= m->y || bottom >= m->y + m->height) return 0;
+            }
             e->target_entity_id=m->revenge_entity_id; return 1;
         }
         if (e->id == PEX_MOB_TASK_DEFEND_VILLAGE) {
@@ -6467,8 +6567,9 @@ static int passive_ai_task_should(PassiveMob *m, PexMobAITaskEntry *e, int targe
             return (!passive_mob_is_owned_by_player(m) && held->id==ITEM_BONE) || passive_mob_breeding_item_for_type(m->type,held->id);
         }
         case PEX_MOB_TASK_AVOID_PLAYER:
-            if (m->type != PASSIVE_MOB_OCELOT || passive_mob_is_owned_by_player(m)) return 0;
-            return player_d2 < e->range * e->range;
+            if (g_player_dead || m->type != PASSIVE_MOB_OCELOT || passive_mob_is_owned_by_player(m)) return 0;
+            return player_d2 < e->range * e->range &&
+                passive_random_position_away_from_player(m,16,7,&e->target_x,&e->target_y,&e->target_z);
         case PEX_MOB_TASK_ATTACK:
             return passive_ai_target_valid(m, m->target_entity_id, e->range, 0);
         case PEX_MOB_TASK_FOLLOW_OWNER:
@@ -6599,12 +6700,13 @@ static int passive_ai_task_continue(PassiveMob *m, PexMobAITaskEntry *e, int tar
             return e->timer>0 && e->range<=60.0f && passive_ocelot_sittable_block_125(e->arg0,(int)e->target_y,e->arg1);
         case PEX_MOB_TASK_MOVE_INDOORS:
         case PEX_MOB_TASK_FLEE_SUN:
-        case PEX_MOB_TASK_AVOID_PLAYER:
         case PEX_MOB_TASK_AVOID_MOB:
         case PEX_MOB_TASK_FOLLOW_OWNER:
         case PEX_MOB_TASK_MOVE_VILLAGE:
         case PEX_MOB_TASK_WANDER:
             return m->has_path_target;
+        case PEX_MOB_TASK_AVOID_PLAYER:
+            return !g_player_dead && !passive_mob_is_owned_by_player(m) && m->has_path_target;
         case PEX_MOB_TASK_ATTACK:
             if (!passive_ai_target_valid(m, m->target_entity_id, e->range * 1.5f, 0)) return 0;
             return 1;
@@ -6696,12 +6798,9 @@ static void passive_ai_task_start(PassiveMob *m, PexMobAITaskEntry *e, int targe
         case PEX_MOB_TASK_WANDER:
             passive_navigation_set_goal(m, e->target_x, e->target_y, e->target_z, e->speed);
             break;
-        case PEX_MOB_TASK_AVOID_PLAYER: {
-            float ax, ay, az;
-            if (passive_random_position_away_from_player(m, 16, 7, &ax, &ay, &az))
-                passive_navigation_set_goal(m, ax, ay, az, passive_mob_player_distance2(m) < 49.0f ? 0.40f : e->speed);
+        case PEX_MOB_TASK_AVOID_PLAYER:
+            passive_navigation_set_goal(m,e->target_x,e->target_y,e->target_z,e->speed);
             break;
-        }
         case PEX_MOB_TASK_OPEN_DOOR:
             e->timer=20; m->door_open_time=20; passive_door_set_open_125(m->door_target_x,m->door_target_y,m->door_target_z,1); break;
         case PEX_MOB_TASK_RESTRICT_OPEN_DOOR:
@@ -6915,11 +7014,7 @@ static void passive_ai_task_update(PassiveMob *m, PexMobAITaskEntry *e, int targ
             m->species.wolf_beg_ticks=e->timer;
             break;
         case PEX_MOB_TASK_AVOID_PLAYER:
-            if (!m->has_path_target) {
-                float ax, ay, az;
-                if (passive_random_position_away_from_player(m, 16, 7, &ax, &ay, &az))
-                    passive_navigation_set_goal(m, ax, ay, az, passive_mob_player_distance2(m) < 49.0f ? 0.40f : e->speed);
-            }
+            m->navigation.speed = passive_mob_player_distance2(m) < 49.0f ? 0.40f : e->speed;
             break;
         case PEX_MOB_TASK_WATCH_PLAYER:
             passive_look_helper_set_look(m, g_player_x, g_player_y, g_player_z, 10.0f, 40.0f);
@@ -7240,6 +7335,11 @@ static float passive_mob_tick_ai(PassiveMob *m, int in_liquid) {
         if (!t) m->target_entity_id = -1;
     }
 
+    if (m->type == PASSIVE_MOB_OCELOT && m->target_entity_id >= 0) {
+        PassiveMob *prey = passive_mob_by_entity_id(m->target_entity_id);
+        if (!prey || prey->type != PASSIVE_MOB_CHICKEN || passive_mob_is_owned_by_player(m))
+            m->target_entity_id = m->target_mob_index = -1;
+    }
     passive_senses_clear(m);
     m->move_controller.update = 0;
     m->look_controller.update = 0;
@@ -7256,6 +7356,10 @@ static float passive_mob_tick_ai(PassiveMob *m, int in_liquid) {
     passive_navigation_update(m);
     passive_look_helper_update(m);
     float forward = passive_move_helper_update(m, in_liquid);
+    if (m->type == PASSIVE_MOB_OCELOT) {
+        m->species.ocelot_sprinting = forward > 0 && m->move_controller.speed == .40f;
+        m->species.ocelot_sneaking = forward > 0 && m->move_controller.speed == .18f;
+    }
     passive_jump_helper_update(m);
     passive_ai_refresh_mask(m);
     passive_ai_combat_update(m);
@@ -7271,11 +7375,6 @@ static float passive_mob_tick_ai(PassiveMob *m, int in_liquid) {
         m->my += (desired_y - m->y) * 0.0025f;
         m->my = pex_clamp_float(m->my, -0.12f, 0.12f);
     }
-    if (in_liquid && (m->collided_horizontal || m->stuck_ticks > 10 || (rand() % 10) < 3)) {
-        m->my += 0.035f;
-        if (m->my > 0.22f) m->my = 0.22f;
-    }
-
     if (!in_liquid && m->collided_horizontal && m->on_ground && forward > 0.0f) {
         if (m->type != PASSIVE_MOB_CHICKEN || m->stuck_ticks > 22) passive_jump_helper_set_jumping(m);
         else { passive_navigation_clear(m); m->wander_cooldown = 30 + (rand() % 60); }
@@ -7564,28 +7663,6 @@ static float passive_body_helper_clamp_125(float body_or_head, float other, floa
 /* Exact 1.2.5 EntityLiving.isAIEnabled() overrides.  Old-AI mobs use the
    legacy renderYawOffset convergence path and force rotationYawHead to their
    movement yaw; new-AI mobs use EntityBodyHelper. */
-static int passive_mob_uses_new_ai_125(int type) {
-    switch (type) {
-        case PASSIVE_MOB_PIG:
-        case PASSIVE_MOB_SHEEP:
-        case PASSIVE_MOB_COW:
-        case PASSIVE_MOB_MOOSHROOM: /* inherits EntityCow */
-        case PASSIVE_MOB_CHICKEN:
-        case PASSIVE_MOB_CREEPER:
-        case PASSIVE_MOB_SKELETON:
-        case PASSIVE_MOB_ZOMBIE:
-        case PASSIVE_MOB_PIG_ZOMBIE:
-        case PASSIVE_MOB_WOLF:
-        case PASSIVE_MOB_OCELOT:
-        case PASSIVE_MOB_VILLAGER:
-        case PASSIVE_MOB_IRON_GOLEM:
-        case PASSIVE_MOB_SNOWMAN:
-            return 1;
-        default:
-            return 0;
-    }
-}
-
 static void passive_mob_tick_animation(PassiveMob *m, float forward, int in_liquid) {
     float dx = m->x - m->prev_x;
     float dz = m->z - m->prev_z;

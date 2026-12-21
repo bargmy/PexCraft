@@ -565,6 +565,40 @@ static void test_harvest_and_melee(void) {
         seen |= 1 << (13 - m->health);
     }
     assert(seen == 31);
+    memset(g_melee_bursts,0,sizeof(g_melee_bursts));
+    g_next_dig_particle = g_opts.sf_particles = 0;
+    m->width = .8f; m->height = 1.4f;
+    m->health = 40; m->damage_cooldown = 0;
+    m->mx = m->my = m->mz = 0;
+    *held = make_stack(ITEM_DIAMOND_SWORD,1,0);
+    assert(item_stack_set_enchant_125(held,PEX_ENCHANT_SHARPNESS,1));
+    assert(item_stack_set_enchant_125(held,PEX_ENCHANT_KNOCKBACK,1));
+    g_player_yaw = 0;
+    player_set_sprinting_125(1);
+    player_melee_hit_125(m);
+    assert(!g_player_sprinting && m->mz > 1.f && fabsf(m->my - .5f) < .00001f);
+    for (int tick=0, start=0; tick<3; ++tick) {
+        int normal = 0, magic = 0;
+        for (int i=start; i<g_next_dig_particle; ++i) {
+            DigParticle *p = &g_dig_particles[i];
+            if (p->kind != PARTICLE_CRIT) continue;
+            assert(fabsf(p->x-m->x) <= .2f);
+            normal += p->tile == 65;
+            magic += p->tile == 66 && p->r < p->g && p->g < p->b;
+        }
+        assert(normal && magic && normal <= 16 && magic <= 16);
+        start = g_next_dig_particle;
+        m->x += 1;
+        update_melee_particles();
+        if (tick == 2) assert(start == g_next_dig_particle);
+    }
+    int before = g_next_dig_particle;
+    m->prev_health = 100;
+    player_set_sprinting_125(1);
+    player_melee_hit_125(m);
+    assert(g_player_sprinting && before == g_next_dig_particle);
+    player_set_sprinting_125(0);
+
     m->health = 10;
     m->damage_cooldown = 0;
     g_player_on_ground = 1;
@@ -1621,6 +1655,256 @@ static void test_snow_generation(void) {
     assert(snow > 0 && snow < 256);
 }
 
+static void test_revenge_and_ocelots(void) {
+    PassiveMob *m=g_passive_mobs;
+    int difficulty=g_opts.difficulty;
+    g_opts.difficulty=2;
+    g_game_mode=1;
+    g_player_dead=0;
+    g_player_x=8.5f; g_player_y=121.62f; g_player_z=8.5f;
+    memset(g_projectiles,0,sizeof(g_projectiles));
+    passive_mob_init(m,PASSIVE_MOB_SKELETON,3.5f,120,8.5f);
+    passive_mob_tick_ai(m,0);
+    assert(m->target_entity_id<0 && !g_projectiles[0].active);
+    g_player_y+=3;
+    assert(pex_mob_attack_entity_from(m,pex_damage_source_player(),1));
+    passive_mob_tick_ai(m,0);
+    assert(m->target_entity_id<0 && !g_projectiles[0].active);
+    passive_mob_init(m,PASSIVE_MOB_SKELETON,3.5f,120,8.5f);
+    g_player_y-=3;
+    assert(pex_mob_attack_entity_from(m,pex_damage_source_player(),1));
+    passive_mob_tick_ai(m,0);
+    assert(m->target_entity_id==0 && g_projectiles[0].active);
+    g_player_y+=3;
+    for(int i=1;i<=120;++i) {
+        ++g_ingame_ticks;
+        passive_mob_tick_timers(m);
+        passive_mob_tick_ai(m,0);
+        assert(m->target_entity_id==0);
+        assert(g_projectiles[1].active==(i>=60));
+    }
+    assert(!m->revenge_timer && g_projectiles[2].active);
+    g_player_x+=20;
+    passive_mob_tick_ai(m,0);
+    assert(m->target_entity_id<0);
+    memset(g_projectiles,0,sizeof(g_projectiles));
+    g_player_x=8.5f; g_player_y-=3;
+    g_game_mode=0;
+    passive_mob_init(m,PASSIVE_MOB_OCELOT,7.5f,120,8.5f);
+    assert(pex_mob_attack_entity_from(m,pex_damage_source_player(),1));
+    assert(m->target_entity_id<0 && m->revenge_timer==60);
+    m->target_entity_id=0;
+    passive_mob_tick_ai(m,0);
+    assert(m->target_entity_id<0 && !wild_ocelot_accepts_fish(m));
+    passive_mob_init(m+1,PASSIVE_MOB_CHICKEN,7.9f,120,8.5f);
+    int hp=m[1].health;
+    m->target_entity_id=m[1].entity_id;
+    passive_ai_combat_update(m);
+    assert(m[1].health==hp-3);
+    m[1]=(PassiveMob){0};
+    for (int x=0;x<16;++x) for (int z=0;z<16;++z)
+        flat_set_block_raw(x,125,z,BLOCK_GRASS);
+    passive_mob_init(m,PASSIVE_MOB_OCELOT,7.5f,126,8.5f);
+    g_player_y+=6;
+    m->on_ground=1;
+    g_inventory[0]=(ItemStack){0};
+    float flee=0;
+    for (int i=0;i<30 && !flee;++i) {
+        ++g_ingame_ticks;
+        passive_mob_tick_timers(m);
+        flee=passive_mob_tick_ai(m,0);
+    }
+    assert(m->path_goal_x<m->x && m->species.ocelot_sprinting && fabsf(flee-.1568f)<.0001f);
+    g_player_x+=8;
+    passive_mob_tick_ai(m,0);
+    assert(!m->species.ocelot_sprinting && m->navigation.speed==.23f);
+    g_player_x-=8;
+    g_inventory[0]=make_stack(ITEM_FISH_RAW,1,0);
+    passive_mob_tick_ai(m,0);
+    assert(wild_ocelot_accepts_fish(m));
+    passive_mob_assign_owner(m);
+    g_inventory[0]=(ItemStack){0};
+    passive_mob_tick_ai(m,0);
+    assert(!wild_ocelot_accepts_fish(m) && !m->species.ocelot_sprinting);
+    g_player_y-=6;
+    for (int x=0;x<16;++x) for (int z=0;z<16;++z)
+        flat_set_block_raw(x,125,z,0);
+    passive_mob_init(m,PASSIVE_MOB_COW,7.5f,120,8.5f);
+    hp=m->health;
+    FlatProjectile snow={.type=FLAT_PROJECTILE_SNOWBALL,.active=1,.y=121};
+    assert(pex_projectile_damage_passive_mob(0,&snow,8.5f,8.5f));
+    assert(m->health==hp && m->hurt_time && m->target_entity_id<0);
+    m->damage_cooldown=0;
+    m->burn_time=20;
+    passive_mob_tick_timers(m);
+    assert(m->health==hp-1 && m->burn_time==19);
+    flat_set_block(7,119,8,BLOCK_STILL_WATER);
+    assert(!passive_mob_in_water(m));
+    flat_set_block(7,120,8,BLOCK_STILL_WATER);
+    assert(passive_mob_update_liquid_state(m) && m->in_water);
+    m->mx=m->my=m->mz=m->yaw=0;
+    passive_move_helper_set_move_to(m,m->x,m->y,m->z+3,.38f);
+    float swim = passive_move_helper_update(m,1);
+    assert(fabsf(swim-.014896f)<1e-6f);
+    passive_jump_helper_set_jumping(m);
+    passive_jump_helper_update(m);
+    passive_mob_apply_physics(m,swim,1);
+    assert(fabsf(m->mz-swim*.8f)<1e-6f && fabsf(m->my-.012f)<1e-6f);
+    flat_set_block(7,120,8,0);
+    flat_set_block(7,119,8,0);
+    assert(player_pickup_overlap(10.f,121,10.f,.25f,.5f));
+    assert(!player_pickup_overlap(8.5f,119.4f,8.5f,.25f,.5f));
+    *m=(PassiveMob){0};
+    g_opts.difficulty=difficulty;
+}
+
+static void test_entity_boxes(void) {
+    /* Registry IDs and base sizes. The two slime entries use size two. */
+    static const struct { int id; float w,h; } mobs[] = {
+        {50,.6f,1.8f},{51,.6f,1.8f},{52,1.4f,.9f},{53,3.6f,10.8f},{54,.6f,1.8f},
+        {55,1.2f,1.2f},{56,4,4},{57,.6f,1.8f},{58,.6f,2.9f},{59,.7f,.5f},
+        {60,.3f,.7f},{61,.6f,1.8f},{62,1.2f,1.2f},{63,16,8},{90,.9f,.9f},
+        {91,.9f,1.3f},{92,.9f,1.3f},{93,.3f,.7f},{94,.95f,.95f},{95,.6f,.8f},
+        {96,.9f,1.3f},{97,.4f,1.8f},{98,.6f,.8f},{99,1.4f,2.9f},{120,.6f,1.8f}
+    };
+    assert(sizeof(mobs)/sizeof(*mobs) == sizeof(g_pex_mob_info)/sizeof(*g_pex_mob_info));
+    for (size_t i=0; i<sizeof(mobs)/sizeof(*mobs); ++i) {
+        int type = passive_mob_type_from_egg(mobs[i].id);
+        assert(type != PASSIVE_MOB_NONE);
+        assert(passive_mob_width_for_type(type)==mobs[i].w && passive_mob_height_for_type(type)==mobs[i].h);
+    }
+    PassiveMob dragon = {0};
+    const int widths[]={3,5,4,4,2,2,2}, heights[]={3,3,2,3,2,2,2};
+    for (int i=0; i<7; ++i) {
+        FlatAABB b;
+        passive_dragon_part_box_125(&dragon,i,&b);
+        assert(b.maxx-b.minx==widths[i] && b.maxz-b.minz==widths[i]);
+        assert(fabsf(b.maxy-b.miny-heights[i])<.00001f);
+    }
+    assert(vehicle_half_height(FLAT_VEHICLE_BOAT)==.3f);
+    const float diameters[]={0,.25f,.25f,.5f,.3125f,1,.25f,.25f,.25f};
+    for (int i=1;i<=8;i++) assert(projectile_half_width(i)*2==diameters[i]);
+    g_mp_connected=g_player_dead=g_game_mode=g_hearts_life=0;
+    g_player_health=20;
+    g_player_x=5.5f; g_player_y=120.5f; g_player_z=4.5f;
+    g_player_yaw=g_player_pitch=0;
+    g_player_food_level=6;
+    assert(!player_can_sprint_125());
+    g_game_mode=1;
+    assert(!player_can_sprint_125());
+    g_game_mode=0;
+    g_player_food_level=7;
+    assert(player_can_sprint_125());
+    g_player_food_level=20;
+    g_inventory[0]=make_stack(ITEM_WOODEN_SWORD,1,0);
+    assert(try_start_sword_item_use(g_inventory) && player_is_blocking_125());
+    assert(player_attack_entity_from(pex_damage_source_simple(PEX_DAMAGE_MOB),5));
+    assert(g_player_health==17);
+    cancel_sword_item_use();
+    g_player_health=20;
+    g_hearts_life=0;
+
+    FlatProjectile *p=g_projectiles;
+    FlatProjectile arrow={.active=1,.type=FLAT_PROJECTILE_ARROW,.owner_type=3,.age=5,
+                          .x=5.5f,.y=120.5f,.z=12.5f,.mz=-9.f,.damage=1};
+    float t;
+    arrow.x=6.09f;
+    assert(pex_projectile_player_hit(&arrow,arrow.x,arrow.y,3.5f,&t));
+    arrow.x=6.11f;
+    assert(!pex_projectile_player_hit(&arrow,arrow.x,arrow.y,3.5f,&t));
+    arrow.x=5.5f;
+    flat_set_block(5,120,7,BLOCK_STONE);
+    *p=arrow;
+    update_projectiles();
+    assert(p->in_ground && p->tile_z==7 && p->in_tile==BLOCK_STONE && fabsf(p->z-8.05f)<.001f);
+    assert(g_player_health==20);
+    PassiveMob *m=g_passive_mobs;
+    *m=(PassiveMob){.active=1,.type=PASSIVE_MOB_COW,.width=.9f,.height=1.3f,
+        .health=20,.x=5.5f,.y=120,.z=10};
+    *p=arrow;
+    update_projectiles();
+    assert(!p->active && m->health==11 && g_player_health==20);
+    flat_set_block(5,120,7,0);
+    *m=(PassiveMob){.active=1,.type=PASSIVE_MOB_COW,.width=.9f,.height=1.3f,
+        .health=20,.x=5.5f,.y=120,.z=7};
+    *p=(FlatProjectile){.active=1,.type=FLAT_PROJECTILE_LARGE_FIREBALL,.owner_type=1,
+        .x=5.5f,.y=120,.z=7.5f,.mz=-1};
+    assert(pex_projectile_attack_damage_125(p)==4);
+    assert(passive_mobs_attack_from_player() && !p->owner_type && p->mz==1 && m->health==20);
+    m->type=PASSIVE_MOB_GHAST;
+    assert(pex_projectile_damage_passive_mob(0,p,p->x,p->z) && m->health<=0);
+    *m=(PassiveMob){0};
+    *p=(FlatProjectile){0};
+    flat_set_block(5,120,7,BLOCK_STONE);
+    g_vehicles[0]=(FlatVehicle){.active=1,.type=FLAT_VEHICLE_BOAT,.x=5.5f,.y=120.5f,.z=6};
+    assert(!flat_raycast().hit);
+    g_vehicles[0].active=0;
+    g_falling_blocks[0]=(FlatFallingBlock){.active=1,.x=5.5f,.y=120.5f,.z=6};
+    assert(!flat_raycast().hit);
+    g_falling_blocks[0].active=0;
+    assert(flat_raycast().hit);
+    flat_set_block(5,120,7,0);
+}
+
+static void test_local_targeting(void) {
+    g_mp_connected = g_game_mode = g_player_dead = g_selected_hotbar_slot = 0;
+    g_player_riding_passive_mob = -1;
+    g_screen = SCREEN_INGAME;
+    g_player_x = 5.5f; g_player_y = 120.5f; g_player_z = 4.5f;
+    g_player_yaw = g_player_pitch = 0;
+    for (int z=4; z<=12; ++z) flat_set_block(5,120,z,0);
+    PassiveMob *m = g_passive_mobs;
+    *m = (PassiveMob){.active=1,.entity_id=22,.type=PASSIVE_MOB_COW,.health=20,
+        .x=5.5f,.y=120,.z=8.01f,.width=.8f,.height=1.4f};
+    g_inventory[0] = make_stack(ITEM_BUCKET_EMPTY,1,0);
+    assert(!passive_mobs_attack_from_player() && !passive_mobs_player_interact());
+    m->z = 7.99f;
+    flat_set_block(5,120,8,BLOCK_STONE);
+    assert(!flat_raycast().hit && passive_mobs_player_can_interact());
+    assert(passive_mobs_player_interact() && g_inventory[0].id == ITEM_BUCKET_MILK);
+    g_inventory[0] = make_stack(ITEM_BUCKET_EMPTY,1,0);
+    flat_set_block(5,120,7,BLOCK_STONE);
+    assert(flat_raycast().bz == 7 && !passive_mobs_player_can_interact());
+    assert(!passive_mobs_player_interact() && !passive_mobs_attack_from_player());
+    flat_set_block(5,120,7,0);
+    flat_set_block(5,120,8,0);
+    g_game_mode = 1;
+    m->z = 11.01f;
+    assert(!passive_mobs_attack_from_player());
+    m->z = 10.99f;
+    assert(passive_mobs_attack_from_player() && m->health == 19);
+    memset(m,0,sizeof(*m));
+    flat_set_block(5,120,9,BLOCK_STONE);
+    assert(flat_raycast().hit);
+    flat_set_block(5,120,8,BLOCK_STONE);
+    mine_target(flat_raycast(),1);
+    assert(!flat_get_block(5,120,8));
+    for (int tick=1; tick<=5; ++tick) {
+        mine_target(flat_raycast(),0);
+        assert(!!flat_get_block(5,120,9) == (tick < 5));
+    }
+    world_left_mouse_released();
+    flat_set_block(5,120,9,BLOCK_STONE);
+    g_game_mode = 0;
+    assert(!flat_raycast().hit);
+    flat_set_block(5,120,9,BLOCK_WATER);
+    int clicked = 0;
+    ingame_right_click_impl(&clicked);
+    assert(g_inventory[0].id == ITEM_BUCKET_WATER && !flat_get_block(5,120,9));
+    flat_set_block(5,120,7,BLOCK_LEVER);
+    flat_set_meta_raw(5,120,7,5);
+    flat_set_block(5,119,7,BLOCK_STONE);
+    g_opts.keys[5] = 'S';
+    g_gamepad_vk_state['S'] = 1;
+    g_inventory[0] = make_stack(BLOCK_STONE,3,0);
+    assert(ingame_has_context_use_target());
+    ingame_right_click_impl(&clicked);
+    assert((flat_get_meta(5,120,7)&8) && g_inventory[0].count == 3);
+    g_gamepad_vk_state['S'] = 0;
+    flat_set_block(5,120,7,0);
+    flat_set_block(5,119,7,0);
+}
+
 static void test_travel_and_hits(void) {
     int cx = flat_local_chunk_x(0), cz = flat_local_chunk_z(0);
     g_flat_world_chunk_generated[cz][cx] = 1;
@@ -1724,6 +2008,19 @@ static void test_travel_and_hits(void) {
         ingame_tick();
         assert(!g_player_sprinting);
     }
+    /* Flying uses the same input damping before the 0.05 air factor. */
+    g_game_mode = 1;
+    g_creative_flying = 1;
+    g_player_on_ground = 0;
+    g_player_y = 120.f;
+    g_player_z = 8.f;
+    g_player_motion_x = g_player_motion_y = g_player_motion_z = 0;
+    g_gamepad_vk_state['W'] = 1;
+    ingame_tick();
+    assert(fabsf(g_player_z - 8.049f) < .00001f);
+    assert(fabsf(g_player_motion_z - .049f * .91f) < .00001f);
+    g_gamepad_vk_state['W'] = 0;
+    g_game_mode = g_creative_flying = 0;
     /* Repeated diagonal jumps cannot turn sub-millimeter contact into
        an ignored initial overlap on the following tick. */
     for (int x=4; x<=9; ++x) for (int z=4; z<=9; ++z) {
@@ -3044,6 +3341,9 @@ int main(int argc, char **argv) {
     g_player_x = 5.2f;
     assert(flat_raycast().bz == 6);
 
+    test_local_targeting();
+    test_entity_boxes();
+    test_revenge_and_ocelots();
     test_end_rails_commands();
 
     g_game_mode = g_mp_connected = g_player_dead = g_hearts_life = 0;

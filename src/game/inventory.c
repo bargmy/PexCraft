@@ -6701,7 +6701,14 @@ static int selection_ray_hit(BlockBounds box, const float origin[3], const float
     return *distance >= 0 && *distance <= reach;
 }
 
-static FlatRayHit block_ray(const float origin[3],const float dir[3],float reach,int check_players) {
+static int arrow_block_has_collision(int id, int x, int y, int z) {
+    FlatAABB cell = {x,y,z,x+1,y+1,z+1}, box;
+    int count = 0;
+    flat_block_add_collision_boxes(id,x,y,z,flat_get_meta(x,y,z),&cell,&box,&count,1);
+    return count != 0;
+}
+
+static FlatRayHit trace_blocks(const float origin[3], const float dir[3], float reach, int check_players, int sources, int arrow) {
     FlatRayHit h = {0};
     h.face = 1;
     float next[3], delta[3];
@@ -6722,7 +6729,8 @@ static FlatRayHit block_ray(const float origin[3],const float dir[3],float reach
         int id = flat_get_block(x, y, z);
         float t;
         int face;
-        if (id && id != BLOCK_FIRE && !block_is_liquid(id) &&
+        if (id && id != BLOCK_FIRE && (!block_is_liquid(id) || (sources && !flat_get_level(x,y,z))) &&
+            (!arrow || arrow_block_has_collision(id,x,y,z)) &&
             selection_ray_hit(block_bounds_for_selection(id, x, y, z), origin, dir, reach, &t, &face)) {
             float player_t = 9999.0f;
             if (check_players && pex_net_player_ray_distance(t, &player_t) && player_t < t - 0.02f) return h;
@@ -6741,11 +6749,51 @@ static FlatRayHit block_ray(const float origin[3],const float dir[3],float reach
     return h;
 }
 
-static FlatRayHit flat_raycast(void) {
+static FlatRayHit block_ray(const float origin[3], const float dir[3], float reach, int check_players) {
+    return trace_blocks(origin, dir, reach, check_players, 0, 0);
+}
+
+static FlatRayHit player_block_ray(float reach, int sources) {
     const float origin[] = {g_player_x, g_player_y, g_player_z};
     float dir[3];
     pex_touch_aware_look_vector(&dir[0], &dir[1], &dir[2]);
-    return block_ray(origin,dir,player_is_creative() ? 5.f : 4.f,1);
+    return trace_blocks(origin, dir, reach, !sources, sources, 0);
+}
+
+static float local_entity_reach(void) {
+    return player_is_creative() ? 6.f : 3.f;
+}
+
+/* The controller traces blocks first. A nearer entity replaces the block
+   target for attacking, continued mining, activation and the outline. */
+static float local_entity_limit(FlatRayHit block) {
+    float reach = local_entity_reach();
+    if (!block.hit) return reach;
+    float x = block.hx - g_player_x, y = block.hy - g_player_y, z = block.hz - g_player_z;
+    return fminf(reach, sqrtf(x*x + y*y + z*z));
+}
+
+static PassiveMob *passive_mob_raycast(float max_dist, float *out_t);
+static float local_nonliving_pick(float limit, int attack);
+
+static float projectile_half_width(int type) {
+    if (type == FLAT_PROJECTILE_LARGE_FIREBALL) return .5f;
+    if (type == FLAT_PROJECTILE_SMALL_FIREBALL) return .15625f;
+    return type == FLAT_PROJECTILE_ARROW ? .25f : .125f;
+}
+
+static float vehicle_half_height(int type) {
+    return type == FLAT_VEHICLE_BOAT ? .3f : .35f;
+}
+
+static FlatRayHit flat_raycast(void) {
+    FlatRayHit block = player_block_ray(player_is_creative() ? 5.f : 4.f, 0);
+    if (!g_mp_connected && block.hit) {
+        float limit = local_entity_limit(block);
+        if (passive_mob_raycast(limit, NULL) || local_nonliving_pick(limit, 0) < limit)
+            block.hit = 0;
+    }
+    return block;
 }
 
 static int ingame_has_context_use_target(void) {
@@ -6754,7 +6802,7 @@ static int ingame_has_context_use_target(void) {
 
     FlatRayHit hit = flat_raycast();
     if (!hit.hit) return 0;
-    if (key_down_vk(g_opts.keys[5])) return 0; /* Sneak deliberately bypasses block activation. */
+    if (g_mp_connected && key_down_vk(g_opts.keys[5])) return 0;
 
     int target_id = flat_get_block(hit.bx, hit.by, hit.bz);
     if (target_id == BLOCK_CRAFTING_TABLE ||
@@ -6768,22 +6816,10 @@ static int ingame_has_context_use_target(void) {
 /* Ray that can land on a liquid SOURCE block (the normal raycast passes through
    liquids). Stops at the first solid block. Only level-0 sources are pickable. */
 static int flat_raycast_liquid_source(int *ox, int *oy, int *oz) {
-    float dx, dy, dz;
-    pex_touch_aware_look_vector(&dx, &dy, &dz);
-    float reach = player_is_creative() ? 5.0f : 4.0f;
-    for (float t = 0.0f; t <= reach; t += 0.05f) {
-        int bx = (int)floorf(g_player_x + dx * t);
-        int by = (int)floorf(g_player_y + dy * t);
-        int bz = (int)floorf(g_player_z + dz * t);
-        int id = flat_get_block(bx, by, bz);
-        if (id == 0) continue;
-        if (block_is_liquid(id)) {
-            if (flat_get_level(bx, by, bz) == 0) { *ox = bx; *oy = by; *oz = bz; return 1; }
-            continue;
-        }
-        return 0;
-    }
-    return 0;
+    FlatRayHit h = player_block_ray(g_mp_connected && !player_is_creative() ? 4.f : 5.f, 1);
+    if (!h.hit || !block_is_liquid(flat_get_block(h.bx,h.by,h.bz))) return 0;
+    *ox = h.bx; *oy = h.by; *oz = h.bz;
+    return 1;
 }
 
 static void start_air_swing_once(void) {
@@ -7659,7 +7695,7 @@ static void update_buttons_and_plates(void) {
     for (int i=0;i<MAX_PROJECTILE_ENTITIES;i++) {
         FlatProjectile *p=&g_projectiles[i];
         if (!p->active) continue;
-        float half=p->type==FLAT_PROJECTILE_ARROW ? .25f : .125f;
+        float half=projectile_half_width(p->type);
         plate_contact(p->x,p->y,p->z,half,2*half,CONTACT_OTHER,occupied);
     }
     for (int i=0;i<MAX_XP_ORBS;i++) {
@@ -7668,7 +7704,8 @@ static void update_buttons_and_plates(void) {
     }
     for (int i=0;i<MAX_VEHICLE_ENTITIES;i++) {
         FlatVehicle *v=&g_vehicles[i];
-        if (v->active) plate_contact(v->x,v->y-.35f,v->z,v->type==FLAT_VEHICLE_BOAT ? .75f : .49f,.7f,v->type==FLAT_VEHICLE_BOAT ? CONTACT_OTHER : CONTACT_CART,occupied);
+        float half = vehicle_half_height(v->type);
+        if (v->active) plate_contact(v->x,v->y-half,v->z,v->type==FLAT_VEHICLE_BOAT ? .75f : .49f,2*half,v->type==FLAT_VEHICLE_BOAT ? CONTACT_OTHER : CONTACT_CART,occupied);
     }
     for (int i=0;i<MAX_PRESSURE_PLATE_TIMERS;i++) {
         PressurePlateTimer *pt=&g_pressure_plate_timers[i];
@@ -8026,7 +8063,11 @@ static void mine_target(FlatRayHit hit, int pressed) {
     g_prev_break_damage = g_break_damage;
     g_break_swing_holding = 0;
     int waiting = !pressed && g_block_hit_delay > 0;
-    if (waiting) --g_block_hit_delay;
+    if (waiting) {
+        --g_block_hit_delay;
+        /* Creative repeats on the fifth held tick. Survival waits through it. */
+        if (!g_mp_connected && player_is_creative() && !g_block_hit_delay) waiting = 0;
+    }
     int id = hit.hit ? flat_get_block(hit.bx, hit.by, hit.bz) : 0;
     if (!id || block_is_liquid(id)) {
         reset_breaking_state();
@@ -8967,12 +9008,16 @@ static void pex_spawn_xp_orb(float x, float y, float z, int value) {
     g_save_dirty = 1;
 }
 
+static float passive_rand_gaussian_125(void);
+
 static int pex_spawn_projectile_with_speed(int type, int damage, float speed, int projectile_damage, int critical) {
     int slot = -1;
     for (int i = 0; i < MAX_PROJECTILE_ENTITIES; ++i) if (!g_projectiles[i].active) { slot = i; break; }
     if (slot < 0) slot = rand() % MAX_PROJECTILE_ENTITIES;
     float lx, ly, lz;
     pex_touch_aware_look_vector(&lx, &ly, &lz);
+    if (type == FLAT_PROJECTILE_POTION || type == FLAT_PROJECTILE_XP_BOTTLE)
+        ly = sinf(asinf(fmaxf(-1.f,fminf(ly,1.f))) + 20.f*(float)M_PI/180.f);
     float len = sqrtf(lx * lx + ly * ly + lz * lz);
     if (len < 0.0001f) { lx = 0.0f; ly = 0.0f; lz = 1.0f; len = 1.0f; }
     lx /= len; ly /= len; lz /= len;
@@ -8998,12 +9043,16 @@ static int pex_spawn_projectile_with_speed(int type, int damage, float speed, in
             if (item_stack_enchant_level_125(bow, PEX_ENCHANT_INFINITY)) p->player_arrow = 0;
         }
     }
-    p->x = p->prev_x = g_player_x + lx * 0.35f;
-    p->y = p->prev_y = g_player_y - 0.10f + ly * 0.35f;
-    p->z = p->prev_z = g_player_z + lz * 0.35f;
-    p->mx = lx * speed + g_player_motion_x;
-    p->my = ly * speed + g_player_motion_y * 0.25f;
-    p->mz = lz * speed + g_player_motion_z;
+    float yaw = g_player_yaw * (float)M_PI / 180.f;
+    p->x = p->prev_x = g_player_x - .16f*cosf(yaw);
+    p->y = p->prev_y = g_player_y - .10f;
+    p->z = p->prev_z = g_player_z - .16f*sinf(yaw);
+    lx += .0075f * passive_rand_gaussian_125();
+    ly += .0075f * passive_rand_gaussian_125();
+    lz += .0075f * passive_rand_gaussian_125();
+    p->mx = lx * speed;
+    p->my = ly * speed;
+    p->mz = lz * speed;
     p->yaw = atan2f(lx, lz) * 57.29578f;
     p->pitch = atan2f(ly, sqrtf(lx * lx + lz * lz)) * 57.29578f;
     p->prev_yaw = p->yaw;
@@ -9019,7 +9068,6 @@ static int pex_spawn_projectile(int type, int damage) {
 }
 
 
-static float passive_rand_gaussian_125(void);
 
 static int pex_spawn_projectile_from_entity(int type, int owner_mob_type, int owner_mob_index, float sx, float sy, float sz,
                                             float tx, float ty, float tz, float speed, int damage) {
@@ -9077,17 +9125,6 @@ static int pex_spawn_projectile_from_entity(int type, int owner_mob_type, int ow
     p->prev_pitch = p->pitch;
     g_save_dirty = 1;
     return 1;
-}
-
-static int pex_projectile_block_collision(float x, float y, float z) {
-    int bx = (int)floorf(x);
-    int by = (int)floorf(y);
-    int bz = (int)floorf(z);
-    int id = flat_get_block(bx, by, bz);
-    if (id == 0) return 0;
-    if (block_is_liquid(id)) return 0;
-    if (id == BLOCK_TALL_GRASS || id == BLOCK_VINE || id == BLOCK_REDSTONE_WIRE || id == BLOCK_SNOW_LAYER) return 0;
-    return flat_block_is_solid(id);
 }
 
 static void pex_projectile_break_effect(float x, float y, float z, int potion_damage) {
@@ -9210,12 +9247,44 @@ static void pex_projectile_impact(FlatProjectile *p) {
     } else if (p->type == FLAT_PROJECTILE_ARROW) {
         pex_sound_play_at("random.bowhit", p->x, p->y, p->z, 1.0f, 1.2f / (pex_rand_float01() * 0.2f + 0.9f));
     } else if (p->type == FLAT_PROJECTILE_PEARL) {
+        for (int i=0; i<32; ++i)
+            add_portal_particle(p->x,p->y+2.f*pex_rand_float01(),p->z,
+                                passive_rand_gaussian_125(),0,passive_rand_gaussian_125());
         land_ender_pearl(p);
     } else if (p->type == FLAT_PROJECTILE_SNOWBALL || p->type == FLAT_PROJECTILE_EGG) {
         if (p->type == FLAT_PROJECTILE_EGG) hatch_thrown_egg(p->x,p->y,p->z);
-        for (int i = 0; i < 8; ++i) add_splash_particle(p->x, p->y, p->z, (pex_rand_float01()-0.5f)*0.15f, pex_rand_float01()*0.15f, (pex_rand_float01()-0.5f)*0.15f);
+        for (int i=0; i<8; ++i) {
+            DigParticle *chip = alloc_effect_particle(PARTICLE_FOOD,p->x,p->y,p->z);
+            if (!chip) break;
+            chip->tile = item_icon_tile(ITEM_SNOWBALL);
+            chip->gravity = 1;
+            chip->scale = .5f + .5f*pex_rand_float01();
+            chip->max_age = 8 + rand()%12;
+            chip->tex_u_jitter = 3.f*pex_rand_float01();
+            chip->tex_v_jitter = 3.f*pex_rand_float01();
+            chip->mx = .1f*passive_rand_gaussian_125();
+            chip->my = .1f*pex_rand_float01();
+            chip->mz = .1f*passive_rand_gaussian_125();
+        }
     }
     p->active = 0;
+}
+
+static int passive_ray_intersect_aabb(const FlatAABB *,float,float,float,float,float,float,float,float *);
+
+static int projectile_ignores_owner(const FlatProjectile *p) {
+    if (p->type == FLAT_PROJECTILE_ARROW) return p->ticks_in_air < 5;
+    if (p->type == FLAT_PROJECTILE_SMALL_FIREBALL || p->type == FLAT_PROJECTILE_LARGE_FIREBALL)
+        return p->age < 25;
+    return p->age < 5;
+}
+
+static int pex_projectile_player_hit(const FlatProjectile *p, float x1, float y1, float z1, float *t) {
+    if ((p->owner_type == 0 && projectile_ignores_owner(p)) || g_player_dead) return 0;
+    /* Player coordinates are eye-relative. Expand all sides by 0.3 for projectiles. */
+    FlatAABB box = {g_player_x-.6f, g_player_y-1.92f, g_player_z-.6f,
+                    g_player_x+.6f, g_player_y+.48f, g_player_z+.6f};
+    return passive_ray_intersect_aabb(&box,p->x,p->y,p->z,x1-p->x,y1-p->y,z1-p->z,1.f,t);
 }
 
 static int pex_projectile_passive_hit_excluding_owner(const FlatProjectile *p, float x0, float y0, float z0,
@@ -9229,7 +9298,7 @@ static int pex_projectile_passive_hit_excluding_owner(const FlatProjectile *p, f
         PassiveMob *m = &g_passive_mobs[mi];
         if (!m->active || m->death_time > 0) continue;
         if (p && p->owner_type == 1 && mi == p->owner_mob_index && m->type == p->owner_mob_type &&
-            !(p->type == FLAT_PROJECTILE_ARROW && p->ticks_in_air >= 5)) continue;
+            projectile_ignores_owner(p)) continue;
         float expand = 0.30f;
         if (m->type == PASSIVE_MOB_ENDER_DRAGON) {
             float dragon_t = 0.0f;
@@ -9241,24 +9310,10 @@ static int pex_projectile_passive_hit_excluding_owner(const FlatProjectile *p, f
             }
             continue;
         }
-        float minx = m->x - m->width * 0.5f - expand;
-        float maxx = m->x + m->width * 0.5f + expand;
-        float miny = m->y - expand;
-        float maxy = m->y + m->height + expand;
-        float minz = m->z - m->width * 0.5f - expand;
-        float maxz = m->z + m->width * 0.5f + expand;
-        float tmin = 0.0f, tmax = 1.0f;
-#define PEX_PROJ_AXIS_OWNER(o,d,minv,maxv) do { \
-    if (fabsf(d) < 1e-6f) { if ((o) < (minv) || (o) > (maxv)) { tmin = 2.0f; break; } } \
-    else { float inv = 1.0f / (d); float ta = ((minv) - (o)) * inv; float tb = ((maxv) - (o)) * inv; \
-           if (ta > tb) { float tmp = ta; ta = tb; tb = tmp; } \
-           if (ta > tmin) tmin = ta; if (tb < tmax) tmax = tb; if (tmin > tmax) { tmin = 2.0f; break; } } \
-} while (0)
-        PEX_PROJ_AXIS_OWNER(x0, dx, minx, maxx);
-        if (tmin <= 1.0f) PEX_PROJ_AXIS_OWNER(y0, dy, miny, maxy);
-        if (tmin <= 1.0f) PEX_PROJ_AXIS_OWNER(z0, dz, minz, maxz);
-#undef PEX_PROJ_AXIS_OWNER
-        if (tmin >= 0.0f && tmin <= 1.0f && tmin < best_t) { best_t = tmin; found = 1; best_idx = mi; }
+        float radius = m->width * .5f + expand, tmin;
+        FlatAABB box = {m->x-radius,m->y-expand,m->z-radius,
+                        m->x+radius,m->y+m->height+expand,m->z+radius};
+        if (passive_ray_intersect_aabb(&box,x0,y0,z0,dx,dy,dz,1.f,&tmin) && tmin < best_t) { best_t = tmin; found = 1; best_idx = mi; }
     }
     if (!found) return 0;
     if (out_t) *out_t = best_t;
@@ -9272,6 +9327,7 @@ static int pex_projectile_passive_hit_excluding_owner(const FlatProjectile *p, f
 static int pex_projectile_attack_damage_125(const FlatProjectile *p) {
     if (!p) return 0;
     if (p->type==FLAT_PROJECTILE_SMALL_FIREBALL) return 5;
+    if (p->type == FLAT_PROJECTILE_LARGE_FIREBALL) return 4;
     int base = p->damage;
     if (base <= 0 && p->type == FLAT_PROJECTILE_ARROW) base = 2;
     if (base <= 0) return 0;
@@ -9291,7 +9347,6 @@ static int pex_projectile_damage_passive_mob(int mob_index, const FlatProjectile
     if (!p || mob_index < 0 || mob_index >= MAX_PASSIVE_MOBS) return 0;
     PassiveMob *m = &g_passive_mobs[mob_index];
     if (!m->active || m->death_time > 0) return 0;
-    if (p->type == FLAT_PROJECTILE_LARGE_FIREBALL) return 0;
     int damage = pex_projectile_attack_damage_125(p);
     if (m->type == PASSIVE_MOB_ENDER_DRAGON && g_passive_projectile_dragon_part_125 != 0 && damage > 0)
         damage = damage / 4 + 1;
@@ -9299,7 +9354,8 @@ static int pex_projectile_damage_passive_mob(int mob_index, const FlatProjectile
     /* EntitySnowball.onImpact deals zero to every entity except Blazes (3).
        A zero-damage snowball still bursts, but it must not injure ordinary mobs. */
     if (damage <= 0 && p->type == FLAT_PROJECTILE_SNOWBALL && m->type == PASSIVE_MOB_BLAZE) damage = 3;
-    if (damage <= 0) return 0;
+    if (damage <= 0 && p->type != FLAT_PROJECTILE_EGG && p->type != FLAT_PROJECTILE_SNOWBALL &&
+        p->type != FLAT_PROJECTILE_PEARL) return 0;
     PexDamageSource source;
     if (p->type == FLAT_PROJECTILE_ARROW) source = pex_damage_source_arrow(p);
     else if (p->type == FLAT_PROJECTILE_SMALL_FIREBALL || p->type == FLAT_PROJECTILE_LARGE_FIREBALL) source = pex_damage_source_fireball(p);
@@ -9323,27 +9379,6 @@ static void pex_arrow_bounce_from_rejected_hit_125(FlatProjectile *p) {
     p->yaw+=180.0f;p->prev_yaw+=180.0f;p->ticks_in_air=0;
 }
 
-static int pex_projectile_player_hit(const FlatProjectile *p, float x0, float y0, float z0, float x1, float y1, float z1) {
-    if (!p || (p->owner_type!=3 && (p->owner_type!=1 || p->age<2)) || g_player_dead) return 0;
-    float pad=p->type==FLAT_PROJECTILE_SMALL_FIREBALL ? .3f : 0.f;
-    float minx = g_player_x - 0.30f-pad, maxx = g_player_x + 0.30f+pad;
-    float miny = g_player_y - 1.62f-pad, maxy = g_player_y + 0.18f+pad;
-    float minz = g_player_z - 0.30f-pad, maxz = g_player_z + 0.30f+pad;
-    float dx = x1 - x0, dy = y1 - y0, dz = z1 - z0;
-    float tmin = 0.0f, tmax = 1.0f;
-#define PEX_PLAYER_PROJ_AXIS(o,d,minv,maxv) do { \
-    if (fabsf(d) < 1e-6f) { if ((o) < (minv) || (o) > (maxv)) return 0; } \
-    else { float inv = 1.0f / (d); float ta = ((minv) - (o)) * inv; float tb = ((maxv) - (o)) * inv; \
-           if (ta > tb) { float tmp = ta; ta = tb; tb = tmp; } \
-           if (ta > tmin) tmin = ta; if (tb < tmax) tmax = tb; if (tmin > tmax) return 0; } \
-} while (0)
-    PEX_PLAYER_PROJ_AXIS(x0, dx, minx, maxx);
-    PEX_PLAYER_PROJ_AXIS(y0, dy, miny, maxy);
-    PEX_PLAYER_PROJ_AXIS(z0, dz, minz, maxz);
-#undef PEX_PLAYER_PROJ_AXIS
-    return tmin >= 0.0f && tmin <= 1.0f;
-}
-
 static int pex_difficulty_scaled_mob_damage(int base) {
     int d = g_opts.difficulty & 3;
     if (d == 0 || base <= 0) return 0;
@@ -9352,20 +9387,25 @@ static int pex_difficulty_scaled_mob_damage(int base) {
     return base;
 }
 
+/* Player body expanded by one block horizontally for pickup callbacks. */
+static int player_pickup_overlap(float x,float bottom,float z,float radius,float height) {
+    return fabsf(x-g_player_x) < 1.3f+radius && fabsf(z-g_player_z) < 1.3f+radius &&
+           bottom+height > g_player_y-1.62f && bottom < g_player_y+.18f;
+}
+
 static int pex_arrow_try_player_pickup_125(FlatProjectile *p) {
     if(!p||p->type!=FLAT_PROJECTILE_ARROW||!p->in_ground||!p->player_arrow||p->arrow_shake>0||g_player_dead)return 0;
-    float py=g_player_y-1.62f;
-    float dx=g_player_x-p->x,dy=py-p->y,dz=g_player_z-p->z;
-    if(dx*dx+dy*dy+dz*dz>1.0f)return 0;
+    if(!player_pickup_overlap(p->x,p->y,p->z,.25f,.5f))return 0;
     if(!inventory_add_stack(make_stack(ITEM_ARROW,1,0)))return 0;
     pex_sound_play_at("random.pop",p->x,p->y,p->z,0.2f,((pex_rand_float01()-pex_rand_float01())*0.7f+1.0f)*2.0f);
     p->active=0;
     return 1;
 }
 
-static void pex_arrow_embed_in_block_125(FlatProjectile *p,float hx,float hy,float hz) {
+static void pex_arrow_embed_in_block_125(FlatProjectile *p,const FlatRayHit *wall) {
     if(!p)return;
-    p->tile_x=(int)floorf(hx);p->tile_y=(int)floorf(hy);p->tile_z=(int)floorf(hz);
+    p->tile_x=wall->bx;p->tile_y=wall->by;p->tile_z=wall->bz;
+    float hx=wall->hx,hy=wall->hy,hz=wall->hz;
     p->in_tile=flat_get_block(p->tile_x,p->tile_y,p->tile_z);
     p->in_data=flat_get_meta(p->tile_x,p->tile_y,p->tile_z);
     float len=sqrtf(p->mx*p->mx+p->my*p->my+p->mz*p->mz);
@@ -9438,14 +9478,25 @@ static void update_projectiles(void) {
                 add_smoke_particle(p->x,p->y+.5f,p->z,0,0,0,1);
                 continue;
             }
-            const float origin[]={p->x,p->y,p->z}, dir[]={p->mx,p->my,p->mz};
-            wall=block_ray(origin,dir,1.f,0);
-            if (wall.hit) { nx=wall.hx; ny=wall.hy; nz=wall.hz; }
         }
-        if (pex_projectile_player_hit(p, p->x, p->y, p->z, nx, ny, nz)) {
+        /* Clip the segment at terrain before comparing entity intersections.
+           All hit fractions below use the same clipped endpoint. */
+        const float origin[]={p->x,p->y,p->z}, dir[]={p->mx,p->my,p->mz};
+        wall=trace_blocks(origin,dir,1.f,0,0,p->type==FLAT_PROJECTILE_ARROW);
+        if (wall.hit) { nx=wall.hx; ny=wall.hy; nz=wall.hz; }
+        if (pex_projectile_passive_hit_excluding_owner(p, p->x, p->y, p->z, nx, ny, nz, &et, &ehx, &ehy, &ehz, &passive_hit_idx)) {
+            hit = 1; hit_t = et; hx = ehx; hy = ehy; hz = ehz;
+        }
+        if (wall.hit && !hit) { hit=1; hit_t=1.f; hx=nx; hy=ny; hz=nz; }
+        float player_t;
+        int player_hit = pex_projectile_player_hit(p,nx,ny,nz,&player_t) && player_t < hit_t;
+        if (player_hit) hit_t = player_t;
+        if (p->age > 2 && pex_dragon_crystal_projectile_hit_125(p, p->x, p->y, p->z, nx, ny, nz, fminf(hit_t,1.f), &et, &ehx, &ehy, &ehz)) {
+            if (et < hit_t) { player_hit=0; wall.hit=0; hit = 1; hit_t = et; hx = ehx; hy = ehy; hz = ehz; passive_hit_idx = -1; }
+        }
+        if (player_hit) {
             int dmg=pex_projectile_attack_damage_125(p);
-            if (p->type==FLAT_PROJECTILE_LARGE_FIREBALL) dmg=0;
-            else if (p->owner_type==1) dmg=pex_difficulty_scaled_mob_damage(dmg);
+            if (p->owner_type==1) dmg=pex_difficulty_scaled_mob_damage(dmg);
             int accepted=1;
             if (dmg > 0) {
                 PexDamageSource source;
@@ -9456,27 +9507,11 @@ static void update_projectiles(void) {
                 if (accepted && !g_player_dead && (p->type==FLAT_PROJECTILE_SMALL_FIREBALL || (p->type==FLAT_PROJECTILE_ARROW && p->fire_ticks>0)) && g_player_fire_ticks<100)
                     g_player_fire_ticks = 100;
             }
-            p->x=nx;p->y=ny;p->z=nz;
+            p->x += (nx-p->x)*player_t;
+            p->y += (ny-p->y)*player_t;
+            p->z += (nz-p->z)*player_t;
             if(p->type==FLAT_PROJECTILE_ARROW&&!accepted){pex_arrow_bounce_from_rejected_hit_125(p);continue;}
             pex_projectile_impact(p);continue;
-        }
-        if ((p->owner_type==3 || p->owner_type==0 || (p->owner_type==1 && p->age>2)) &&
-            pex_projectile_passive_hit_excluding_owner(p, p->x, p->y, p->z, nx, ny, nz, &et, &ehx, &ehy, &ehz, &passive_hit_idx)) {
-            hit = 1; hit_t = et; hx = ehx; hy = ehy; hz = ehz;
-        }
-        if (wall.hit && !hit) { hit=1; hit_t=1.f; hx=nx; hy=ny; hz=nz; }
-        if (p->type!=FLAT_PROJECTILE_SMALL_FIREBALL) for (int step = 1; step <= 8; ++step) {
-            float t = (float)step / 8.0f;
-            float sx = p->x + (nx - p->x) * t;
-            float sy = p->y + (ny - p->y) * t;
-            float sz = p->z + (nz - p->z) * t;
-            if (pex_projectile_block_collision(sx, sy, sz)) {
-                if (!hit || t < hit_t) { hit = 1; hit_t = t; hx = sx; hy = sy; hz = sz; passive_hit_idx = -1; }
-                break;
-            }
-        }
-        if (p->age > 2 && pex_dragon_crystal_projectile_hit_125(p, p->x, p->y, p->z, nx, ny, nz, hit ? hit_t : 1.0f, &et, &ehx, &ehy, &ehz)) {
-            if (!hit || et < hit_t) { wall.hit=0; hit = 1; hit_t = et; hx = ehx; hy = ehy; hz = ehz; passive_hit_idx = -1; }
         }
         if (hit) {
             if (passive_hit_idx >= 0) {
@@ -9485,8 +9520,8 @@ static void update_projectiles(void) {
                 if(p->type==FLAT_PROJECTILE_ARROW&&!accepted){pex_arrow_bounce_from_rejected_hit_125(p);continue;}
                 pex_projectile_impact(p);continue;
             }
-            if(p->type==FLAT_PROJECTILE_ARROW){pex_arrow_embed_in_block_125(p,hx,hy,hz);continue;}
-            if (wall.hit) small_fireball_ignite(&wall);
+            if(wall.hit && p->type==FLAT_PROJECTILE_ARROW){pex_arrow_embed_in_block_125(p,&wall);continue;}
+            if (wall.hit && p->type==FLAT_PROJECTILE_SMALL_FIREBALL) small_fireball_ignite(&wall);
             p->x = hx; p->y = hy; p->z = hz; pex_projectile_impact(p); continue;
         }
         p->x = nx; p->y = ny; p->z = nz;
@@ -9504,7 +9539,7 @@ static void update_projectiles(void) {
                                     p->mx, p->my, p->mz);
             drag = 0.80f;
         }
-        if (p->type==FLAT_PROJECTILE_SMALL_FIREBALL) {
+        if (p->type==FLAT_PROJECTILE_SMALL_FIREBALL || p->type==FLAT_PROJECTILE_LARGE_FIREBALL) {
             /* Drag preserves the acceleration direction, including in water. */
             float speed=sqrtf(p->mx*p->mx+p->my*p->my+p->mz*p->mz);
             if (speed>0.f) drag*=1.f+.1f/speed;
@@ -9581,9 +9616,8 @@ static void update_xp_orbs(void) {
         o->mx*=friction; o->my*=0.98f; o->mz*=friction;
         if (o->on_ground) o->my*=-0.90f;
         ++o->color; ++o->age;
-        float pdx=o->x-g_player_x, pdy=o->y-(g_player_y-0.9f), pdz=o->z-g_player_z;
         if (!g_player_dead && o->pickup_delay==0 && g_player_xp_pickup_cooldown==0 &&
-            pdx*pdx+pdy*pdy+pdz*pdz <= 1.25f*1.25f) {
+            player_pickup_overlap(o->x,o->y-.25f,o->z,.25f,.5f)) {
             g_player_xp_pickup_cooldown=2;
             pex_sound_play("random.orb",0.1f,0.5f*((pex_rand_float01()-pex_rand_float01())*0.7f+1.8f));
             player_add_experience(o->value);
@@ -10024,31 +10058,9 @@ static int jukebox_eject_record(int x, int y, int z) {
 }
 
 static int flat_raycast_boat_target(FlatRayHit *out) {
-    FlatRayHit h; memset(&h, 0, sizeof(h)); h.face = 1;
-    float dx, dy, dz;
-    pex_touch_aware_look_vector(&dx, &dy, &dz);
-    int prev_bx = (int)floorf(g_player_x), prev_by = (int)floorf(g_player_y), prev_bz = (int)floorf(g_player_z);
-    float reach = player_is_creative() ? 5.0f : 4.0f;
-    for (float t = 0.0f; t <= reach; t += 0.05f) {
-        float x = g_player_x + dx * t;
-        float y = g_player_y + dy * t;
-        float z = g_player_z + dz * t;
-        int bx = (int)floorf(x), by = (int)floorf(y), bz = (int)floorf(z);
-        int id = flat_get_block(bx, by, bz);
-        if (id != 0) {
-            h.hit = 1; h.bx = bx; h.by = by; h.bz = bz; h.hx = x; h.hy = y; h.hz = z;
-            if (prev_by < by) h.face = 0;
-            else if (prev_by > by) h.face = 1;
-            else if (prev_bz < bz) h.face = 2;
-            else if (prev_bz > bz) h.face = 3;
-            else if (prev_bx < bx) h.face = 4;
-            else if (prev_bx > bx) h.face = 5;
-            if (out) *out = h;
-            return 1;
-        }
-        prev_bx = bx; prev_by = by; prev_bz = bz;
-    }
-    return 0;
+    FlatRayHit hit = player_block_ray(g_mp_connected && !player_is_creative() ? 4.f : 5.f, 1);
+    if (out) *out = hit;
+    return hit.hit;
 }
 
 static int try_use_boat_item(ItemStack *held) {
@@ -10600,6 +10612,14 @@ static void ingame_right_click_impl(int *clicked_block) {
         }
         return;
     }
+    if (!hit.hit && !g_mp_connected && !stack_empty(held) &&
+        (held->id == ITEM_BUCKET_EMPTY || held->id == ITEM_BUCKET_WATER || held->id == ITEM_BUCKET_LAVA)) {
+        int used_id = held->id;
+        FlatRayHit fluid = player_block_ray(5.f, used_id == ITEM_BUCKET_EMPTY);
+        if (fluid.hit && try_use_nonblock_item(held, &fluid, flat_get_block(fluid.bx,fluid.by,fluid.bz)))
+            pex_stats_add_used(used_id, 1);
+        return;
+    }
     if (!hit.hit) {
         if (fill_water_bottle(held)) return;
         if (g_mp_connected) pex_net_send_use_item_air();
@@ -10617,7 +10637,8 @@ static void ingame_right_click_impl(int *clicked_block) {
 
     *clicked_block = 1;
     int target_id = flat_get_block(hit.bx, hit.by, hit.bz);
-    int sneaking = key_down_vk(g_opts.keys[5]);
+    /* Both local 1.2.5 controllers activate the block before item use. */
+    int sneaking = g_mp_connected && key_down_vk(g_opts.keys[5]);
 
     if (!sneaking) {
         if (target_id == BLOCK_BED) {
@@ -10886,9 +10907,7 @@ static void activate_pending_drops(void) {
 }
 
 static int dropped_item_touches_player(const FlatDroppedItem *e) {
-    /* Player body expanded one block horizontally, plus the item half extent. */
-    return fabsf(e->x - g_player_x) < 1.425f && fabsf(e->z - g_player_z) < 1.425f &&
-           e->y + 0.125f > g_player_y - 1.62f && e->y - 0.125f < g_player_y + 0.18f;
+    return player_pickup_overlap(e->x,e->y-.125f,e->z,.125f,.25f);
 }
 
 static float fluid_surface_y(int x, int y, int z, int water);

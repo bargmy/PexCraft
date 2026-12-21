@@ -2636,6 +2636,13 @@ static CRITICAL_SECTION g_save_cs;
 #else
 #define MAX_DIG_PARTICLES 384
 #endif
+typedef struct MeleeBurst {
+    const PassiveMob *mob;
+    int entity_id, remaining, critical, enchanted;
+} MeleeBurst;
+
+static MeleeBurst g_melee_bursts[16];
+
 typedef enum ParticleKind { PARTICLE_DIG = 0, PARTICLE_BUBBLE = 1, PARTICLE_SPLASH = 2, PARTICLE_PORTAL = 3, PARTICLE_CRIT = 4, PARTICLE_SMOKE = 5, PARTICLE_FLAME = 6, PARTICLE_EXPLODE = 7, PARTICLE_FOOD = 8, PARTICLE_SPELL = 9 } ParticleKind;
 
 typedef struct DigParticle {
@@ -3326,6 +3333,7 @@ static void spawn_food_particles(int id, int count);
 static void spawn_block_destroy_particles(int bx, int by, int bz, int block_id);
 static void spawn_block_hit_particle(int bx, int by, int bz, int face, int block_id);
 static void spawn_water_entry_particles(float x, float y, float z, float mx, float mz);
+static void start_melee_particles(const PassiveMob *mob, int critical, int enchanted);
 static void add_crit_particle(float x, float y, float z, float mx, float my, float mz);
 static void add_smoke_particle(float x, float y, float z, float mx, float my, float mz, float size);
 static void add_flame_particle(float x, float y, float z, float mx, float my, float mz);
@@ -3408,6 +3416,7 @@ static void passive_mobs_read_from_file(FILE *f, int version);
 static void passive_mobs_write_to_file(FILE *f, const PassiveMob *mobs);
 static void add_bubble_particle(float x, float y, float z, float mx, float my, float mz);
 static DigParticle *alloc_effect_particle(int kind, float x, float y, float z);
+static void add_portal_particle(float x, float y, float z, float mx, float my, float mz);
 static void add_splash_particle(float x, float y, float z, float mx, float my, float mz);
 static void update_liquids(void);
 static void update_infinite_world_streaming(void);

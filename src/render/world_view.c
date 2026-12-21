@@ -3460,19 +3460,63 @@ static void spawn_food_particles(int id, int count) {
 
 static void item_tile_uv(int tile, float *u0, float *v0, float *u1, float *v1);
 
-static void add_crit_particle(float x, float y, float z, float mx, float my, float mz) {
+static void emit_crit_particle(int magic, float x, float y, float z, float mx, float my, float mz) {
     DigParticle *p = alloc_effect_particle(PARTICLE_CRIT, x, y, z);
     if (!p) return;
-    p->tile = 65;
+    p->tile = magic ? 66 : 65;
     p->mx = (frand01() * 2.0f - 1.0f) * 0.04f + mx * 0.4f;
     p->my = (frand01() * 2.0f - 1.0f) * 0.04f + my * 0.4f;
     p->mz = (frand01() * 2.0f - 1.0f) * 0.04f + mz * 0.4f;
     float c = frand01() * 0.3f + 0.6f;
-    p->r = p->g = p->b = c;
+    p->r = magic ? c * .3f : c;
+    p->g = magic ? c * .8f : c;
+    p->b = c;
     p->base_scale = (frand01() * 0.5f + 0.5f) * 2.0f * (12.0f / 16.0f);
     p->scale = p->base_scale;
     p->max_age = (int)(6.0f / (frand01() * 0.8f + 0.6f));
     if (p->max_age < 1) p->max_age = 1;
+}
+
+static void add_crit_particle(float x, float y, float z, float mx, float my, float mz) {
+    emit_crit_particle(0, x, y, z, mx, my, mz);
+}
+
+static void emit_melee_burst(const PassiveMob *m, int magic) {
+    for (int i = 0; i < 16; ++i) {
+        float x = 2.f * frand01() - 1.f;
+        float y = 2.f * frand01() - 1.f;
+        float z = 2.f * frand01() - 1.f;
+        if (x*x + y*y + z*z > 1.f) continue;
+        emit_crit_particle(magic, m->x + x * m->width * .25f,
+            m->y + (.5f + y * .25f) * m->height, m->z + z * m->width * .25f,
+            x, y + .2f, z);
+    }
+}
+
+/* Emit immediately and follow the same entity for two further ticks.
+   Mob slots are stable but can be reused after despawning. */
+static void start_melee_particles(const PassiveMob *m, int critical, int enchanted) {
+    if (critical) emit_melee_burst(m, 0);
+    if (enchanted) emit_melee_burst(m, 1);
+    for (int i = 0; i < ARRAY_COUNT(g_melee_bursts); ++i) {
+        if (g_melee_bursts[i].remaining) continue;
+        g_melee_bursts[i] = (MeleeBurst){m, m->entity_id, 2, critical, enchanted};
+        break;
+    }
+}
+
+static void update_melee_particles(void) {
+    for (int i = 0; i < ARRAY_COUNT(g_melee_bursts); ++i) {
+        MeleeBurst *b = &g_melee_bursts[i];
+        if (!b->remaining) continue;
+        if (!b->mob->active || b->mob->entity_id != b->entity_id) {
+            b->remaining = 0;
+            continue;
+        }
+        if (b->critical) emit_melee_burst(b->mob, 0);
+        if (b->enchanted) emit_melee_burst(b->mob, 1);
+        --b->remaining;
+    }
 }
 
 static void add_smoke_particle(float x, float y, float z, float mx, float my, float mz, float size) {
@@ -3630,6 +3674,7 @@ static void spawn_water_entry_particles(float x, float y, float z, float mx, flo
 }
 
 static void update_dig_particles(void) {
+    update_melee_particles();
     for (int i = 0; i < MAX_DIG_PARTICLES; i++) {
         DigParticle *p = &g_dig_particles[i];
         if (!p->active) continue;
