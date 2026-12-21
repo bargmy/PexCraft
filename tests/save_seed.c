@@ -104,6 +104,19 @@ int main(void) {
     strcpy(g_save_dir, ".");
     strcpy(g_loaded_world_dir, "world");
     assert(mkdir("world", 0700) == 0);
+    g_world_type=0;
+    int cx=flat_local_chunk_x(0), cz=flat_local_chunk_z(0);
+    g_flat_world_chunk_generated[cz][cx]=1;
+    g_flat_chunk_world_cx[cz][cx]=g_flat_chunk_world_cz[cz][cx]=0;
+    flat_begin_persistent_edit();
+    for (int x=4;x<=5;++x) {
+        flat_set_block_raw(x,70,6,BLOCK_STONE);
+        flat_set_block_raw(x,71,6,x==4 ? BLOCK_STONE_PRESSURE_PLATE : BLOCK_WOOD_PRESSURE_PLATE);
+        flat_set_meta_raw(x,71,6,1);
+    }
+    flat_end_persistent_edit();
+    /* The stone plate has no timer, as in an orphaned legacy chunk. */
+    g_pressure_plate_timers[1]=(PressurePlateTimer){1,5,71,6,7};
     g_player_potion_effects[1].duration = 1234;
     g_map_data[0].active = 1;
     g_map_data[0].id = 12;
@@ -120,6 +133,11 @@ int main(void) {
     g_vehicles[3]=(FlatVehicle){.active=1,.type=FLAT_VEHICLE_BOAT,.x=-5.5f,.y=65.25f,.z=4,
         .mx=.125f,.yaw=83,.hit_ticks=7,.damage_taken=15};
     g_falling_blocks[3]=(FlatFallingBlock){.active=1,.block_id=BLOCK_TNT,.x=-3.5f,.y=64,.z=4,.my=.125f,.fuse=19};
+    g_falling_blocks[4]=(FlatFallingBlock){.active=1,.block_id=BLOCK_SAND,.x=8.5f,.y=80,.z=4,.my=-.25f,.age=8};
+    gravity_ticks=malloc(sizeof(GravityTick));
+    assert(gravity_ticks);
+    gravity_count=gravity_capacity=1;
+    gravity_ticks[0]=(GravityTick){99999,64,3,BLOCK_GRAVEL,2};
     circuit_schedule(2,65,3,BLOCK_REDSTONE_REPEATER_OFF,6);
     g_button_timers[0]=(ButtonTimer){1,-5,67,9,13};
     g_pressure_plate_timers[0]=(PressurePlateTimer){1,2,68,-7,4};
@@ -131,6 +149,7 @@ int main(void) {
     g_note_count = 0;
     g_home_bed.valid = 0;
     memset(g_falling_blocks,0,sizeof(g_falling_blocks));
+    gravity_count=0;
     g_circuit_count=0;
     g_button_timers[0].active=g_pressure_plate_timers[0].active=0;
     g_ingame_ticks+=100;
@@ -140,6 +159,10 @@ int main(void) {
     assert(!g_vehicles[0].hit_ticks && !g_vehicles[0].damage_taken && !g_ridden_boat);
     assert(g_falling_blocks[0].active && g_falling_blocks[0].fuse==19 && g_falling_blocks[0].my==.125f);
     assert(g_falling_blocks[0].prev_x==-3.5f && g_falling_blocks[0].block_id==BLOCK_TNT);
+    assert(g_falling_blocks[1].block_id==BLOCK_SAND && g_falling_blocks[1].age==8);
+    assert(g_falling_blocks[1].prev_y==80 && g_falling_blocks[1].my==-.25f);
+    tick_gravity_updates();
+    assert(gravity_count==1 && gravity_ticks[0].id==BLOCK_GRAVEL && gravity_ticks[0].remaining==2);
     assert(g_button_timers[0].active && g_button_timers[0].ticks_left==13 && g_button_timers[0].x==-5);
     assert(g_pressure_plate_timers[0].active && g_pressure_plate_timers[0].ticks_left==4 && g_pressure_plate_timers[0].z==-7);
     assert(g_circuit_count==1 && g_circuit_ticks[0].remaining==6);
@@ -152,6 +175,32 @@ int main(void) {
     assert(g_player_potion_effects[1].duration == 1234);
     assert(g_map_data[0].active && g_map_data[0].colors[37] == 62 && g_next_map_id == 13);
     assert(g_drops[0].active && g_drops[0].health == 2);
+    for (int t=0;t<=20;++t) {
+        assert(flat_get_meta(4,71,6)==(t<20));
+        assert(flat_get_meta(5,71,6)==(t<7));
+        update_buttons_and_plates();
+    }
+    puts("Reloaded stone and wood plate checks passed");
+    g_chest_tiles[pending].slots[0]=make_stack(ITEM_DIAMOND,11,0);
+    assert(dimension_switch_local(PEX_DIM_NETHER));
+    g_current_dimension=PEX_DIM_NETHER;
+    assert(chest_find_tile(8,65,9)<0 && !g_vehicles[0].active && !gravity_count);
+    assert(g_next_map_id==13 && g_home_bed.valid && g_player_potion_effects[1].duration==1234);
+    int nether=chest_alloc_tile(8,65,9);
+    assert(nether>=0);
+    g_chest_tiles[nether].slots[0]=make_stack(ITEM_ARROW,3,0);
+    assert(dimension_switch_local(PEX_DIM_OVERWORLD));
+    g_current_dimension=PEX_DIM_OVERWORLD;
+    int overworld=chest_find_tile(8,65,9);
+    assert(overworld>=0 && g_chest_tiles[overworld].slots[0].count==11 && g_vehicles[0].active);
+    assert(gravity_count==1 && g_falling_blocks[1].age==8);
+    assert(dimension_switch_local(PEX_DIM_NETHER));
+    g_current_dimension=PEX_DIM_NETHER;
+    nether=chest_find_tile(8,65,9);
+    assert(nether>=0 && g_chest_tiles[nether].slots[0].count==3 && !g_vehicles[0].active);
+    assert(dimension_switch_local(PEX_DIM_OVERWORLD));
+    g_current_dimension=PEX_DIM_OVERWORLD;
+    puts("Dimension-local entities and shared player state passed");
     scan_world_saves();
     assert(g_world_save_count == 1);
     g_selected_world_index = 0;
@@ -169,6 +218,15 @@ int main(void) {
     g_player_health = 3;
     save_world_state_sync();
     assert(g_save_failed && g_save_dirty && load_current_world_state() && g_player_health == 17);
+    assert(mkdir("broken",0700)==0);
+    FILE *bad=fopen("broken/level.dat","wb");
+    assert(bad && fwrite("LEVELST1",1,8,bad)==8 && !fclose(bad));
+    strcpy(g_worldgen.world_dir,"broken");
+    enter_world_from_job();
+    assert(!g_loaded_world_dir[0] && g_screen==SCREEN_WORLD_SELECT && !g_save_dirty);
+    save_world_state_sync();
+    struct stat st;
+    assert(!stat("broken/level.dat",&st) && st.st_size==8);
     puts("Save and seed checks passed");
     return 0;
 }

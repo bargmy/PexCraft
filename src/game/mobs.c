@@ -4963,7 +4963,11 @@ static float local_nonliving_pick(float limit, int attack, FlatVehicle **picked)
         fireball->owner_type=0;
         fireball->owner_mob_index=-1;
         fireball->owner_mob_type=0;
-    } else if (vehicle) damage_vehicle(vehicle,held_damage_vs_mob());
+    } else if (vehicle) {
+        damage_vehicle(vehicle,held_damage_vs_mob());
+        /* A fresh ray after destruction can now see the block behind the hull. */
+        if (!vehicle->active) g_vehicle_consumed_attack=1;
+    }
     return best;
 }
 

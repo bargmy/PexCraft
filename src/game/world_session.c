@@ -410,6 +410,7 @@ static void pex_save_snapshot_free(PexSaveSnapshot *ss) {
         free(ss->chunks[i].blocks);
         free(ss->chunks[i].meta);
     }
+    free(ss->gravity);
     free(ss->pending_drops);
     free(ss);
 }
@@ -469,6 +470,17 @@ static PexSaveSnapshot *pex_save_snapshot_metadata(int write_world_state) {
         for (int i=0;i<MAX_FALLING_BLOCK_ENTITIES;i++) {
             FlatFallingBlock *fb=&g_falling_blocks[i];
             if (fb->active && fb->block_id==BLOCK_TNT) ss->tnt[ss->tnt_count++]=*fb;
+            if (fb->active && (fb->block_id==BLOCK_SAND || fb->block_id==BLOCK_GRAVEL))
+                ss->falling[ss->falling_count++]=*fb;
+        }
+        if (gravity_count) {
+            if (gravity_count>FLAT_WORLD_HEIGHT*FLAT_WORLD_SIZE*FLAT_WORLD_SIZE ||
+                !(ss->gravity=malloc(gravity_count*sizeof(GravityTick)))) {
+                pex_save_snapshot_free(ss);
+                return NULL;
+            }
+            ss->gravity_count=(int)gravity_count;
+            memcpy(ss->gravity,gravity_ticks,gravity_count*sizeof(GravityTick));
         }
         for (int i=0;i<MAX_BUTTON_TIMERS;i++) {
             ButtonTimer b=g_button_timers[i];
@@ -790,73 +802,7 @@ static int save_snapshot_flat_chunks(PexSaveSnapshot *ss) {
     return ok;
 }
 
-static int save_snapshot_world_state(PexSaveSnapshot *ss) {
-    if (!ss || !ss->loaded_world_dir[0]) return 0;
-
-    migrate_legacy_chunk_folder(ss->loaded_world_dir);
-    if (!save_snapshot_flat_chunks(ss)) return 0;
-
-    if (!ss->write_world_state) return 1;
-
-    char path[MAX_PATHBUF];
-    level_path_for_dir(ss->loaded_world_dir, path, sizeof(path));
-    char tmp[MAX_PATHBUF + 8];
-    snprintf(tmp, sizeof(tmp), "%s_new", path);
-    FILE *f = fopen(tmp, "wb");
-    if (!f) { pex_logf("save world-state failed open path=%s", tmp); return 0; }
-
-    char magic[8] = {'L','E','V','E','L','S','T','1'};
-    int version = ss->pending_drop_count ? 38 : 37;
-    int w = FLAT_WORLD_SIZE;
-    int h = FLAT_WORLD_HEIGHT;
-    int y_min = FLAT_WORLD_Y_MIN;
-    fwrite(magic, 1, 8, f);
-    fwrite(&version, sizeof(version), 1, f);
-    fwrite(&w, sizeof(w), 1, f);
-    fwrite(&h, sizeof(h), 1, f);
-    fwrite(&y_min, sizeof(y_min), 1, f);
-
-    fwrite(&ss->world_seed, sizeof(ss->world_seed), 1, f);
-    fwrite(&ss->player_x, sizeof(ss->player_x), 1, f);
-    fwrite(&ss->player_y, sizeof(ss->player_y), 1, f);
-    fwrite(&ss->player_z, sizeof(ss->player_z), 1, f);
-    fwrite(&ss->player_yaw, sizeof(ss->player_yaw), 1, f);
-    fwrite(&ss->player_pitch, sizeof(ss->player_pitch), 1, f);
-    fwrite(&ss->player_health, sizeof(ss->player_health), 1, f);
-    fwrite(&ss->player_armor, sizeof(ss->player_armor), 1, f);
-    fwrite(&ss->selected_hotbar_slot, sizeof(ss->selected_hotbar_slot), 1, f);
-    fwrite(&ss->player_fall_distance, sizeof(ss->player_fall_distance), 1, f);
-    fwrite(&ss->player_dead, sizeof(ss->player_dead), 1, f);
-    fwrite(&ss->world_type, sizeof(ss->world_type), 1, f);
-    fwrite(&ss->flat_world_origin_x, sizeof(ss->flat_world_origin_x), 1, f);
-    fwrite(&ss->flat_world_origin_z, sizeof(ss->flat_world_origin_z), 1, f);
-    fwrite(&ss->player_food_level, sizeof(ss->player_food_level), 1, f);
-    fwrite(&ss->player_prev_food_level, sizeof(ss->player_prev_food_level), 1, f);
-    fwrite(&ss->player_food_saturation, sizeof(ss->player_food_saturation), 1, f);
-    fwrite(&ss->player_food_exhaustion, sizeof(ss->player_food_exhaustion), 1, f);
-    fwrite(&ss->player_food_timer, sizeof(ss->player_food_timer), 1, f);
-    fwrite(&ss->player_xp_level, sizeof(ss->player_xp_level), 1, f);
-    fwrite(&ss->player_xp_total, sizeof(ss->player_xp_total), 1, f);
-    fwrite(&ss->player_xp_progress, sizeof(ss->player_xp_progress), 1, f);
-    fwrite(&ss->world_time, sizeof(ss->world_time), 1, f);
-    fwrite(&ss->game_mode, sizeof(ss->game_mode), 1, f);
-    fwrite(&ss->dimension, sizeof(ss->dimension), 1, f);
-    fwrite(&ss->player_capabilities, sizeof(ss->player_capabilities), 1, f);
-    fwrite(&ss->player_fire_ticks, sizeof(ss->player_fire_ticks), 1, f);
-
-    for (int i = 0; i < 36; i++) {
-        pex_write_item_stack_125(f, &ss->inventory[i]);
-    }
-    for (int i = 0; i < 4; i++) {
-        pex_write_item_stack_125(f, &ss->armor_inventory[i]);
-    }
-
-    ItemStack empty_legacy_chest[27];
-    memset(empty_legacy_chest, 0, sizeof(empty_legacy_chest));
-    for (int i = 0; i < 27; i++) {
-        pex_write_item_stack_125(f, &empty_legacy_chest[i]);
-    }
-
+static void write_dimension_entities(FILE *f, PexSaveSnapshot *ss) {
     int chest_count = 0;
     for (int c = 0; c < MAX_CHEST_TILES; c++) {
         if (ss->chest_tiles[c].active) chest_count++;
@@ -956,7 +902,124 @@ static int save_snapshot_world_state(PexSaveSnapshot *ss) {
     }
 
     passive_mobs_write_to_file(f, ss->passive_mobs);
+}
 
+static void write_dimension_ticks(FILE *f, PexSaveSnapshot *ss, int include_bed) {
+    /* Optional trailer keeps existing level readers compatible. */
+    if (ss->note_count) {
+        fwrite("NOTE", 1, 4, f);
+        fwrite(&ss->note_count, sizeof(int), 1, f);
+        fwrite(ss->notes, sizeof(PexNote), ss->note_count, f);
+    }
+    if (include_bed && ss->home_bed.valid) {
+        fwrite("BED1", 1, 4, f);
+        fwrite(&ss->home_bed, sizeof(BedPosition), 1, f);
+    }
+    if (ss->tnt_count || ss->circuit_count || ss->contact_count || ss->dispenser_count) {
+        fwrite("SIM1",1,4,f);
+        fwrite(&ss->tnt_count,sizeof(int),1,f);
+        for (int i=0;i<ss->tnt_count;i++) {
+            FlatFallingBlock *b=&ss->tnt[i];
+            float motion[]={b->x,b->y,b->z,b->mx,b->my,b->mz};
+            fwrite(motion,sizeof(float),6,f);
+            fwrite(&b->fuse,sizeof(int),1,f);
+        }
+        fwrite(&ss->circuit_count,sizeof(int),1,f);
+        fwrite(ss->circuits,sizeof(CircuitTick),ss->circuit_count,f);
+        if (ss->contact_count || ss->dispenser_count) {
+            fwrite("BTN1",1,4,f);
+            fwrite(&ss->contact_count,sizeof(int),1,f);
+            fwrite(ss->contacts,sizeof(CircuitTick),ss->contact_count,f);
+        }
+        if (ss->dispenser_count) {
+            fwrite("DSP1",1,4,f);
+            fwrite(&ss->dispenser_count,sizeof(int),1,f);
+            fwrite(ss->dispensers,sizeof(ss->dispensers[0]),ss->dispenser_count,f);
+        }
+    }
+    if (ss->falling_count || ss->gravity_count) {
+        fwrite("GRV1",1,4,f);
+        fwrite(&ss->falling_count,sizeof(int),1,f);
+        for (int i=0;i<ss->falling_count;i++) {
+            FlatFallingBlock *b=&ss->falling[i];
+            float motion[]={b->x,b->y,b->z,b->mx,b->my,b->mz};
+            fwrite(&b->block_id,sizeof(int),1,f);
+            fwrite(&b->age,sizeof(int),1,f);
+            fwrite(motion,sizeof(float),6,f);
+        }
+        fwrite(&ss->gravity_count,sizeof(int),1,f);
+        if (ss->gravity_count) fwrite(ss->gravity,sizeof(GravityTick),ss->gravity_count,f);
+    }
+}
+
+static int save_snapshot_world_state(PexSaveSnapshot *ss) {
+    if (!ss || !ss->loaded_world_dir[0]) return 0;
+
+    migrate_legacy_chunk_folder(ss->loaded_world_dir);
+    if (!save_snapshot_flat_chunks(ss)) return 0;
+
+    if (!ss->write_world_state) return 1;
+
+    char path[MAX_PATHBUF];
+    level_path_for_dir(ss->loaded_world_dir, path, sizeof(path));
+    char tmp[MAX_PATHBUF + 8];
+    snprintf(tmp, sizeof(tmp), "%s_new", path);
+    FILE *f = fopen(tmp, "wb");
+    if (!f) { pex_logf("save world-state failed open path=%s", tmp); return 0; }
+
+    char magic[8] = {'L','E','V','E','L','S','T','1'};
+    int version = ss->pending_drop_count ? 38 : 37;
+    int w = FLAT_WORLD_SIZE;
+    int h = FLAT_WORLD_HEIGHT;
+    int y_min = FLAT_WORLD_Y_MIN;
+    fwrite(magic, 1, 8, f);
+    fwrite(&version, sizeof(version), 1, f);
+    fwrite(&w, sizeof(w), 1, f);
+    fwrite(&h, sizeof(h), 1, f);
+    fwrite(&y_min, sizeof(y_min), 1, f);
+
+    fwrite(&ss->world_seed, sizeof(ss->world_seed), 1, f);
+    fwrite(&ss->player_x, sizeof(ss->player_x), 1, f);
+    fwrite(&ss->player_y, sizeof(ss->player_y), 1, f);
+    fwrite(&ss->player_z, sizeof(ss->player_z), 1, f);
+    fwrite(&ss->player_yaw, sizeof(ss->player_yaw), 1, f);
+    fwrite(&ss->player_pitch, sizeof(ss->player_pitch), 1, f);
+    fwrite(&ss->player_health, sizeof(ss->player_health), 1, f);
+    fwrite(&ss->player_armor, sizeof(ss->player_armor), 1, f);
+    fwrite(&ss->selected_hotbar_slot, sizeof(ss->selected_hotbar_slot), 1, f);
+    fwrite(&ss->player_fall_distance, sizeof(ss->player_fall_distance), 1, f);
+    fwrite(&ss->player_dead, sizeof(ss->player_dead), 1, f);
+    fwrite(&ss->world_type, sizeof(ss->world_type), 1, f);
+    fwrite(&ss->flat_world_origin_x, sizeof(ss->flat_world_origin_x), 1, f);
+    fwrite(&ss->flat_world_origin_z, sizeof(ss->flat_world_origin_z), 1, f);
+    fwrite(&ss->player_food_level, sizeof(ss->player_food_level), 1, f);
+    fwrite(&ss->player_prev_food_level, sizeof(ss->player_prev_food_level), 1, f);
+    fwrite(&ss->player_food_saturation, sizeof(ss->player_food_saturation), 1, f);
+    fwrite(&ss->player_food_exhaustion, sizeof(ss->player_food_exhaustion), 1, f);
+    fwrite(&ss->player_food_timer, sizeof(ss->player_food_timer), 1, f);
+    fwrite(&ss->player_xp_level, sizeof(ss->player_xp_level), 1, f);
+    fwrite(&ss->player_xp_total, sizeof(ss->player_xp_total), 1, f);
+    fwrite(&ss->player_xp_progress, sizeof(ss->player_xp_progress), 1, f);
+    fwrite(&ss->world_time, sizeof(ss->world_time), 1, f);
+    fwrite(&ss->game_mode, sizeof(ss->game_mode), 1, f);
+    fwrite(&ss->dimension, sizeof(ss->dimension), 1, f);
+    fwrite(&ss->player_capabilities, sizeof(ss->player_capabilities), 1, f);
+    fwrite(&ss->player_fire_ticks, sizeof(ss->player_fire_ticks), 1, f);
+
+    for (int i = 0; i < 36; i++) {
+        pex_write_item_stack_125(f, &ss->inventory[i]);
+    }
+    for (int i = 0; i < 4; i++) {
+        pex_write_item_stack_125(f, &ss->armor_inventory[i]);
+    }
+
+    ItemStack empty_legacy_chest[27];
+    memset(empty_legacy_chest, 0, sizeof(empty_legacy_chest));
+    for (int i = 0; i < 27; i++) {
+        pex_write_item_stack_125(f, &empty_legacy_chest[i]);
+    }
+
+    write_dimension_entities(f,ss);
     int potion_count = 0;
     for (int i = 1; i < PEX_POTION_MAX; ++i) if (ss->player_potion_effects[i].duration > 0) potion_count++;
     fwrite(&potion_count, sizeof(potion_count), 1, f);
@@ -984,38 +1047,7 @@ static int save_snapshot_world_state(PexSaveSnapshot *ss) {
         fwrite(m->colors, 1, sizeof(m->colors), f);
     }
 
-    /* Optional trailer keeps existing level readers compatible. */
-    if (ss->note_count) {
-        fwrite("NOTE", 1, 4, f);
-        fwrite(&ss->note_count, sizeof(int), 1, f);
-        fwrite(ss->notes, sizeof(PexNote), ss->note_count, f);
-    }
-    if (ss->home_bed.valid) {
-        fwrite("BED1", 1, 4, f);
-        fwrite(&ss->home_bed, sizeof(BedPosition), 1, f);
-    }
-    if (ss->tnt_count || ss->circuit_count || ss->contact_count || ss->dispenser_count) {
-        fwrite("SIM1",1,4,f);
-        fwrite(&ss->tnt_count,sizeof(int),1,f);
-        for (int i=0;i<ss->tnt_count;i++) {
-            FlatFallingBlock *b=&ss->tnt[i];
-            float motion[]={b->x,b->y,b->z,b->mx,b->my,b->mz};
-            fwrite(motion,sizeof(float),6,f);
-            fwrite(&b->fuse,sizeof(int),1,f);
-        }
-        fwrite(&ss->circuit_count,sizeof(int),1,f);
-        fwrite(ss->circuits,sizeof(CircuitTick),ss->circuit_count,f);
-        if (ss->contact_count || ss->dispenser_count) {
-            fwrite("BTN1",1,4,f);
-            fwrite(&ss->contact_count,sizeof(int),1,f);
-            fwrite(ss->contacts,sizeof(CircuitTick),ss->contact_count,f);
-        }
-        if (ss->dispenser_count) {
-            fwrite("DSP1",1,4,f);
-            fwrite(&ss->dispenser_count,sizeof(int),1,f);
-            fwrite(ss->dispensers,sizeof(ss->dispensers[0]),ss->dispenser_count,f);
-        }
-    }
+    write_dimension_ticks(f,ss,1);
     int ok = fflush(f) == 0 && !ferror(f) && save_previous_level(path);
     if (!save_finish_file(f, tmp, path, ok)) return 0;
     write_session_lock(ss->loaded_world_dir);
@@ -1176,7 +1208,306 @@ static void reset_player_damage_visuals(void) {
     g_player_attacked_at_yaw = 0.0f;
 }
 
+static int read_dimension_entities(FILE *f, int version) {
+    if (version >= 14) {
+        int chest_count = 0;
+        if (fread(&chest_count, sizeof(chest_count), 1, f) != 1) {
+            return 0;
+        }
+        if (chest_count < 0) chest_count = 0;
+        if (chest_count > MAX_CHEST_TILES) return 0;
+        for (int c = 0; c < chest_count; c++) {
+            ChestTile *ct = &g_chest_tiles[c];
+            memset(ct, 0, sizeof(*ct));
+            ct->active = 1;
+            if (fread(&ct->x, sizeof(int), 1, f) != 1 ||
+                fread(&ct->y, sizeof(int), 1, f) != 1 ||
+                fread(&ct->z, sizeof(int), 1, f) != 1) {
+                return 0;
+            }
+            for (int i = 0; i < 27; i++) {
+                if (!pex_read_item_stack_125(f, &ct->slots[i], version)) {
+                    return 0;
+                }
+                ct->slots[i].pop_time = 0;
+                if (ct->slots[i].count <= 0) memset(&ct->slots[i], 0, sizeof(ct->slots[i]));
+            }
+        }
+    }
+
+    if (version >= 15) {
+        int furnace_count = 0;
+        if (fread(&furnace_count, sizeof(furnace_count), 1, f) != 1) {
+            return 0;
+        }
+        if (furnace_count < 0) furnace_count = 0;
+        if (furnace_count > MAX_FURNACE_TILES) return 0;
+        for (int c = 0; c < furnace_count; c++) {
+            FurnaceTile *ft = &g_furnace_tiles[c];
+            memset(ft, 0, sizeof(*ft));
+            ft->active = 1;
+            if (fread(&ft->x, sizeof(int), 1, f) != 1 ||
+                fread(&ft->y, sizeof(int), 1, f) != 1 ||
+                fread(&ft->z, sizeof(int), 1, f) != 1 ||
+                fread(&ft->burn_time, sizeof(int), 1, f) != 1 ||
+                fread(&ft->current_item_burn_time, sizeof(int), 1, f) != 1 ||
+                fread(&ft->cook_time, sizeof(int), 1, f) != 1) {
+                return 0;
+            }
+            for (int i = 0; i < 3; i++) {
+                if (!pex_read_item_stack_125(f, &ft->slots[i], version)) {
+                    return 0;
+                }
+                ft->slots[i].pop_time = 0;
+                if (ft->slots[i].count <= 0) memset(&ft->slots[i], 0, sizeof(ft->slots[i]));
+            }
+        }
+    }
+
+    memset(g_drops, 0, sizeof(g_drops));
+    g_pending_drop_count = 0;
+    if (version >= 6) {
+        int drop_count = 0;
+        if (fread(&drop_count, sizeof(drop_count), 1, f) == 1) {
+            if (drop_count < 0) drop_count = 0;
+            if (!reserve_pending_drops(drop_count-MAX_DROP_ENTITIES)) { return 0; }
+            for (int i = 0; i < drop_count; i++) {
+                FlatDroppedItem *e = i < MAX_DROP_ENTITIES ? &g_drops[i] : &g_pending_drops[g_pending_drop_count];
+                memset(e, 0, sizeof(*e));
+                if (!pex_read_item_stack_125(f, &e->stack, version) ||
+                    fread(&e->x, sizeof(float), 1, f) != 1 ||
+                    fread(&e->y, sizeof(float), 1, f) != 1 ||
+                    fread(&e->z, sizeof(float), 1, f) != 1 ||
+                    fread(&e->mx, sizeof(float), 1, f) != 1 ||
+                    fread(&e->my, sizeof(float), 1, f) != 1 ||
+                    fread(&e->mz, sizeof(float), 1, f) != 1 ||
+                    fread(&e->rot, sizeof(float), 1, f) != 1 ||
+                    fread(&e->age, sizeof(int), 1, f) != 1 ||
+                    fread(&e->pickup_delay, sizeof(int), 1, f) != 1 ||
+                    (version >= 30 && fread(&e->health, sizeof(int), 1, f) != 1)) {
+                    memset(e, 0, sizeof(*e));
+                    break;
+                }
+                if (e->stack.id > 0 && e->stack.count > 0) {
+                    if (i >= MAX_DROP_ENTITIES) ++g_pending_drop_count;
+                    e->active = 1;
+                    e->prev_x = e->x;
+                    e->prev_y = e->y;
+                    e->prev_z = e->z;
+                    if (version < 30) e->health = 5;
+                }
+            }
+        }
+    }
+    memset(g_xp_orbs, 0, sizeof(g_xp_orbs));
+    if (version >= 30) {
+        int orb_count = 0;
+        if (fread(&orb_count, sizeof(orb_count), 1, f) != 1) { return 0; }
+        if (orb_count < 0) orb_count = 0;
+        /* A desktop save can contain more orbs than the handheld pool.
+           Consume every record so the next section stays aligned. */
+        if (orb_count > 512) { return 0; }
+        for (int i = 0; i < orb_count; ++i) {
+            FlatXPOrb extra;
+            FlatXPOrb *o = i < MAX_XP_ORBS ? &g_xp_orbs[i] : &extra;
+            memset(o, 0, sizeof(*o));
+            if (fread(&o->value, sizeof(int), 1, f) != 1 ||
+                fread(&o->x, sizeof(float), 1, f) != 1 || fread(&o->y, sizeof(float), 1, f) != 1 || fread(&o->z, sizeof(float), 1, f) != 1 ||
+                fread(&o->mx, sizeof(float), 1, f) != 1 || fread(&o->my, sizeof(float), 1, f) != 1 || fread(&o->mz, sizeof(float), 1, f) != 1 ||
+                fread(&o->rot, sizeof(float), 1, f) != 1 || fread(&o->age, sizeof(int), 1, f) != 1 || fread(&o->color, sizeof(int), 1, f) != 1 ||
+                fread(&o->pickup_delay, sizeof(int), 1, f) != 1 || fread(&o->health, sizeof(int), 1, f) != 1) {
+                return 0;
+            }
+            if (o->value > 0 && o->age < 6000) {
+                if (i >= MAX_XP_ORBS) {
+                    pex_spawn_xp_orb(o->x, o->y, o->z, o->value);
+                    continue;
+                }
+                o->active = 1; o->prev_x = o->x; o->prev_y = o->y; o->prev_z = o->z;
+                if (o->health <= 0) o->health = 5;
+            }
+        }
+    }
+    memset(g_projectiles,0,sizeof(g_projectiles));
+    if(version>=37){
+        int projectile_count=0;
+        if(fread(&projectile_count,sizeof(projectile_count),1,f)!=1){return 0;}
+        if(projectile_count<0||projectile_count>4096){return 0;}
+        for(int i=0;i<projectile_count;++i){
+            FlatProjectile temp;
+            if(!pex_read_projectile_125(f,&temp)){return 0;}
+            if(i<MAX_PROJECTILE_ENTITIES && temp.active) g_projectiles[i]=temp;
+        }
+    }
+    g_ridden_boat = NULL;
+    memset(g_vehicles, 0, sizeof(g_vehicles));
+    memset(g_jukebox_tiles, 0, sizeof(g_jukebox_tiles));
+    if (version >= 21) {
+        int vehicle_count = 0;
+        if (fread(&vehicle_count, sizeof(vehicle_count), 1, f) == 1) {
+            if (vehicle_count < 0) vehicle_count = 0;
+            if (vehicle_count > MAX_VEHICLE_ENTITIES) return 0;
+            for (int i = 0; i < vehicle_count; ++i) {
+                FlatVehicle *v = &g_vehicles[i];
+                memset(v, 0, sizeof(*v));
+                if (fread(&v->type, sizeof(int), 1, f) != 1 ||
+                    fread(&v->x, sizeof(float), 1, f) != 1 || fread(&v->y, sizeof(float), 1, f) != 1 || fread(&v->z, sizeof(float), 1, f) != 1 ||
+                    fread(&v->mx, sizeof(float), 1, f) != 1 || fread(&v->my, sizeof(float), 1, f) != 1 || fread(&v->mz, sizeof(float), 1, f) != 1 ||
+                    fread(&v->yaw, sizeof(float), 1, f) != 1 ||
+                    fread(&v->age, sizeof(int), 1, f) != 1) {
+                    memset(v, 0, sizeof(*v));
+                    break;
+                }
+                if (v->type > 0) {
+                    v->active = 1;
+                    v->prev_x = v->x; v->prev_y = v->y; v->prev_z = v->z; v->prev_yaw = v->yaw;
+                }
+            }
+        }
+        int jukebox_count = 0;
+        if (fread(&jukebox_count, sizeof(jukebox_count), 1, f) == 1) {
+            if (jukebox_count < 0) jukebox_count = 0;
+            if (jukebox_count > MAX_JUKEBOX_TILES) return 0;
+            for (int i = 0; i < jukebox_count; ++i) {
+                JukeboxTile *jt = &g_jukebox_tiles[i];
+                memset(jt, 0, sizeof(*jt));
+                if (fread(&jt->x, sizeof(int), 1, f) != 1 || fread(&jt->y, sizeof(int), 1, f) != 1 ||
+                    fread(&jt->z, sizeof(int), 1, f) != 1 || fread(&jt->record_item, sizeof(int), 1, f) != 1) {
+                    memset(jt, 0, sizeof(*jt));
+                    break;
+                }
+                if (jt->record_item > 0) jt->active = 1;
+            }
+        }
+    }
+
+    passive_mobs_read_from_file(f, version);
+    return !ferror(f);
+}
+
+static int read_dimension_ticks(FILE *f, int include_bed) {
+    g_note_count = 0;
+    char tag[4];
+    int notes;
+    int have_tag = fread(tag, 1, 4, f) == 4;
+    if (have_tag && !memcmp(tag, "NOTE", 4) &&
+        fread(&notes, sizeof(int), 1, f) == 1 && notes > 0 && notes <= PEX_MAX_NOTES &&
+        fread(g_notes, sizeof(PexNote), notes, f) == (size_t)notes) {
+        for (int i = 0; i < notes; ++i)
+            if (g_notes[i].pitch > 0 && g_notes[i].pitch < 25) g_notes[g_note_count++] = g_notes[i];
+        have_tag = fread(tag, 1, 4, f) == 4;
+    }
+    BedPosition home;
+    if (include_bed) g_home_bed.valid = 0;
+    if (include_bed && have_tag && !memcmp(tag,"BED1",4) && fread(&home,sizeof(home),1,f)==1) {
+        if (home.valid==1 && home.y>=0 && home.y<FLAT_WORLD_HEIGHT &&
+            llabs((long long)home.x)<=30000000 && llabs((long long)home.z)<=30000000)
+            g_home_bed=home;
+        have_tag=fread(tag,1,4,f)==4;
+    }
+    memset(g_falling_blocks,0,sizeof(g_falling_blocks));
+    memset(g_button_timers,0,sizeof(g_button_timers));
+    memset(g_pressure_plate_timers,0,sizeof(g_pressure_plate_timers));
+    g_circuit_count=piston_count=0;
+    int count;
+    if (have_tag && !memcmp(tag,"SIM1",4) && fread(&count,sizeof(int),1,f)==1 &&
+        count>=0 && count<=65536) {
+        for (int i=0;i<count;i++) {
+            float v[6];
+            int fuse;
+            if (fread(v,sizeof(float),6,f)!=6 || fread(&fuse,sizeof(int),1,f)!=1) break;
+            if (i>=MAX_FALLING_BLOCK_ENTITIES || fuse<0 || fuse>80 ||
+                !(fabsf(v[0])<=30000000 && fabsf(v[1])<=4096 && fabsf(v[2])<=30000000 &&
+                  fabsf(v[3])<=64 && fabsf(v[4])<=64 && fabsf(v[5])<=64)) continue;
+            g_falling_blocks[i]=(FlatFallingBlock){.active=1,.net_id=i+1,.block_id=BLOCK_TNT,
+                .x=v[0],.y=v[1],.z=v[2],.prev_x=v[0],.prev_y=v[1],.prev_z=v[2],
+                .mx=v[3],.my=v[4],.mz=v[5],.fuse=fuse};
+        }
+        if (fread(&count,sizeof(int),1,f)==1 && count>=0 && count<=MAX_CIRCUIT_TICKS) {
+            for (int i=0;i<count;i++) {
+                CircuitTick t;
+                if (fread(&t,sizeof(t),1,f)!=1) break;
+                if (t.remaining>0 && t.remaining<=8 && t.y>=0 && t.y<FLAT_WORLD_HEIGHT &&
+                    llabs((long long)t.x)<=30000000 && llabs((long long)t.z)<=30000000 &&
+                    (t.id==BLOCK_PISTON || t.id==BLOCK_STICKY_PISTON ||
+                     t.id==BLOCK_REDSTONE_LAMP_ON || t.id==BLOCK_REDSTONE_TORCH_ON ||
+                     t.id==BLOCK_REDSTONE_TORCH_OFF || t.id==BLOCK_REDSTONE_REPEATER_ON ||
+                     t.id==BLOCK_REDSTONE_REPEATER_OFF)) g_circuit_ticks[g_circuit_count++]=t;
+            }
+        }
+        have_tag=fread(tag,1,4,f)==4;
+    }
+    if (have_tag && !memcmp(tag,"BTN1",4) &&
+        fread(&count,sizeof(int),1,f)==1 && count>=0 && count<=65536) {
+        int buttons=0,plates=0;
+        for (int i=0;i<count;i++) {
+            CircuitTick t;
+            if (fread(&t,sizeof(t),1,f)!=1) break;
+            if (t.remaining<1 || t.remaining>20 || t.y<0 || t.y>=FLAT_WORLD_HEIGHT ||
+                llabs((long long)t.x)>30000000 || llabs((long long)t.z)>30000000) continue;
+            if (t.id==BLOCK_STONE_BUTTON && buttons<MAX_BUTTON_TIMERS)
+                g_button_timers[buttons++]=(ButtonTimer){1,t.x,t.y,t.z,t.remaining};
+            if (t.id==BLOCK_WOOD_PRESSURE_PLATE && plates<MAX_PRESSURE_PLATE_TIMERS)
+                g_pressure_plate_timers[plates++]=(PressurePlateTimer){1,t.x,t.y,t.z,t.remaining};
+        }
+        have_tag=fread(tag,1,4,f)==4;
+    }
+    if (have_tag && !memcmp(tag,"DSP1",4) &&
+        fread(&count,sizeof(int),1,f)==1 && count>=0 && count<=MAX_CHEST_TILES) {
+        for (int i=0;i<count;i++) {
+            int record[3];
+            if (fread(record,sizeof(int),3,f)!=3) break;
+            int idx=record[0], delay=record[1], power=record[2];
+            if (idx<0 || idx>=MAX_CHEST_TILES || !g_chest_tiles[idx].active ||
+                delay<0 || delay>4 || (power!=0 && power!=1)) continue;
+            dispenser_due[idx]=delay ? g_ingame_ticks+delay : 0;
+            dispenser_powered[idx]=power;
+        }
+        have_tag=fread(tag,1,4,f)==4;
+    }
+    gravity_count=0;
+    if (have_tag && !memcmp(tag,"GRV1",4)) {
+        int slot=0;
+        if (fread(&count,sizeof(int),1,f)!=1 || count<0 || count>65536) { return 0; }
+        for (int i=0;i<count;i++) {
+            int id,age;
+            float v[6];
+            if (fread(&id,sizeof(int),1,f)!=1 || fread(&age,sizeof(int),1,f)!=1 ||
+                fread(v,sizeof(float),6,f)!=6) { return 0; }
+            if ((id!=BLOCK_SAND && id!=BLOCK_GRAVEL) || age<0 || age>100 ||
+                !(fabsf(v[0])<=30000000 && fabsf(v[1])<=4096 && fabsf(v[2])<=30000000 &&
+                  fabsf(v[3])<=64 && fabsf(v[4])<=64 && fabsf(v[5])<=64)) continue;
+            while (slot<MAX_FALLING_BLOCK_ENTITIES && g_falling_blocks[slot].active) ++slot;
+            if (slot>=MAX_FALLING_BLOCK_ENTITIES) { return 0; }
+            g_falling_blocks[slot]=(FlatFallingBlock){.active=1,.net_id=slot+1,.block_id=id,.age=age,
+                .x=v[0],.y=v[1],.z=v[2],.prev_x=v[0],.prev_y=v[1],.prev_z=v[2],
+                .mx=v[3],.my=v[4],.mz=v[5]};
+        }
+        if (fread(&count,sizeof(int),1,f)!=1 || count<0 ||
+            count>FLAT_WORLD_HEIGHT*FLAT_WORLD_SIZE*FLAT_WORLD_SIZE) { return 0; }
+        if ((size_t)count>gravity_capacity) {
+            GravityTick *ticks=realloc(gravity_ticks,count*sizeof(GravityTick));
+            if (!ticks) { return 0; }
+            gravity_ticks=ticks;
+            gravity_capacity=count;
+        }
+        for (int i=0;i<count;i++) {
+            GravityTick t;
+            if (fread(&t,sizeof(t),1,f)!=1) { return 0; }
+            if (t.remaining>=1 && t.remaining<=3 && t.y>=0 && t.y<FLAT_WORLD_HEIGHT &&
+                llabs((long long)t.x)<=30000000 && llabs((long long)t.z)<=30000000 &&
+                (t.id==BLOCK_SAND || t.id==BLOCK_GRAVEL)) gravity_ticks[gravity_count++]=t;
+        }
+        if (!include_bed) have_tag=fread(tag,1,4,f)==4;
+    }
+    return include_bed || (have_tag && !memcmp(tag,"DONE",4));
+}
+
+/* A recognized state file that fails validation must never enter the
+   new-world path, which could later autosave over the original data. */
+static int world_state_read_failed;
 static int load_current_world_state(void) {
+    world_state_read_failed=0;
     g_last_load_state_had_terrain = 0;
 #if defined(PEX_PLATFORM_PSP) && defined(PEX_PSP_MEMORY_ONLY) && PEX_PSP_MEMORY_ONLY
     return 0;
@@ -1185,6 +1516,7 @@ static int load_current_world_state(void) {
 
     FILE *f = open_world_state_file();
     if (!f) return 0;
+    world_state_read_failed=1;
 
     char magic[8];
     int version = 0, w = 0, h = 0, y_min = 0;
@@ -1351,75 +1683,7 @@ static int load_current_world_state(void) {
         }
     }
 
-    if (version >= 14) {
-        int chest_count = 0;
-        if (fread(&chest_count, sizeof(chest_count), 1, f) != 1) {
-            fclose(f);
-            return 0;
-        }
-        if (chest_count < 0) chest_count = 0;
-        if (chest_count > MAX_CHEST_TILES) chest_count = MAX_CHEST_TILES;
-        for (int c = 0; c < chest_count; c++) {
-            ChestTile *ct = &g_chest_tiles[c];
-            memset(ct, 0, sizeof(*ct));
-            ct->active = 1;
-            if (fread(&ct->x, sizeof(int), 1, f) != 1 ||
-                fread(&ct->y, sizeof(int), 1, f) != 1 ||
-                fread(&ct->z, sizeof(int), 1, f) != 1) {
-                fclose(f);
-                return 0;
-            }
-            for (int i = 0; i < 27; i++) {
-                if (!pex_read_item_stack_125(f, &ct->slots[i], version)) {
-                    fclose(f);
-                    return 0;
-                }
-                ct->slots[i].pop_time = 0;
-                if (ct->slots[i].count <= 0) memset(&ct->slots[i], 0, sizeof(ct->slots[i]));
-            }
-        }
-    }
-
-    if (version >= 15) {
-        int furnace_count = 0;
-        if (fread(&furnace_count, sizeof(furnace_count), 1, f) != 1) {
-            fclose(f);
-            return 0;
-        }
-        if (furnace_count < 0) furnace_count = 0;
-        if (furnace_count > MAX_FURNACE_TILES) furnace_count = MAX_FURNACE_TILES;
-        for (int c = 0; c < furnace_count; c++) {
-            FurnaceTile *ft = &g_furnace_tiles[c];
-            memset(ft, 0, sizeof(*ft));
-            ft->active = 1;
-            if (fread(&ft->x, sizeof(int), 1, f) != 1 ||
-                fread(&ft->y, sizeof(int), 1, f) != 1 ||
-                fread(&ft->z, sizeof(int), 1, f) != 1 ||
-                fread(&ft->burn_time, sizeof(int), 1, f) != 1 ||
-                fread(&ft->current_item_burn_time, sizeof(int), 1, f) != 1 ||
-                fread(&ft->cook_time, sizeof(int), 1, f) != 1) {
-                fclose(f);
-                return 0;
-            }
-            for (int i = 0; i < 3; i++) {
-                if (!pex_read_item_stack_125(f, &ft->slots[i], version)) {
-                    fclose(f);
-                    return 0;
-                }
-                ft->slots[i].pop_time = 0;
-                if (ft->slots[i].count <= 0) memset(&ft->slots[i], 0, sizeof(ft->slots[i]));
-            }
-        }
-    }
-
-    if (version >= 12) {
-        /* Rebuild the active window from seed + tiny edited-chunk deltas unless
-           the loading screen is going to do it incrementally with progress. */
-        if (!g_load_state_skip_terrain_rebuild) {
-            flat_generate_origin_blocks();
-            g_last_load_state_had_terrain = 1;
-        }
-    } else {
+    if (version < 12) {
         if (fread(g_flat_blocks, sizeof(g_flat_blocks), 1, f) != 1) {
             fclose(f);
             return 0;
@@ -1439,124 +1703,7 @@ static int load_current_world_state(void) {
         g_last_load_state_had_terrain = 1;
     }
 
-    memset(g_drops, 0, sizeof(g_drops));
-    g_pending_drop_count = 0;
-    if (version >= 6) {
-        int drop_count = 0;
-        if (fread(&drop_count, sizeof(drop_count), 1, f) == 1) {
-            if (drop_count < 0) drop_count = 0;
-            if (!reserve_pending_drops(drop_count-MAX_DROP_ENTITIES)) { fclose(f); return 0; }
-            for (int i = 0; i < drop_count; i++) {
-                FlatDroppedItem *e = i < MAX_DROP_ENTITIES ? &g_drops[i] : &g_pending_drops[g_pending_drop_count];
-                memset(e, 0, sizeof(*e));
-                if (!pex_read_item_stack_125(f, &e->stack, version) ||
-                    fread(&e->x, sizeof(float), 1, f) != 1 ||
-                    fread(&e->y, sizeof(float), 1, f) != 1 ||
-                    fread(&e->z, sizeof(float), 1, f) != 1 ||
-                    fread(&e->mx, sizeof(float), 1, f) != 1 ||
-                    fread(&e->my, sizeof(float), 1, f) != 1 ||
-                    fread(&e->mz, sizeof(float), 1, f) != 1 ||
-                    fread(&e->rot, sizeof(float), 1, f) != 1 ||
-                    fread(&e->age, sizeof(int), 1, f) != 1 ||
-                    fread(&e->pickup_delay, sizeof(int), 1, f) != 1 ||
-                    (version >= 30 && fread(&e->health, sizeof(int), 1, f) != 1)) {
-                    memset(e, 0, sizeof(*e));
-                    break;
-                }
-                if (e->stack.id > 0 && e->stack.count > 0) {
-                    if (i >= MAX_DROP_ENTITIES) ++g_pending_drop_count;
-                    e->active = 1;
-                    e->prev_x = e->x;
-                    e->prev_y = e->y;
-                    e->prev_z = e->z;
-                    if (version < 30) e->health = 5;
-                }
-            }
-        }
-    }
-    memset(g_xp_orbs, 0, sizeof(g_xp_orbs));
-    if (version >= 30) {
-        int orb_count = 0;
-        if (fread(&orb_count, sizeof(orb_count), 1, f) != 1) { fclose(f); return 0; }
-        if (orb_count < 0) orb_count = 0;
-        /* A desktop save can contain more orbs than the handheld pool.
-           Consume every record so the next section stays aligned. */
-        if (orb_count > 512) { fclose(f); return 0; }
-        for (int i = 0; i < orb_count; ++i) {
-            FlatXPOrb extra;
-            FlatXPOrb *o = i < MAX_XP_ORBS ? &g_xp_orbs[i] : &extra;
-            memset(o, 0, sizeof(*o));
-            if (fread(&o->value, sizeof(int), 1, f) != 1 ||
-                fread(&o->x, sizeof(float), 1, f) != 1 || fread(&o->y, sizeof(float), 1, f) != 1 || fread(&o->z, sizeof(float), 1, f) != 1 ||
-                fread(&o->mx, sizeof(float), 1, f) != 1 || fread(&o->my, sizeof(float), 1, f) != 1 || fread(&o->mz, sizeof(float), 1, f) != 1 ||
-                fread(&o->rot, sizeof(float), 1, f) != 1 || fread(&o->age, sizeof(int), 1, f) != 1 || fread(&o->color, sizeof(int), 1, f) != 1 ||
-                fread(&o->pickup_delay, sizeof(int), 1, f) != 1 || fread(&o->health, sizeof(int), 1, f) != 1) {
-                fclose(f); return 0;
-            }
-            if (o->value > 0 && o->age < 6000) {
-                if (i >= MAX_XP_ORBS) {
-                    pex_spawn_xp_orb(o->x, o->y, o->z, o->value);
-                    continue;
-                }
-                o->active = 1; o->prev_x = o->x; o->prev_y = o->y; o->prev_z = o->z;
-                if (o->health <= 0) o->health = 5;
-            }
-        }
-    }
-    memset(g_projectiles,0,sizeof(g_projectiles));
-    if(version>=37){
-        int projectile_count=0;
-        if(fread(&projectile_count,sizeof(projectile_count),1,f)!=1){fclose(f);return 0;}
-        if(projectile_count<0||projectile_count>4096){fclose(f);return 0;}
-        for(int i=0;i<projectile_count;++i){
-            FlatProjectile temp;
-            if(!pex_read_projectile_125(f,&temp)){fclose(f);return 0;}
-            if(i<MAX_PROJECTILE_ENTITIES && temp.active) g_projectiles[i]=temp;
-        }
-    }
-    g_ridden_boat = NULL;
-    memset(g_vehicles, 0, sizeof(g_vehicles));
-    memset(g_jukebox_tiles, 0, sizeof(g_jukebox_tiles));
-    if (version >= 21) {
-        int vehicle_count = 0;
-        if (fread(&vehicle_count, sizeof(vehicle_count), 1, f) == 1) {
-            if (vehicle_count < 0) vehicle_count = 0;
-            if (vehicle_count > MAX_VEHICLE_ENTITIES) vehicle_count = MAX_VEHICLE_ENTITIES;
-            for (int i = 0; i < vehicle_count; ++i) {
-                FlatVehicle *v = &g_vehicles[i];
-                memset(v, 0, sizeof(*v));
-                if (fread(&v->type, sizeof(int), 1, f) != 1 ||
-                    fread(&v->x, sizeof(float), 1, f) != 1 || fread(&v->y, sizeof(float), 1, f) != 1 || fread(&v->z, sizeof(float), 1, f) != 1 ||
-                    fread(&v->mx, sizeof(float), 1, f) != 1 || fread(&v->my, sizeof(float), 1, f) != 1 || fread(&v->mz, sizeof(float), 1, f) != 1 ||
-                    fread(&v->yaw, sizeof(float), 1, f) != 1 ||
-                    fread(&v->age, sizeof(int), 1, f) != 1) {
-                    memset(v, 0, sizeof(*v));
-                    break;
-                }
-                if (v->type > 0) {
-                    v->active = 1;
-                    v->prev_x = v->x; v->prev_y = v->y; v->prev_z = v->z; v->prev_yaw = v->yaw;
-                }
-            }
-        }
-        int jukebox_count = 0;
-        if (fread(&jukebox_count, sizeof(jukebox_count), 1, f) == 1) {
-            if (jukebox_count < 0) jukebox_count = 0;
-            if (jukebox_count > MAX_JUKEBOX_TILES) jukebox_count = MAX_JUKEBOX_TILES;
-            for (int i = 0; i < jukebox_count; ++i) {
-                JukeboxTile *jt = &g_jukebox_tiles[i];
-                memset(jt, 0, sizeof(*jt));
-                if (fread(&jt->x, sizeof(int), 1, f) != 1 || fread(&jt->y, sizeof(int), 1, f) != 1 ||
-                    fread(&jt->z, sizeof(int), 1, f) != 1 || fread(&jt->record_item, sizeof(int), 1, f) != 1) {
-                    memset(jt, 0, sizeof(*jt));
-                    break;
-                }
-                if (jt->record_item > 0) jt->active = 1;
-            }
-        }
-    }
-
-    passive_mobs_read_from_file(f, version);
+    if (!read_dimension_entities(f,version)) { fclose(f); return 0; }
     memset(g_player_potion_effects, 0, sizeof(g_player_potion_effects));
     memset(g_map_data, 0, sizeof(g_map_data));
     g_next_map_id = 0;
@@ -1578,7 +1725,7 @@ static int load_current_world_state(void) {
         int map_count = 0;
         if (fread(&map_count, sizeof(map_count), 1, f) == 1) {
             if (map_count < 0) map_count = 0;
-            if (map_count > MAX_MAP_DATA) map_count = MAX_MAP_DATA;
+            if (map_count > MAX_MAP_DATA) { fclose(f); return 0; }
             for (int i = 0; i < map_count; ++i) {
                 PexMapData *m = &g_map_data[i];
                 memset(m, 0, sizeof(*m));
@@ -1596,85 +1743,15 @@ static int load_current_world_state(void) {
             }
         }
     }
-    g_note_count = 0;
-    char tag[4];
-    int notes;
-    int have_tag = fread(tag, 1, 4, f) == 4;
-    if (have_tag && !memcmp(tag, "NOTE", 4) &&
-        fread(&notes, sizeof(int), 1, f) == 1 && notes > 0 && notes <= PEX_MAX_NOTES &&
-        fread(g_notes, sizeof(PexNote), notes, f) == (size_t)notes) {
-        for (int i = 0; i < notes; ++i)
-            if (g_notes[i].pitch > 0 && g_notes[i].pitch < 25) g_notes[g_note_count++] = g_notes[i];
-        have_tag = fread(tag, 1, 4, f) == 4;
-    }
-    BedPosition home;
-    g_home_bed.valid = 0;
-    if (have_tag && !memcmp(tag,"BED1",4) && fread(&home,sizeof(home),1,f)==1) {
-        if (home.valid==1 && home.y>=0 && home.y<FLAT_WORLD_HEIGHT &&
-            llabs((long long)home.x)<=30000000 && llabs((long long)home.z)<=30000000)
-            g_home_bed=home;
-        have_tag=fread(tag,1,4,f)==4;
-    }
-    memset(g_falling_blocks,0,sizeof(g_falling_blocks));
-    memset(g_button_timers,0,sizeof(g_button_timers));
-    memset(g_pressure_plate_timers,0,sizeof(g_pressure_plate_timers));
-    g_circuit_count=piston_count=0;
-    int count;
-    if (have_tag && !memcmp(tag,"SIM1",4) && fread(&count,sizeof(int),1,f)==1 &&
-        count>=0 && count<=65536) {
-        for (int i=0;i<count;i++) {
-            float v[6];
-            int fuse;
-            if (fread(v,sizeof(float),6,f)!=6 || fread(&fuse,sizeof(int),1,f)!=1) break;
-            if (i>=MAX_FALLING_BLOCK_ENTITIES || fuse<0 || fuse>80 ||
-                !(fabsf(v[0])<=30000000 && fabsf(v[1])<=4096 && fabsf(v[2])<=30000000 &&
-                  fabsf(v[3])<=64 && fabsf(v[4])<=64 && fabsf(v[5])<=64)) continue;
-            g_falling_blocks[i]=(FlatFallingBlock){.active=1,.net_id=i+1,.block_id=BLOCK_TNT,
-                .x=v[0],.y=v[1],.z=v[2],.prev_x=v[0],.prev_y=v[1],.prev_z=v[2],
-                .mx=v[3],.my=v[4],.mz=v[5],.fuse=fuse};
-        }
-        if (fread(&count,sizeof(int),1,f)==1 && count>=0 && count<=MAX_CIRCUIT_TICKS) {
-            for (int i=0;i<count;i++) {
-                CircuitTick t;
-                if (fread(&t,sizeof(t),1,f)!=1) break;
-                if (t.remaining>0 && t.remaining<=8 && t.y>=0 && t.y<FLAT_WORLD_HEIGHT &&
-                    llabs((long long)t.x)<=30000000 && llabs((long long)t.z)<=30000000 &&
-                    (t.id==BLOCK_PISTON || t.id==BLOCK_STICKY_PISTON ||
-                     t.id==BLOCK_REDSTONE_LAMP_ON || t.id==BLOCK_REDSTONE_TORCH_ON ||
-                     t.id==BLOCK_REDSTONE_TORCH_OFF || t.id==BLOCK_REDSTONE_REPEATER_ON ||
-                     t.id==BLOCK_REDSTONE_REPEATER_OFF)) g_circuit_ticks[g_circuit_count++]=t;
-            }
-        }
-    }
-    if (fread(tag,1,4,f)==4 && !memcmp(tag,"BTN1",4) &&
-        fread(&count,sizeof(int),1,f)==1 && count>=0 && count<=65536) {
-        int buttons=0,plates=0;
-        for (int i=0;i<count;i++) {
-            CircuitTick t;
-            if (fread(&t,sizeof(t),1,f)!=1) break;
-            if (t.remaining<1 || t.remaining>20 || t.y<0 || t.y>=FLAT_WORLD_HEIGHT ||
-                llabs((long long)t.x)>30000000 || llabs((long long)t.z)>30000000) continue;
-            if (t.id==BLOCK_STONE_BUTTON && buttons<MAX_BUTTON_TIMERS)
-                g_button_timers[buttons++]=(ButtonTimer){1,t.x,t.y,t.z,t.remaining};
-            if (t.id==BLOCK_WOOD_PRESSURE_PLATE && plates<MAX_PRESSURE_PLATE_TIMERS)
-                g_pressure_plate_timers[plates++]=(PressurePlateTimer){1,t.x,t.y,t.z,t.remaining};
-        }
-    }
-    if (fread(tag,1,4,f)==4 && !memcmp(tag,"DSP1",4) &&
-        fread(&count,sizeof(int),1,f)==1 && count>=0 && count<=MAX_CHEST_TILES) {
-        for (int i=0;i<count;i++) {
-            int record[3];
-            if (fread(record,sizeof(int),3,f)!=3) break;
-            int idx=record[0], delay=record[1], power=record[2];
-            if (idx<0 || idx>=MAX_CHEST_TILES || !g_chest_tiles[idx].active ||
-                delay<0 || delay>4 || (power!=0 && power!=1)) continue;
-            dispenser_due[idx]=delay ? g_ingame_ticks+delay : 0;
-            dispenser_powered[idx]=power;
-        }
-    }
+    if (!read_dimension_ticks(f,1)) { fclose(f); return 0; }
     g_passive_mobs_need_initial_spawn = (version < 16) ? 1 : 0;
     fclose(f);
 
+    /* Install saved deadlines before chunk publication repairs missing ticks. */
+    if (version>=12 && !g_load_state_skip_terrain_rebuild) {
+        flat_generate_origin_blocks();
+        g_last_load_state_had_terrain=1;
+    }
     if (version < 11) { g_flat_world_origin_x = -(FLAT_WORLD_SIZE / 2); g_flat_world_origin_z = -(FLAT_WORLD_SIZE / 2); }
     if (g_selected_hotbar_slot < 0 || g_selected_hotbar_slot > 8) g_selected_hotbar_slot = 0;
     if (g_player_health <= 0) g_player_dead = 1;
@@ -1691,6 +1768,7 @@ static int load_current_world_state(void) {
     g_flat_section_geometry_dirty = 0;
     reset_player_damage_visuals();
     pex_logf("world state loaded dir=%s version=%d health=%d dead=%d origin=%d,%d", g_loaded_world_dir, version, g_player_health, g_player_dead, g_flat_world_origin_x, g_flat_world_origin_z);
+    world_state_read_failed=0;
     g_save_dirty = (version < 37) ? 1 : 0;
     return 1;
 }
@@ -1736,6 +1814,14 @@ static void finish_prepared_world_entry(int loaded_state) {
     }
 }
 
+static void cancel_unreadable_world(void) {
+    pex_logf("Could not read world state in %s. Loading cancelled.",g_loaded_world_dir);
+    g_loaded_world_dir[0]=0;
+    g_save_dirty=0;
+    g_worldgen.active=0;
+    set_screen(SCREEN_WORLD_SELECT);
+}
+
 static void enter_world_from_job(void) {
     /* Fallback path kept for older callers.  Normal loading now prepares terrain
        on the progress screen and enters through finish_prepared_world_entry(). */
@@ -1752,6 +1838,7 @@ static void enter_world_from_job(void) {
     migrate_legacy_chunk_folder(g_loaded_world_dir);
 
     int loaded_state = load_current_world_state();
+    if (world_state_read_failed) { cancel_unreadable_world(); return; }
     if (!loaded_state) {
         inventory_reset();
         player_health_set_silent(20);
@@ -2160,6 +2247,7 @@ static void worldgen_tick(void) {
             g_load_state_skip_terrain_rebuild = 1;
             g_worldgen.loaded_state = load_current_world_state();
             g_load_state_skip_terrain_rebuild = 0;
+            if (world_state_read_failed) { cancel_unreadable_world(); return; }
         }
 #endif
 

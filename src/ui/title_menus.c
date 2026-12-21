@@ -681,10 +681,16 @@ static void draw_release_minecraft_logo(void) {
     const int logo_anchor_w = 274;
     int x = g_gui_w / 2 - logo_anchor_w / 2;
     int y = 30;
-    draw_textured_modal_rect(&tex_title_logo, x + 0,   y + 0, 0,   0, 99, 44, 0xFFFFFF);
-    draw_textured_modal_rect(&tex_title_logo, x + 99,  y + 0, 129, 0, 27, 44, 0xFFFFFF);
-    draw_textured_modal_rect(&tex_title_logo, x + 125, y + 0, 126, 0, 3,  44, 0xFFFFFF);
-    draw_textured_modal_rect(&tex_title_logo, x + 128, y + 0, 99,  0, 26, 44, 0xFFFFFF);
+    /* One roll per menu, including initial startup. Resizing keeps it. */
+    if (g_title_minceraft < 0) g_title_minceraft = pex_rand_float01() < 1.0e-4;
+    if (!g_title_minceraft) {
+        draw_textured_modal_rect(&tex_title_logo, x, y, 0, 0, 155, 44, 0xFFFFFF);
+    } else {
+        draw_textured_modal_rect(&tex_title_logo, x + 0,   y + 0, 0,   0, 99, 44, 0xFFFFFF);
+        draw_textured_modal_rect(&tex_title_logo, x + 99,  y + 0, 129, 0, 27, 44, 0xFFFFFF);
+        draw_textured_modal_rect(&tex_title_logo, x + 125, y + 0, 126, 0, 3,  44, 0xFFFFFF);
+        draw_textured_modal_rect(&tex_title_logo, x + 128, y + 0, 99,  0, 26, 44, 0xFFFFFF);
+    }
     draw_textured_modal_rect(&tex_title_logo, x + 155, y + 0, 0,  45, 155, 44, 0xFFFFFF);
 }
 

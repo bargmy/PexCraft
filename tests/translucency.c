@@ -166,6 +166,7 @@ static void test_placement_pixels(void) {
     const int states[][2] = {
         {BLOCK_STONE,0}, {BLOCK_PLANKS,BLOCK_META_WOOD_BIRCH}, {BLOCK_GRASS,0}, {BLOCK_GLASS,0},
         {BLOCK_SLAB,11}, {BLOCK_DOUBLE_SLAB,3}, {BLOCK_WOOD_STAIRS,5}, {BLOCK_JACK_O_LANTERN,0},
+        {BLOCK_FURNACE,3}, {BLOCK_FURNACE,2}, {BLOCK_FURNACE_LIT,4}, {BLOCK_FURNACE_LIT,5},
         {BLOCK_DISPENSER,3}, {BLOCK_SIGN_POST,2}, {BLOCK_WALL_SIGN,4},
         {BLOCK_PISTON,0}, {BLOCK_PISTON,1}, {BLOCK_PISTON,2},
         {BLOCK_PISTON,3}, {BLOCK_PISTON,4}, {BLOCK_PISTON,5},
@@ -180,6 +181,12 @@ static void test_placement_pixels(void) {
         int id = states[j][0];
         flat_set_block_raw(0,64,0,id);
         flat_set_meta_raw(0,64,0,states[j][1]);
+        if (id==BLOCK_FURNACE || id==BLOCK_FURNACE_LIT) {
+            for (int z=cz-1;z<=cz+1;++z) for (int x=cx-1;x<=cx+1;++x)
+                g_flat_chunk_section_non_empty_mask[z][x] |= 1u<<3;
+            for (int y=63;y<=65;++y) for (int x=-1;x<=1;++x) for (int z=-1;z<=1;++z)
+                g_flat_block_light[y][flat_storage_z_world(z)][flat_storage_x_world(x)]=(x||z||y!=64)?14:0;
+        }
         g_flat_section_dirty[4][cz][cx] = 1;
         flat_note_visual_edit_block(0,64,0,id);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -190,6 +197,18 @@ static void test_placement_pixels(void) {
         flat_direct_begin(&mesh);
         if (block_uses_special_model(id)) draw_special_block_model(id,0,64,0);
         else for (int face=0; face<6; ++face) emit_world_block_face(id,0,64,0,face);
+        if (id==BLOCK_FURNACE || id==BLOCK_FURNACE_LIT) {
+            assert(mesh.vcount==24);
+            for (int i=0;i<24;i++) {
+                assert(((mesh.v[i].light>>4)&15)==14);
+                int face=i/4;
+                int tile=face<2 ? 62 : face!=states[j][1] ? 45 : id==BLOCK_FURNACE ? 44 : 61;
+                float u0,v0,u1,v1;
+                terrain_tile_uv(tile,&u0,&v0,&u1,&v1);
+                assert(fabsf(mesh.v[i].u-u0)<.0001f || fabsf(mesh.v[i].u-u1)<.0001f);
+                assert(fabsf(mesh.v[i].v-v0)<.0001f || fabsf(mesh.v[i].v-v1)<.0001f);
+            }
+        }
         if (piston_base(id) || id==BLOCK_PISTON_EXTENSION) {
             assert(mesh.vcount==(id==BLOCK_PISTON_EXTENSION ? 40 : 24));
             int d=states[j][1]&7;
@@ -522,6 +541,27 @@ int main(void) {
         }
         puts("Fire overlay and double chest depth checks passed");
         puts("End sky and animated fire checks passed");
+        /* Compare the two letters against the unmodified title atlas. */
+        assert(try_release_texture(&tex_title_logo,"title/mclogo.png",0));
+        glDisable(GL_DEPTH_TEST);
+        glDisable(GL_CULL_FACE);
+        glEnable(GL_TEXTURE_2D);
+        glMatrixMode(GL_PROJECTION); glLoadIdentity();
+        glOrtho(99,155,74,30,-1,1);
+        glMatrixMode(GL_MODELVIEW); glLoadIdentity();
+        g_gui_w=274;
+        unsigned char logo[3][4096];
+        for (int j=0;j<3;j++) {
+            glClear(GL_COLOR_BUFFER_BIT);
+            if (!j) draw_textured_modal_rect(&tex_title_logo,0,30,0,0,155,44,0xFFFFFF);
+            else {
+                g_title_minceraft=j-1;
+                draw_release_minecraft_logo();
+            }
+            glReadPixels(0,0,32,32,GL_RGBA,GL_UNSIGNED_BYTE,logo[j]);
+        }
+        assert(!memcmp(logo[0],logo[1],4096) && memcmp(logo[0],logo[2],4096));
+        puts("Normal and rare title lettering passed");
     }
     flat_lighting_worker_shutdown();
     SDL_GL_DeleteContext(context);

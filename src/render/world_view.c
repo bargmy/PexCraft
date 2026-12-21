@@ -5703,8 +5703,10 @@ static void world_face_style(int id, int face, int *tile) {
     }
 
     if (id == BLOCK_FURNACE || id == BLOCK_FURNACE_LIT) {
+        int front = flat_get_meta(g_world_style_x, g_world_style_y, g_world_style_z);
+        if (front < 2 || front > 5) front = 3;
         if (face == 1 || face == 0) *tile = furnace_top_tile();
-        else if (face == 3) *tile = (id == BLOCK_FURNACE_LIT) ? furnace_front_lit_tile() : furnace_front_tile();
+        else if (face == front) *tile = (id == BLOCK_FURNACE_LIT) ? furnace_front_lit_tile() : furnace_front_tile();
         else *tile = furnace_side_tile();
         world_set_shade(shade);
         return;
@@ -6982,24 +6984,6 @@ static void draw_door_block_model(int id, int x, int y, int z) {
 }
 
 
-static void draw_furnace_block_model(int id, int x, int y, int z) {
-    int front = flat_get_meta(x, y, z);
-    if (front < 2 || front > 5) front = 3;
-    float x0 = (float)x, x1 = (float)x + 1.0f;
-    float y0 = (float)y, y1 = (float)y + 1.0f;
-    float z0 = (float)z, z1 = (float)z + 1.0f;
-    glBegin(GL_QUADS);
-    for (int face = 0; face < 6; face++) {
-        if (!flat_face_exposed_for_block(id, x, y, z, face)) continue;
-        int tile;
-        if (face == 0 || face == 1) tile = furnace_top_tile();
-        else if (face == front) tile = (id == BLOCK_FURNACE_LIT) ? furnace_front_lit_tile() : furnace_front_tile();
-        else tile = furnace_side_tile();
-        emit_cuboid_face_tile_auto(x0, y0, z0, x1, y1, z1, face, tile);
-    }
-    glEnd();
-}
-
 static void draw_stairs_block_model(int id, int x, int y, int z) {
     int meta = flat_get_meta(x,y,z), dir = meta & 3;
     float base = (meta & 4) ? .5f : 0, step = .5f - base;
@@ -7034,7 +7018,7 @@ static void draw_fence_block_model(int id, int x, int y, int z) {
 
 static int block_uses_special_model(int id) {
     if (piston_base(id) || id==BLOCK_PISTON_EXTENSION || id==BLOCK_PISTON_MOVING) return 1;
-    return id == BLOCK_CHEST || id == BLOCK_FURNACE || id == BLOCK_FURNACE_LIT || block_is_door_id(id) || id == BLOCK_LADDER || id == BLOCK_BED || id == BLOCK_SNOW_LAYER ||
+    return id == BLOCK_CHEST || block_is_door_id(id) || id == BLOCK_LADDER || id == BLOCK_BED || id == BLOCK_SNOW_LAYER ||
            id == BLOCK_CAKE || id == BLOCK_TRAPDOOR || id == BLOCK_FENCE_GATE ||
            id == BLOCK_REDSTONE_REPEATER_OFF || id == BLOCK_REDSTONE_REPEATER_ON ||
            id == BLOCK_BREWING_STAND || id == BLOCK_CAULDRON ||
@@ -7291,7 +7275,6 @@ static void draw_special_block_model(int id, int x, int y, int z) {
     if (id == BLOCK_CHEST) { draw_connected_chest_block(x, y, z); return; }
     if (piston_base(id) || id==BLOCK_PISTON_EXTENSION) { draw_piston(id,flat_get_meta(x,y,z),x,y,z,0); return; }
     if (id == BLOCK_BED) { draw_placed_bed(x,y,z); return; }
-    if (id == BLOCK_FURNACE || id == BLOCK_FURNACE_LIT) { draw_furnace_block_model(id, x, y, z); return; }
     if (id == BLOCK_SNOW_LAYER) { glBegin(GL_QUADS); emit_snow_layer_block(x, y, z); glEnd(); glColor4f(1,1,1,1); return; }
     if (block_is_door_id(id)) { draw_door_block_model(id, x, y, z); return; }
     if (id == BLOCK_LADDER) { draw_ladder_block_model(x, y, z); return; }

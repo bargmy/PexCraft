@@ -1007,6 +1007,19 @@ static void test_fire_dispenser(void) {
     g_open_chest_count=0;
     g_open_chest_rows=3;
     g_open_chest_indices[0]=-1;
+    const int shots[][2]={{ITEM_ARROW,FLAT_PROJECTILE_ARROW},{ITEM_EGG,FLAT_PROJECTILE_EGG},
+        {ITEM_SNOWBALL,FLAT_PROJECTILE_SNOWBALL},{ITEM_POTION,FLAT_PROJECTILE_POTION},
+        {ITEM_EXP_BOTTLE,FLAT_PROJECTILE_XP_BOTTLE}};
+    flat_set_meta_raw(8,130,8,5);
+    for (int j=0;j<ARRAY_COUNT(shots);++j) {
+        tile->slots[8]=make_stack(shots[j][0],1,j==3 ? 16421 : 0);
+        dispense_item(tile);
+        FlatProjectile *p=g_projectiles;
+        assert(stack_empty(&tile->slots[8]) && p->active && p->type==shots[j][1]);
+        assert(p->owner_type==3 && p->x==9.1f && p->mx>0 && p->y==130.5f);
+        assert(p->player_arrow==(j==0) && p->item_damage==(j==3 ? 16421 : 0));
+        *p=(FlatProjectile){0};
+    }
     tile->slots[8]=make_stack(ITEM_FIREBALL_CHARGE,4,0);
     for (int face=2;face<=5;face++) {
         int dx=(face==5)-(face==4),dz=(face==3)-(face==2);
@@ -1313,7 +1326,41 @@ static void test_blast(void) {
     fire_reset();
 }
 
+static void test_growth(void) {
+    JavaRandom r;
+    jr_set_seed(&r,42);
+    flat_begin_persistent_edit();
+    flat_set_block_raw(8,145,8,BLOCK_FARMLAND);
+    flat_set_block_raw(12,146,12,BLOCK_STILL_WATER);
+    plant_random_tick(8,145,8,BLOCK_FARMLAND,&r);
+    assert(flat_get_meta(8,145,8)==7);
+    flat_set_block_raw(12,146,12,0);
+    flat_set_block_raw(8,146,8,BLOCK_CROPS);
+    assert(crop_growth_rate(8,146,8,BLOCK_CROPS)==4);
+    flat_set_block_raw(9,146,9,BLOCK_CROPS);
+    assert(crop_growth_rate(8,146,8,BLOCK_CROPS)==2);
+    flat_set_block_raw(9,146,9,0);
+    for (int i=0;i<8;i++) plant_random_tick(8,145,8,BLOCK_FARMLAND,&r);
+    assert(flat_get_block(8,145,8)==BLOCK_FARMLAND && !flat_get_meta(8,145,8));
+    int px=flat_storage_x_world(8),pz=flat_storage_z_world(8);
+    g_flat_block_light[147][pz][px]=15;
+    for (int i=0;i<256;i++) plant_random_tick(8,146,8,BLOCK_CROPS,&r);
+    assert(flat_get_meta(8,146,8)==7);
+    g_flat_block_light[147][pz][px]=0;
+    flat_set_block_raw(8,146,8,0);
+    plant_random_tick(8,145,8,BLOCK_FARMLAND,&r);
+    assert(flat_get_block(8,145,8)==BLOCK_DIRT);
+    flat_set_block_raw(8,145,8,BLOCK_SAND);
+    flat_set_block_raw(8,146,8,BLOCK_CACTUS);
+    for (int y=146;y<=148;y++) for (int i=0;i<16;i++) plant_random_tick(8,y,8,BLOCK_CACTUS,&r);
+    assert(flat_get_block(8,148,8)==BLOCK_CACTUS && !flat_get_block(8,149,8));
+    for (int y=145;y<=148;y++) flat_set_block_raw(8,y,8,0);
+    flat_end_persistent_edit();
+    puts("Farmland watering, drying, crop growth, crowding and cactus height passed");
+}
+
 static void test_fire(void) {
+    test_growth();
     fire_reset();
     for (int i=0;i<4096;i++) fire_schedule(i,130,-i);
     for (int i=4095;i>=0;i-=2) fire_unschedule(i);
@@ -2136,7 +2183,19 @@ static void test_entity_boxes(void) {
     assert(g_vehicles[0].active && g_vehicles[0].damage_taken==40);
     update_vehicles();
     assert(g_vehicles[0].damage_taken==39);
-    assert(passive_mobs_attack_from_player() && !g_vehicles[0].active);
+    flat_set_block_raw(5,120,7,BLOCK_RED_ROSE);
+    g_screen=SCREEN_INGAME;
+    g_sdl2_mouse_buttons[1]=1;
+    mouse_down(0,0);
+    assert(!g_vehicles[0].active);
+    for (int i=0;i<5;i++) update_breaking();
+    assert(flat_get_block(5,120,7)==BLOCK_RED_ROSE && !g_breaking_block);
+    g_sdl2_mouse_buttons[1]=0;
+    mouse_up(0,0);
+    mouse_down(0,0);
+    mouse_up(0,0);
+    assert(!flat_get_block(5,120,7));
+    flat_set_block_raw(5,120,7,BLOCK_STONE);
     g_vehicles[0]=(FlatVehicle){.active=1,.type=FLAT_VEHICLE_MINECART_RIDEABLE,.x=5.5f,.y=120.5f,.z=6};
     *p=(FlatProjectile){.active=1,.type=FLAT_PROJECTILE_ARROW,.x=5.5f,.y=120.5f,.z=4,.mz=3,.damage=2};
     update_projectiles();
@@ -2520,7 +2579,19 @@ static void test_sleep_and_portals(void) {
     assert(!g_player_dead && g_screen==SCREEN_INGAME && flat_chunk_generated_at_block(0,0));
     printf("Respawn completed in %.3fs at %.1f %.1f %.1f\n",now_seconds()-start,g_player_x,g_player_y,g_player_z);
     world_stream_service_shutdown();
-    puts("Beds, portal activation and respawn screen passed");
+    g_current_dimension=PEX_DIM_END;
+    dimension_spawn_arrival=0;
+    g_player_x=100; g_player_z=0; g_player_y=50+PEX_PLAYER_EYE_HEIGHT;
+    flat_set_block_raw(103,51,0,BLOCK_STONE);
+    flat_set_block_raw(98,53,-2,BLOCK_STONE);
+    dimension_finish_destination();
+    assert(g_player_yaw==90 && g_player_y==52+PEX_PLAYER_EYE_HEIGHT);
+    assert(flat_get_block(103,51,0)==BLOCK_STONE);
+    for (int x=98;x<=102;x++) for (int z=-2;z<=2;z++) {
+        assert(flat_get_block(x,51,z)==BLOCK_OBSIDIAN);
+        for (int y=52;y<=54;y++) assert(!flat_get_block(x,y,z));
+    }
+    puts("Beds, portal activation, End landing and respawn screen passed");
 }
 
 static void test_light_removal(void) {
@@ -3160,6 +3231,22 @@ int main(int argc, char **argv) {
     test_layout_controls();
     test_snow_generation();
     test_release_recipes();
+    g_screen=SCREEN_WORKBENCH;
+    for (int k=0;k<2;k++) {
+        g_player_x=100+500*k;
+        g_current_dimension=k ? PEX_DIM_NETHER : PEX_DIM_OVERWORLD;
+        for (int j=0;j<9;j++) g_workbench_grid[j]=make_stack(j==4?ITEM_COMPASS:ITEM_PAPER,1,0);
+        assert(current_crafting_output().id==ITEM_MAP && g_next_map_id==k);
+        assert(inventory_take_crafting_output() && g_carried_stack.damage==k);
+        PexMapData *m=pex_map_find(k,0);
+        assert(m && m->dimension==g_current_dimension && m->x_center==100+500*k);
+        stack_clear(&g_carried_stack);
+    }
+    pex_map_update_data(g_map_data);
+    assert(!g_map_data[0].tick);
+    memset(g_map_data,0,sizeof(g_map_data));
+    g_next_map_id=g_current_dimension=0;
+    g_player_x=0;
     g_lang_list_loaded = 1;
     assert(pex_lang_table_set("selectWorld.gameMode", "Game Mode:"));
     g_screen = SCREEN_CREATE_WORLD;

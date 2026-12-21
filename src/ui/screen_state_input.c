@@ -84,6 +84,7 @@ static void set_screen(ScreenId s) {
             pex_sound_stop_world_audio();
         }
         if (!g_release_title_state_initialized || old_screen != SCREEN_TITLE) {
+            g_title_minceraft = -1;
             release_title_state_enter();
             g_release_title_state_initialized = 1;
             g_title_build_info_visible = 0;

@@ -1386,6 +1386,7 @@ typedef struct BedPosition { int valid, x, y, z; } BedPosition;
 static BedPosition g_home_bed, g_sleep_bed;
 static int g_sleep_ticks;
 static int g_sleep_consumed_attack;
+static int g_vehicle_consumed_attack;
 
 enum { TRAVEL_NETHER = 1, TRAVEL_HOME, TRAVEL_END, TRAVEL_RESPAWN };
 static volatile LONG g_dimension_request;
@@ -2504,6 +2505,9 @@ static int g_open_chest_rows = 3;
 static char g_open_chest_title[32] = "Chest";
 enum { MAX_CIRCUIT_TICKS=1024 };
 typedef struct { int x,y,z,id,remaining; } CircuitTick;
+typedef struct { int x,y,z,id,remaining; } GravityTick;
+static GravityTick *gravity_ticks;
+static size_t gravity_count, gravity_capacity;
 static CircuitTick g_circuit_ticks[MAX_CIRCUIT_TICKS];
 static int g_circuit_count;
 typedef struct { int x,y,z,id,meta,dir,extending,base,age; } PistonMotion;
@@ -2583,6 +2587,9 @@ typedef struct PexSaveSnapshot {
     int game_mode;
     int dimension;
     BedPosition home_bed;
+    int falling_count, gravity_count;
+    GravityTick *gravity;
+    FlatFallingBlock falling[MAX_FALLING_BLOCK_ENTITIES];
     int tnt_count, circuit_count, contact_count;
     int dispenser_count;
     int dispensers[MAX_CHEST_TILES][3]; /* packed tile index, delay, power */
@@ -3060,6 +3067,7 @@ static int g_record_playing_up_for = 0;
 static int g_record_is_playing = 0;
 static unsigned int g_crc_table[256];
 static int g_crc_table_ready = 0;
+static int g_title_minceraft = -1;
 static char g_splash[MAX_LABEL] = "Finally beta!";
 static double g_last_time = 0.0;
 static long long g_world_time = 0;

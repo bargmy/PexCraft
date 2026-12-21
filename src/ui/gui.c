@@ -393,7 +393,7 @@ static void draw_held_map_overlay(void) {
     int scale = 1 << (m->scale & 7);
     int px = ((int)floorf(g_player_x) - m->x_center) / scale + 64;
     int pz = ((int)floorf(g_player_z) - m->z_center) / scale + 64;
-    if (px >= 0 && px < 128 && pz >= 0 && pz < 128) {
+    if (m->dimension == g_current_dimension && px >= 0 && px < 128 && pz >= 0 && pz < 128) {
         float yaw = g_player_yaw * (float)M_PI / 180.0f;
         int fx = (int)roundf(-sinf(yaw) * 4.0f);
         int fz = (int)roundf(cosf(yaw) * 4.0f);

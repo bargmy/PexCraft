@@ -205,7 +205,10 @@ static int fire_humid(int x,int z) {
            world_biome_list[passive_current_biome_id_at(x,z)].rainfall>.85f;
 }
 
+#include "growth.c"
+
 static void fire_random_ticks(void) {
+    int plant_edit=0;
     int cx=floor_div16((int)floorf(g_player_x));
     int cz=floor_div16((int)floorf(g_player_z));
     int radius=active_world_sim_radius()/16;
@@ -220,7 +223,12 @@ static void fire_random_ticks(void) {
                 int x=a*16+(int)(bits&15), z=b*16+(int)((bits>>8)&15);
                 int y=sy*16+(int)((bits>>16)&15);
                 int id=flat_get_block(x,y,z);
-                if (id==BLOCK_LEAVES) {
+                if (id==BLOCK_FARMLAND || id==BLOCK_CROPS || id==BLOCK_PUMPKIN_STEM ||
+                    id==BLOCK_MELON_STEM || id==BLOCK_REEDS || id==BLOCK_CACTUS ||
+                    id==BLOCK_NETHER_WART || id==BLOCK_GRASS || id==BLOCK_MYCELIUM) {
+                    if (!plant_edit) { flat_begin_persistent_edit(); plant_edit=1; }
+                    plant_random_tick(x,y,z,id,&fire_clock);
+                } else if (id==BLOCK_LEAVES) {
                     int meta=flat_get_meta(x,y,z);
                     if ((meta&12)!=8 || !fire_region_ready(x,z,5)) continue;
                     flat_begin_persistent_edit();
@@ -244,6 +252,7 @@ static void fire_random_ticks(void) {
             }
         }
     }
+    if (plant_edit) flat_end_persistent_edit();
 }
 
 static void update_fire(void) {
@@ -277,7 +286,41 @@ static void dispense_item(ChestTile *tile) {
         pex_sound_play_at("random.click",x+.5f,y+.5f,z+.5f,1.f,1.2f);
         return;
     }
-    if (stack->id==ITEM_FIREBALL_CHARGE) {
+    int type = 0;
+    switch (stack->id) {
+        case ITEM_ARROW: type=FLAT_PROJECTILE_ARROW; break;
+        case ITEM_SNOWBALL: type=FLAT_PROJECTILE_SNOWBALL; break;
+        case ITEM_EGG: type=FLAT_PROJECTILE_EGG; break;
+        case ITEM_EXP_BOTTLE: type=FLAT_PROJECTILE_XP_BOTTLE; break;
+        case ITEM_POTION: if (stack->damage & 16384) type=FLAT_PROJECTILE_POTION; break;
+    }
+    if (type) {
+        int i=0;
+        while (i<MAX_PROJECTILE_ENTITIES && g_projectiles[i].active) ++i;
+        if (i==MAX_PROJECTILE_ENTITIES) return;
+        FlatProjectile *p=&g_projectiles[i];
+        *p=(FlatProjectile){.active=1,.type=type,.owner_type=3,.owner_mob_index=-1};
+        if (type==FLAT_PROJECTILE_ARROW) {
+            p->player_arrow=1;
+            p->damage=2;
+            p->tile_x=p->tile_y=p->tile_z=-1;
+        }
+        if (type==FLAT_PROJECTILE_POTION) p->item_damage=stack->damage;
+        p->x=p->prev_x=x+.5f+dx*.6f;
+        p->y=p->prev_y=y+.5f;
+        p->z=p->prev_z=z+.5f+dz*.6f;
+        int bottle=type==FLAT_PROJECTILE_POTION || type==FLAT_PROJECTILE_XP_BOTTLE;
+        float speed=bottle ? 1.375f : 1.1f, spread=.0075f*(bottle ? 3 : 6);
+        float len=sqrtf(dx*dx+.01f+dz*dz);
+        p->mx=(dx/len+spread*passive_rand_gaussian_125())*speed;
+        p->my=(.1f/len+spread*passive_rand_gaussian_125())*speed;
+        p->mz=(dz/len+spread*passive_rand_gaussian_125())*speed;
+        p->yaw=p->prev_yaw=atan2f(p->mx,p->mz)*57.29578f;
+        p->pitch=p->prev_pitch=atan2f(p->my,sqrtf(p->mx*p->mx+p->mz*p->mz))*57.29578f;
+        pex_sound_play_at("random.bow",x+.5f,y+.5f,z+.5f,1.f,1.2f);
+    } else if (stack->id==ITEM_MONSTER_PLACER) {
+        if (!passive_mobs_spawn_from_egg_damage(stack->damage,x+.5f+dx*.9f,y+.2f,z+.5f+dz*.9f)) return;
+    } else if (stack->id==ITEM_FIREBALL_CHARGE) {
         int i=0;
         while (i<MAX_PROJECTILE_ENTITIES && g_projectiles[i].active) ++i;
         if (i==MAX_PROJECTILE_ENTITIES) return;

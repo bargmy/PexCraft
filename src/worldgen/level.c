@@ -4639,9 +4639,6 @@ static void worldgen_generate_end_chunk(long long seed, int cx, int cz, unsigned
         int y=(lx>=0&&lx<16&&lz>=0&&lz<16) ? end_top_solid(blocks,lx,lz) : 0;
         if(y>0) end_place_spike(blocks,cx,cz,&ep.rand,wx,y,wz);
     }
-    if (cx == 0 && cz == 0) {
-        for (int lx=6; lx<=10; ++lx) for (int lz=6; lz<=10; ++lz) set_block_local(blocks,lx,64,lz,BLK_OBSIDIAN);
-    }
     unsigned char *sky = (unsigned char*)calloc(16384,1);
     if (sky) { recalc_light_and_height(blocks, sky, heightmap); free(sky); }
     end_provider_free(&ep);

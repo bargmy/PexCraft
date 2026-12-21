@@ -3,6 +3,8 @@
    Behavior target: Minecraft JE 1.2.5-style dimension travel, portal search,
    portal creation, and post-teleport cooldown. */
 
+#include <errno.h>
+
 #define PEX_PLAYER_EYE_HEIGHT 1.62f
 #define PEX_NETHER_PORTAL_SEARCH_RADIUS 128
 #define PEX_NETHER_PORTAL_CREATE_RADIUS 16
@@ -409,6 +411,82 @@ static void dimension_begin_loading(void) {
     set_screen(SCREEN_GENERATING);
 }
 
+/* level.dat remains authoritative for the active dimension. On departure
+   store only the local records, using the same serializers and no player data. */
+static int dimension_store_local(void) {
+    char path[MAX_PATHBUF+32],tmp[MAX_PATHBUF+40];
+    snprintf(path,sizeof(path),"%s\\entities.%d.dat",g_loaded_world_dir,g_current_dimension);
+    snprintf(tmp,sizeof(tmp),"%s_new",path);
+    PexSaveSnapshot *ss=pex_save_snapshot_metadata(1);
+    if (!ss) return 0;
+    FILE *f=fopen(tmp,"wb");
+    if (!f) { pex_save_snapshot_free(ss); return 0; }
+    fwrite("DIM1",1,4,f);
+    fwrite(&ss->world_seed,sizeof(ss->world_seed),1,f);
+    fwrite(&ss->dimension,sizeof(int),1,f);
+    write_dimension_entities(f,ss);
+    write_dimension_ticks(f,ss,0);
+    fwrite("DONE",1,4,f);
+    pex_save_snapshot_free(ss);
+    return save_finish_file(f,tmp,path,fflush(f)==0);
+}
+
+static int dimension_restore_local(int dim) {
+    char path[MAX_PATHBUF+32];
+    snprintf(path,sizeof(path),"%s\\entities.%d.dat",g_loaded_world_dir,dim);
+    FILE *f=fopen(path,"rb");
+    if (!f && errno!=ENOENT) return 0;
+    if (f) {
+        char magic[4];
+        long long seed;
+        int saved_dim;
+        if (fread(magic,1,4,f)!=4 || memcmp(magic,"DIM1",4) ||
+            fread(&seed,sizeof(seed),1,f)!=1 || seed!=g_world_seed ||
+            fread(&saved_dim,sizeof(int),1,f)!=1 || saved_dim!=dim) {
+            fclose(f);
+            return 0;
+        }
+    }
+    chest_clear_all_tiles();
+    furnace_clear_all_tiles();
+    if (f) {
+        int ok=read_dimension_entities(f,38) && read_dimension_ticks(f,0);
+        fclose(f);
+        return ok;
+    }
+    /* First visit, including legacy saves with a single active entity list. */
+    passive_mobs_read_from_file(NULL,0);
+    g_ridden_boat=NULL;
+    g_pending_drop_count=g_note_count=g_circuit_count=piston_count=0;
+    gravity_count=0;
+    memset(g_drops,0,sizeof(g_drops));
+    memset(g_xp_orbs,0,sizeof(g_xp_orbs));
+    memset(g_projectiles,0,sizeof(g_projectiles));
+    memset(g_vehicles,0,sizeof(g_vehicles));
+    memset(g_jukebox_tiles,0,sizeof(g_jukebox_tiles));
+    memset(g_falling_blocks,0,sizeof(g_falling_blocks));
+    memset(g_button_timers,0,sizeof(g_button_timers));
+    memset(g_pressure_plate_timers,0,sizeof(g_pressure_plate_timers));
+    return 1;
+}
+
+static int dimension_switch_local(int dim) {
+    if (dim==g_current_dimension || !g_loaded_world_dir[0]) return 1;
+#if defined(PEX_PLATFORM_PSP) && defined(PEX_PSP_MEMORY_ONLY) && PEX_PSP_MEMORY_ONLY
+    return 1;
+#endif
+    if (!dimension_store_local()) return 0;
+    if (!dimension_restore_local(dim)) {
+        if (!dimension_restore_local(g_current_dimension)) InterlockedExchange(&g_save_failed,1);
+        return 0;
+    }
+    fluid_reset();
+    fire_reset();
+    torch_change_count=0;
+    memset(g_dig_particles,0,sizeof(g_dig_particles));
+    return 1;
+}
+
 static void dimension_prepare_destination(void) {
     world_stream_service_request_stop();
     async_section_mesh_request_stop();
@@ -423,9 +501,16 @@ static void dimension_prepare_destination(void) {
         hud_add_chat("Could not save the world. Dimension change cancelled.");
         return;
     }
-    flat_world_render_resources_release();
     int target_dim = g_dimension_loading == TRAVEL_NETHER ? PEX_DIM_NETHER :
                      g_dimension_loading == TRAVEL_END ? PEX_DIM_END : PEX_DIM_OVERWORLD;
+    if (!dimension_switch_local(target_dim)) {
+        g_worldgen.active=0;
+        g_dimension_loading=0;
+        set_screen(g_player_dead ? SCREEN_DEATH : SCREEN_INGAME);
+        hud_add_chat("Could not transfer dimension data. Travel cancelled.");
+        return;
+    }
+    flat_world_render_resources_release();
     dimension_spawn_arrival = g_dimension_loading == TRAVEL_RESPAWN ||
         (target_dim == PEX_DIM_OVERWORLD && g_current_dimension == PEX_DIM_END);
     float nx = g_player_x, ny = g_player_y, nz = g_player_z;
@@ -444,9 +529,9 @@ static void dimension_prepare_destination(void) {
         if (ny > 200.0f) ny = 200.0f;
     } else if (target_dim == PEX_DIM_END) {
         /* -> End: fixed obsidian platform spawn (WorldProviderEnd.getEntrancePortalLocation) */
-        nx = 0.5f;
-        ny = 66.0f; /* one block above the platform at y=64 */
-        nz = 0.5f;
+        nx = 100.f;
+        ny = 50.f + PEX_PLAYER_EYE_HEIGHT;
+        nz = 0.f;
     } else if (dimension_spawn_arrival) {
         /* End -> Overworld: return to original overworld spawn */
         nx = g_home_bed.valid && g_dimension_loading == TRAVEL_RESPAWN ? g_home_bed.x + .5f : .5f;
@@ -484,6 +569,19 @@ static void dimension_finish_destination(void) {
     if (dimension_spawn_arrival) {
         if (g_dimension_loading == TRAVEL_RESPAWN) player_respawn();
         else reset_flat_player_spawn();
+    } else if (target_dim == PEX_DIM_END) {
+        /* Client calls setLocationAndAngles twice before Teleporter uses
+           floor(posY)-1 for the feet. Its 5x5 floor spans both sides of Z=0. */
+        int feet=(int)floorf(ny+PEX_PLAYER_EYE_HEIGHT)-1;
+        flat_begin_persistent_edit();
+        for (int x=(int)nx-2;x<=(int)nx+2;x++) for (int z=(int)nz-2;z<=(int)nz+2;z++) {
+            flat_set_block_raw(x,feet-1,z,BLOCK_OBSIDIAN);
+            for (int y=feet;y<feet+3;y++) flat_set_block_raw(x,y,z,0);
+        }
+        flat_end_persistent_edit();
+        g_player_y=g_player_prev_y=feet+PEX_PLAYER_EYE_HEIGHT;
+        g_player_yaw=g_player_prev_yaw=90;
+        g_player_pitch=g_player_prev_pitch=0;
     } else if (target_dim == PEX_DIM_NETHER || target_dim == PEX_DIM_OVERWORLD) {
         PexPortalPlacement dest;
         if (dimension_find_nether_portal(nx, ny, nz, &dest)) {

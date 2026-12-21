@@ -2560,6 +2560,19 @@ static void flat_copy_chunk_buffer(int cx, int cz, const unsigned char *buf) {
 #endif
 }
 
+/* A powered plate in an older chunk may have no matching scheduled update.
+   Preserve any saved deadline. Otherwise schedule the Java occupancy check. */
+static void restore_plate_check(int x,int y,int z) {
+    if (g_mp_connected) return;
+    PressurePlateTimer *slot=NULL;
+    for (int i=0;i<MAX_PRESSURE_PLATE_TIMERS;++i) {
+        PressurePlateTimer *t=&g_pressure_plate_timers[i];
+        if (!t->active) { if (!slot) slot=t; continue; }
+        if (t->x==x && t->y==y && t->z==z) return;
+    }
+    if (slot) *slot=(PressurePlateTimer){1,x,y,z,20};
+}
+
 static void flat_load_chunk_delta(int cx, int cz) {
 #if defined(PEX_PLATFORM_PSP) && defined(PEX_PSP_MEMORY_ONLY) && PEX_PSP_MEMORY_ONLY
     (void)cx; (void)cz; return;
@@ -2605,6 +2618,8 @@ static void flat_load_chunk_delta(int cx, int cz) {
                         int bi = flat_chunk_buf_index(lx, y, lz);
                         int id = g_flat_blocks[flat_y_index(y)][fz][fx];
                         g_flat_meta[flat_y_index(y)][fz][fx] = meta[bi];
+                        if ((meta[bi]&1) && (id==BLOCK_STONE_PRESSURE_PLATE || id==BLOCK_WOOD_PRESSURE_PLATE))
+                            restore_plate_check(wx,y,wz);
                         g_flat_levels[flat_y_index(y)][fz][fx] = block_is_liquid(id) ? (meta[bi] & 15) : 0;
                     }
                 }
@@ -2718,6 +2733,8 @@ static void flat_copy_chunk_buffers(int cx, int cz, const unsigned char *buf, co
                     unsigned char m = sm ? sm[lx] : 0;
                     dst_b[lx] = (unsigned char)id;
                     dst_m[lx] = m;
+                    if ((m&1) && (id==BLOCK_STONE_PRESSURE_PLATE || id==BLOCK_WOOD_PRESSURE_PLATE))
+                        restore_plate_check(cx*16+lx,yi+FLAT_WORLD_Y_MIN,cz*16+lz);
                     dst_l[lx] = block_is_liquid(id) ? (m & 15) : 0;
                     if (id) nonempty_mask |= bit;
                 }
@@ -2740,6 +2757,8 @@ static void flat_copy_chunk_buffers(int cx, int cz, const unsigned char *buf, co
                     unsigned char m = meta ? meta[bi] : 0;
                     g_flat_blocks[yi][fz][fx] = (unsigned char)id;
                     g_flat_meta[yi][fz][fx] = m;
+                    if ((m&1) && (id==BLOCK_STONE_PRESSURE_PLATE || id==BLOCK_WOOD_PRESSURE_PLATE))
+                        restore_plate_check(wx,y,wz);
                     g_flat_levels[yi][fz][fx] = block_is_liquid(id) ? (m & 15) : 0;
                 }
             }
@@ -3370,9 +3389,6 @@ static void flat_set_block_raw(int x, int y, int z, int id) {
     if (block_is_liquid(id)) fluid_check_for_harden(x, y, z);
 }
 
-typedef struct { int x,y,z,id,remaining; } GravityTick;
-static GravityTick *gravity_ticks;
-static size_t gravity_count, gravity_capacity;
 static void wake_falling_blocks_around(int x, int y, int z);
 
 static void drop_block_no_particles(int x, int y, int z, int drop_ok);
@@ -6312,6 +6328,12 @@ static int inventory_take_crafting_output(void) {
         return 1;
     }
 
+    if (out.id == ITEM_MAP) {
+        /* ItemMap.onCreated runs on pickup, never while drawing the recipe. */
+        if (!stack_empty(&g_carried_stack) || g_next_map_id < 0 || g_next_map_id > 32767) return 0;
+        out.damage = g_next_map_id;
+        if (!pex_map_find(out.damage, 1)) return 0;
+    }
     if (stack_empty(&g_carried_stack)) {
         g_carried_stack = out;
     } else if (stack_same_item(&g_carried_stack, &out) &&
@@ -8203,8 +8225,8 @@ static void mine_target(FlatRayHit hit, int pressed) {
 
 static void update_breaking(void) {
     int held = key_down_vk(VK_LBUTTON);
-    if (!held) g_sleep_consumed_attack = 0;
-    if (held && !g_sleep_consumed_attack) {
+    if (!held) g_sleep_consumed_attack = g_vehicle_consumed_attack = 0;
+    if (held && !g_sleep_consumed_attack && !g_vehicle_consumed_attack) {
         mine_target(flat_raycast(), 0);
     } else {
         g_break_swing_holding = 0;
@@ -8213,7 +8235,7 @@ static void update_breaking(void) {
     }
 }
 
-static void world_left_mouse_released(void) { reset_breaking_state(); g_block_hit_delay = 0; g_left_click_counter = 0; g_left_click_counter_just_set = 0; g_break_swing_holding = 0; }
+static void world_left_mouse_released(void) { g_vehicle_consumed_attack = 0; reset_breaking_state(); g_block_hit_delay = 0; g_left_click_counter = 0; g_left_click_counter_just_set = 0; g_break_swing_holding = 0; }
 
 static int item_is_placeable_block_id(int id) {
     if (id <= 0 || (id == BLOCK_BEDROCK && !player_is_creative())) return 0;
@@ -8809,7 +8831,7 @@ static PexMapData *pex_map_find(int id, int create) {
     m->x_center = (int)floorf(g_player_x);
     m->z_center = (int)floorf(g_player_z);
     m->scale = 3;
-    m->dimension = 0;
+    m->dimension = g_current_dimension;
     if (id >= g_next_map_id) g_next_map_id = id + 1;
     return m;
 }
@@ -8830,7 +8852,13 @@ static int pex_map_column_color(PexMapData *m, int mx, int mz, double *last_heig
     int counts[32]; memset(counts, 0, sizeof(counts));
     double avg_h = 0.0;
     int liquid_depth = 0;
-    for (int dx = 0; dx < scale; ++dx) for (int dz = 0; dz < scale; ++dz) {
+    if (m->dimension == PEX_DIM_NETHER) {
+        /* Java int overflow in ItemMap's ceiling pattern is intentional. */
+        uint32_t n = (uint32_t)wx0 + (uint32_t)wz0 * 231871u;
+        n = n*n*31287121u + n*11u;
+        counts[(n >> 20) & 1 ? 11 : 10] = 10;
+        avg_h = 100;
+    } else for (int dx = 0; dx < scale; ++dx) for (int dz = 0; dz < scale; ++dz) {
         int wx = wx0 + dx, wz = wz0 + dz;
         int top_y = FLAT_WORLD_Y_MIN;
         int top_id = 0;
@@ -8865,11 +8893,12 @@ static int pex_map_column_color(PexMapData *m, int mx, int mz, double *last_heig
 }
 
 static void pex_map_update_data(PexMapData *m) {
-    if (!m || !m->active || m->dimension != 0) return;
+    if (!m || !m->active || m->dimension != g_current_dimension) return;
     int scale = 1 << (m->scale & 7);
     int px = ((int)floorf(g_player_x) - m->x_center) / scale + 64;
     int pz = ((int)floorf(g_player_z) - m->z_center) / scale + 64;
     int radius = 128 / scale;
+    if (m->dimension == PEX_DIM_NETHER) radius /= 2;
     if (radius < 1) radius = 1;
     m->tick++;
     int mx = (m->tick & 15);
@@ -11676,7 +11705,10 @@ static void tick_gravity_updates(void) {
     size_t keep=0;
     for (size_t i=0;i<gravity_count;i++) {
         GravityTick t=gravity_ticks[i];
-        if (--t.remaining>0) { gravity_ticks[keep++]=t; continue; }
+        if (!flat_chunk_generated_at_block(t.x,t.z) || --t.remaining>0) {
+            gravity_ticks[keep++]=t;
+            continue;
+        }
         if (!flat_in_bounds(t.x,t.y,t.z) || flat_get_block(t.x,t.y,t.z)!=t.id ||
             !falling_block_can_fall_through(flat_get_block(t.x,t.y-1,t.z))) continue;
         if (count<MAX_FALLING_BLOCK_ENTITIES) ready[count++]=t;
