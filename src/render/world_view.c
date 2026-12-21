@@ -1062,10 +1062,10 @@ static void apply_player_camera(float partial) {
     float pitch = pr->prev_pitch + (pr->pitch - pr->prev_pitch) * partial;
 
     /* Sneaking lowers the player camera/eye a bit, like the earlier patch. */
-    if (!g_sleep_ticks && g_screen == SCREEN_INGAME && key_down_vk(g_opts.keys[5])) y -= 0.18f;
+    if (!g_sleep_ticks && !pr->riding_boat && g_screen == SCREEN_INGAME && key_down_vk(g_opts.keys[5])) y -= 0.18f;
 
     apply_hurt_camera_effect(partial);
-    apply_view_bobbing(partial);
+    if (!pr->riding_boat) apply_view_bobbing(partial);
     apply_portal_camera_effect(partial);
 
     if (g_sleep_ticks) {
@@ -4622,7 +4622,8 @@ static void draw_vehicles(float partial) {
     glDisable(GL_BLEND);
     glColor4f(1,1,1,1);
     for (int i = 0; i < MAX_VEHICLE_ENTITIES; ++i) {
-        FlatVehicle *v = &g_vehicles[i];
+        const PexPlayerRenderState *pr=&g_player_render_frame;
+        const FlatVehicle *v = pr->riding_boat==i+1 ? &pr->ridden_hull : &g_vehicles[i];
         if (!v->active) continue;
         float x = v->prev_x + (v->x - v->prev_x) * partial;
         float y = v->prev_y + (v->y - v->prev_y) * partial;

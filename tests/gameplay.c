@@ -1892,6 +1892,37 @@ static void test_boat_riding(void) {
     float input=g_player_motion_z;
     ingame_tick();
     assert(fabsf(v->mz-input*.2f*.99f)<.00001f);
+    /* The model turns once speed exceeds sqrt(.001). Hold W well
+       beyond that transition and across two chunk boundaries. */
+    for (int chunk=1;chunk<=3;++chunk) {
+        int cx=flat_local_chunk_x(8),cz=flat_local_chunk_z(chunk*16);
+        g_flat_world_chunk_generated[cz][cx]=1;
+        g_flat_chunk_world_cx[cz][cx]=0;
+        g_flat_chunk_world_cz[cz][cx]=chunk;
+    }
+    for (int x=7;x<11;++x) for (int z=12;z<60;++z)
+        flat_set_fluid(x,140,z,BLOCK_STILL_WATER,0);
+    for (int i=2;i<200;++i) {
+        float last_z=v->z;
+        ingame_tick();
+        assert(v->active && g_ridden_boat==v && v->z>last_z);
+        assert(g_player_yaw==0 && v->x==8.5f && fabsf(v->y-141.2f)<.25f);
+        player_render_capture_current(&rider);
+        assert(rider.ridden_hull.z==v->z && rider.ridden_hull.prev_z==last_z);
+    }
+    assert(v->z>40 && fabsf(v->yaw+90)<.001f);
+    assert(fabsf(g_player_x-v->x)<.00001f && fabsf(g_player_z-v->z+.4f)<.00001f);
+    printf("200 ticks holding W, travel %.3f, camera yaw %.2f, hull yaw %.2f\n",v->z-8.5f,g_player_yaw,v->yaw);
+    for (int x=7;x<11;++x) for (int z=12;z<60;++z) flat_set_block_raw(x,140,z,0);
+    for (int chunk=1;chunk<=3;++chunk)
+        g_flat_world_chunk_generated[flat_local_chunk_z(chunk*16)][flat_local_chunk_x(8)]=0;
+    v->z=8.5f; v->mz=0; g_player_motion_z=0;
+    seat_boat_rider(v);
+    g_player_yaw=90;
+    ingame_tick();
+    ingame_tick();
+    assert(v->mx<0 && fabsf(v->mz)<.00001f && g_player_yaw==90);
+    g_player_yaw=0;
     g_gamepad_vk_state['W']=0;
     g_gamepad_vk_state['D']=1;
     ingame_tick();

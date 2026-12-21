@@ -9337,7 +9337,6 @@ static void seat_boat_rider(const FlatVehicle *v) {
 }
 
 static void toggle_boat_rider(FlatVehicle *v) {
-    g_boat_turn_remaining=0;
     g_player_motion_x=g_player_motion_y=g_player_motion_z=0;
     g_player_fall_distance=0;
     if (v==g_ridden_boat) {
@@ -10212,11 +10211,6 @@ static void move_boat(FlatVehicle *v) {
         v->yaw+=fmaxf(-20.f,fminf(20.f,turn));
     }
     boat_contacts(v);
-    if (v==g_ridden_boat) {
-        g_boat_turn_remaining+=v->yaw-v->prev_yaw;
-        while (g_boat_turn_remaining>=180.f) g_boat_turn_remaining-=360.f;
-        while (g_boat_turn_remaining< -180.f) g_boat_turn_remaining+=360.f;
-    }
     if (dx || dz || v->y!=v->prev_y) g_save_dirty=1;
 }
 

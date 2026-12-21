@@ -939,7 +939,10 @@ static void player_render_capture_current(PexPlayerRenderState *s) {
     s->prev_render_arm_yaw = g_prev_render_arm_yaw;
     s->render_arm_pitch = g_render_arm_pitch;
     s->prev_render_arm_pitch = g_prev_render_arm_pitch;
-    s->riding_boat = g_ridden_boat!=NULL;
+    /* Publish both poses at one simulation boundary. The worker may
+       already be moving the live hull while this frame is drawn. */
+    s->riding_boat = g_ridden_boat ? (int)(g_ridden_boat-g_vehicles)+1 : 0;
+    s->ridden_hull = g_ridden_boat ? *g_ridden_boat : (FlatVehicle){0};
     s->dead = g_player_dead;
     s->death_time = g_player_death_time;
     s->hurt_time = g_player_hurt_time;
@@ -1113,7 +1116,9 @@ static int player_near_boat(void) {
 }
 
 /* The rider produces new motion each tick. The hull consumes a fifth of
-   that motion on its next update. Turning carries the view gradually. */
+   that motion on its next update. Hull yaw follows the negative travel
+   vector and is not the player look angle. Feeding it back into the
+   controls makes sustained forward input spiral. */
 static void travel_boat_rider(float strafe,float forward,int water,int lava) {
     float a=g_player_yaw*(float)M_PI/180.f;
     float drag=water ? .8f : lava ? .5f : .91f;
@@ -1122,9 +1127,6 @@ static void travel_boat_rider(float strafe,float forward,int water,int lava) {
     g_player_motion_z=(forward*cosf(a)+strafe*sinf(a))*gain;
     g_player_motion_y=0;
     seat_boat_rider(g_ridden_boat);
-    float turn=fmaxf(-10.f,fminf(10.f,g_boat_turn_remaining*.5f));
-    g_boat_turn_remaining-=turn;
-    g_player_yaw+=turn;
     g_camera_yaw=g_camera_pitch=g_limb_swing_amount=0;
 }
 

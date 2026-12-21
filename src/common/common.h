@@ -2543,7 +2543,6 @@ static int reserve_pending_drops(int required) {
 static FlatVehicle g_vehicles[MAX_VEHICLE_ENTITIES];
 /* Local rider only. The network backend owns its mounts. */
 static FlatVehicle *g_ridden_boat;
-static float g_boat_turn_remaining;
 static JukeboxTile g_jukebox_tiles[MAX_JUKEBOX_TILES];
 static PexPotionEffectState g_player_potion_effects[PEX_POTION_MAX];
 static PexMapData g_map_data[MAX_MAP_DATA];
@@ -2725,7 +2724,8 @@ static float g_render_arm_pitch = 0.0f, g_prev_render_arm_pitch = 0.0f;
 static float g_frame_partial = 0.0f;
 
 typedef struct PexPlayerRenderState {
-    int riding_boat;
+    int riding_boat; /* one-based vehicle slot, zero on foot */
+    FlatVehicle ridden_hull;
     float x, y, z;
     float prev_x, prev_y, prev_z;
     float yaw, pitch;
