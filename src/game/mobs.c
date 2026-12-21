@@ -4935,20 +4935,7 @@ static float local_nonliving_pick(float limit, int attack) {
     float best = limit;
     FlatProjectile *fireball = NULL;
     PexDragonCrystalRuntime125 *crystal = NULL;
-    for (int i=0; i<MAX_FALLING_BLOCK_ENTITIES; ++i) {
-        FlatFallingBlock *f = &g_falling_blocks[i];
-        if (!f->active) continue;
-        FlatAABB box = {f->x-.59f,f->y-.59f,f->z-.59f,f->x+.59f,f->y+.59f,f->z+.59f};
-        if (passive_ray_intersect_aabb(&box,g_player_x,g_player_y,g_player_z,dx,dy,dz,best,&t)) best=t;
-    }
-    for (int i=0; i<MAX_VEHICLE_ENTITIES; ++i) {
-        FlatVehicle *v = &g_vehicles[i];
-        if (!v->active) continue;
-        float r = v->type==FLAT_VEHICLE_BOAT ? .85f : .59f;
-        float h = vehicle_half_height(v->type)+.1f;
-        FlatAABB box = {v->x-r,v->y-h,v->z-r,v->x+r,v->y+h,v->z+r};
-        if (passive_ray_intersect_aabb(&box,g_player_x,g_player_y,g_player_z,dx,dy,dz,best,&t)) best=t;
-    }
+    FlatVehicle *vehicle = pick_physical_entity(g_player_x,g_player_y,g_player_z,dx,dy,dz,.1f,&best);
     for (int i=0; i<MAX_PROJECTILE_ENTITIES; ++i) {
         FlatProjectile *p = &g_projectiles[i];
         if (!p->active || p->type!=FLAT_PROJECTILE_LARGE_FIREBALL) continue;
@@ -4976,7 +4963,7 @@ static float local_nonliving_pick(float limit, int attack) {
         fireball->owner_type=0;
         fireball->owner_mob_index=-1;
         fireball->owner_mob_type=0;
-    }
+    } else if (vehicle) damage_vehicle(vehicle,held_damage_vs_mob());
     return best;
 }
 

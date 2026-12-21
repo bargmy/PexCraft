@@ -1838,7 +1838,16 @@ static void test_entity_boxes(void) {
     flat_set_block(5,120,7,BLOCK_STONE);
     g_vehicles[0]=(FlatVehicle){.active=1,.type=FLAT_VEHICLE_BOAT,.x=5.5f,.y=120.5f,.z=6};
     assert(!flat_raycast().hit);
-    g_vehicles[0].active=0;
+    g_inventory[0]=(ItemStack){0};
+    for (int i=0;i<4;++i) assert(passive_mobs_attack_from_player());
+    assert(g_vehicles[0].active && g_vehicles[0].damage_taken==40);
+    update_vehicles();
+    assert(g_vehicles[0].damage_taken==39);
+    assert(passive_mobs_attack_from_player() && !g_vehicles[0].active);
+    g_vehicles[0]=(FlatVehicle){.active=1,.type=FLAT_VEHICLE_MINECART_RIDEABLE,.x=5.5f,.y=120.5f,.z=6};
+    *p=(FlatProjectile){.active=1,.type=FLAT_PROJECTILE_ARROW,.x=5.5f,.y=120.5f,.z=4,.mz=3,.damage=2};
+    update_projectiles();
+    assert(!p->active && !g_vehicles[0].active);
     g_falling_blocks[0]=(FlatFallingBlock){.active=1,.x=5.5f,.y=120.5f,.z=6};
     assert(!flat_raycast().hit);
     g_falling_blocks[0].active=0;

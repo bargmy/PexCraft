@@ -2141,6 +2141,7 @@ typedef struct FlatVehicle {
     float yaw, prev_yaw;
     int age;
     int on_ground;
+    int damage_taken; /* transient impact damage, decays each tick */
 } FlatVehicle;
 
 #define PEX_MAX_NOTES 1024

@@ -9272,6 +9272,51 @@ static void pex_projectile_impact(FlatProjectile *p) {
 
 static int passive_ray_intersect_aabb(const FlatAABB *,float,float,float,float,float,float,float,float *);
 
+/* Falling blocks and primed TNT intercept attacks but do not take damage.
+   Only return a vehicle if it was the nearest intersection. */
+static FlatVehicle *pick_physical_entity(float x,float y,float z,float dx,float dy,float dz,
+                                          float margin,float *limit) {
+    FlatVehicle *vehicle = NULL;
+    float t;
+    for (int i=0; i<MAX_FALLING_BLOCK_ENTITIES; ++i) {
+        FlatFallingBlock *f = &g_falling_blocks[i];
+        if (!f->active) continue;
+        float r=.49f+margin;
+        FlatAABB box={f->x-r,f->y-r,f->z-r,f->x+r,f->y+r,f->z+r};
+        if (passive_ray_intersect_aabb(&box,x,y,z,dx,dy,dz,*limit,&t) && t<*limit) *limit=t;
+    }
+    for (int i=0; i<MAX_VEHICLE_ENTITIES; ++i) {
+        FlatVehicle *v = &g_vehicles[i];
+        if (!v->active) continue;
+        float r = (v->type==FLAT_VEHICLE_BOAT ? .75f : .49f)+margin;
+        float h = vehicle_half_height(v->type)+margin;
+        FlatAABB box = {v->x-r,v->y-h,v->z-r,v->x+r,v->y+h,v->z+r};
+        if (passive_ray_intersect_aabb(&box,x,y,z,dx,dy,dz,*limit,&t) && t<*limit) {
+            *limit=t;
+            vehicle=v;
+        }
+    }
+    return vehicle;
+}
+
+static void damage_vehicle(FlatVehicle *v,int damage) {
+    if (!v || !v->active || damage<=0) return;
+    if (damage<=4) {
+        v->damage_taken += 10*damage;
+        if (v->damage_taken<=40) return;
+    }
+    v->active=0;
+    g_save_dirty=1;
+    if (v->type==FLAT_VEHICLE_BOAT) {
+        for (int i=0;i<5;++i)
+            spawn_item_stack(v->x,v->y,v->z,make_stack(i<3 ? BLOCK_PLANKS : ITEM_STICK,1,0),1);
+    } else {
+        spawn_item_stack(v->x,v->y,v->z,make_stack(ITEM_MINECART_EMPTY,1,0),1);
+        if (v->type==FLAT_VEHICLE_MINECART_CHEST || v->type==FLAT_VEHICLE_MINECART_FURNACE)
+            spawn_item_stack(v->x,v->y,v->z,make_stack(v->type==FLAT_VEHICLE_MINECART_CHEST ? BLOCK_CHEST : BLOCK_FURNACE,1,0),1);
+    }
+}
+
 static int projectile_ignores_owner(const FlatProjectile *p) {
     if (p->type == FLAT_PROJECTILE_ARROW) return p->ticks_in_air < 5;
     if (p->type == FLAT_PROJECTILE_SMALL_FIREBALL || p->type == FLAT_PROJECTILE_LARGE_FIREBALL)
@@ -9491,8 +9536,24 @@ static void update_projectiles(void) {
         float player_t;
         int player_hit = pex_projectile_player_hit(p,nx,ny,nz,&player_t) && player_t < hit_t;
         if (player_hit) hit_t = player_t;
-        if (p->age > 2 && pex_dragon_crystal_projectile_hit_125(p, p->x, p->y, p->z, nx, ny, nz, fminf(hit_t,1.f), &et, &ehx, &ehy, &ehz)) {
-            if (et < hit_t) { player_hit=0; wall.hit=0; hit = 1; hit_t = et; hx = ehx; hy = ehy; hz = ehz; passive_hit_idx = -1; }
+        float physical_t=fminf(hit_t,1.f);
+        FlatVehicle *vehicle=pick_physical_entity(p->x,p->y,p->z,nx-p->x,ny-p->y,nz-p->z,.3f,&physical_t);
+        int physical_hit=physical_t<fminf(hit_t,1.f);
+        if (physical_hit) {
+            player_hit=0;
+            hit_t=physical_t;
+        }
+        if (pex_dragon_crystal_projectile_hit_125(p, p->x, p->y, p->z, nx, ny, nz, fminf(hit_t,1.f), &et, &ehx, &ehy, &ehz)) {
+            if (et < hit_t) { physical_hit=0; player_hit=0; wall.hit=0; hit = 1; hit_t = et; hx = ehx; hy = ehy; hz = ehz; passive_hit_idx = -1; }
+        }
+        if (physical_hit) {
+            p->x+=(nx-p->x)*physical_t;
+            p->y+=(ny-p->y)*physical_t;
+            p->z+=(nz-p->z)*physical_t;
+            if (vehicle) damage_vehicle(vehicle,pex_projectile_attack_damage_125(p));
+            else if (p->type==FLAT_PROJECTILE_ARROW) { pex_arrow_bounce_from_rejected_hit_125(p); continue; }
+            pex_projectile_impact(p);
+            continue;
         }
         if (player_hit) {
             int dmg=pex_projectile_attack_damage_125(p);
@@ -9970,6 +10031,7 @@ static void update_vehicles(void) {
         if (!v->active) continue;
         v->prev_x = v->x; v->prev_y = v->y; v->prev_z = v->z; v->prev_yaw = v->yaw;
         v->age++;
+        if (v->damage_taken>0) --v->damage_taken;
         if (v->type == FLAT_VEHICLE_BOAT) {
             int bx = (int)floorf(v->x), by = (int)floorf(v->y - 0.15f), bz = (int)floorf(v->z);
             int id = flat_get_block(bx, by, bz);
