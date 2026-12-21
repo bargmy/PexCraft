@@ -18,6 +18,8 @@ jobs:
 
   notify_build_start:
     name: Telegram build start
+    outputs:
+      commit_name: ${{ steps.commit.outputs.name }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -208,23 +210,16 @@ jobs:
           Compress-Archive -Path (Join-Path $packageDir '*') -DestinationPath $zipPath -Force
           "ZIP_PATH=$zipPath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
-      - name: Upload Windows build to Telegram
+      - name: Stage build for Telegram
         if: env.BUILD_OK == '1' && github.event_name != 'pull_request'
-        env:
-          TOKEN: ${{ secrets.TOKEN }}
-          CHAT_ID: ${{ env.CHAT_ID }}
-          FILE_PATH: ${{ env.ZIP_PATH }}
-          COMMIT_NAME: ${{ steps.commit.outputs.name }}
-          BUILDER: Windows ${{ matrix.arch }} MinGW
-        shell: pwsh
-        run: |
-          if (Get-Command python -ErrorAction SilentlyContinue) {
-            python .github/scripts/telegram_upload_file.py
-          } elseif (Get-Command py -ErrorAction SilentlyContinue) {
-            py -3 .github/scripts/telegram_upload_file.py
-          } else {
-            throw "Python was not found for Telegram upload"
-          }
+        uses: actions/upload-artifact@v7
+        with:
+          name: telegram-Windows ${{ matrix.arch }} MinGW
+          path: ${{ env.ZIP_PATH }}
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+          overwrite: true
 
       - name: Mark failed build in summary
         if: always() && env.BUILD_OK != '1'
@@ -452,16 +447,16 @@ jobs:
           (cd "$package_dir" && zip -r "../$(basename "$zip_path")" .)
           echo "ZIP_PATH=$zip_path" >> "$GITHUB_ENV"
 
-      - name: Upload Windows arm32 build to Telegram
+      - name: Stage build for Telegram
         if: env.WIN_ARM32_BUILD_OK == '1' && github.event_name != 'pull_request'
-        env:
-          TOKEN: ${{ secrets.TOKEN }}
-          CHAT_ID: ${{ env.CHAT_ID }}
-          FILE_PATH: ${{ env.ZIP_PATH }}
-          COMMIT_NAME: ${{ steps.commit.outputs.name }}
-          BUILDER: Windows arm32 LLVM/MinGW
-        shell: bash
-        run: python3 .github/scripts/telegram_upload_file.py
+        uses: actions/upload-artifact@v7
+        with:
+          name: telegram-Windows arm32 LLVM-MinGW
+          path: ${{ env.ZIP_PATH }}
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+          overwrite: true
 
       - name: Mark failed build in summary
         if: always() && env.WIN_ARM32_BUILD_OK != '1'
@@ -590,23 +585,16 @@ jobs:
           Compress-Archive -Path (Join-Path $packageDir '*') -DestinationPath $zipPath -Force
           "ZIP_PATH=$zipPath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
-      - name: Upload Windows arm64 build to Telegram
+      - name: Stage build for Telegram
         if: env.WIN_ARM64_BUILD_OK == '1' && github.event_name != 'pull_request'
-        env:
-          TOKEN: ${{ secrets.TOKEN }}
-          CHAT_ID: ${{ env.CHAT_ID }}
-          FILE_PATH: ${{ env.ZIP_PATH }}
-          COMMIT_NAME: ${{ steps.commit.outputs.name }}
-          BUILDER: Windows arm64 Clang/MinGW
-        shell: pwsh
-        run: |
-          if (Get-Command python -ErrorAction SilentlyContinue) {
-            python .github/scripts/telegram_upload_file.py
-          } elseif (Get-Command py -ErrorAction SilentlyContinue) {
-            py -3 .github/scripts/telegram_upload_file.py
-          } else {
-            throw "Python was not found for Telegram upload"
-          }
+        uses: actions/upload-artifact@v7
+        with:
+          name: telegram-Windows arm64 Clang-MinGW
+          path: ${{ env.ZIP_PATH }}
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+          overwrite: true
 
       - name: Mark failed build in summary
         if: always() && env.WIN_ARM64_BUILD_OK != '1'
@@ -719,16 +707,16 @@ jobs:
           (cd "$package_dir" && zip -r "../$(basename "$zip_path")" .)
           echo "ZIP_PATH=$zip_path" >> "$GITHUB_ENV"
 
-      - name: Upload Linux build to Telegram
+      - name: Stage build for Telegram
         if: env.BUILD_OK == '1' && github.event_name != 'pull_request'
-        env:
-          TOKEN: ${{ secrets.TOKEN }}
-          CHAT_ID: ${{ env.CHAT_ID }}
-          FILE_PATH: ${{ env.ZIP_PATH }}
-          COMMIT_NAME: ${{ steps.commit.outputs.name }}
-          BUILDER: Linux SDL2/OpenGL
-        shell: bash
-        run: python3 .github/scripts/telegram_upload_file.py
+        uses: actions/upload-artifact@v7
+        with:
+          name: telegram-Linux SDL2-OpenGL
+          path: ${{ env.ZIP_PATH }}
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+          overwrite: true
 
       - name: Mark failed build in summary
         if: always() && env.BUILD_OK != '1'
@@ -940,16 +928,16 @@ jobs:
           mv -f "$ipk" "$final"
           echo "IPK_PATH=$final" >> "$GITHUB_ENV"
 
-      - name: Upload LG webOS build to Telegram
+      - name: Stage build for Telegram
         if: env.LGWEBOS_BUILD_OK == '1' && github.event_name != 'pull_request'
-        env:
-          TOKEN: ${{ secrets.TOKEN }}
-          CHAT_ID: ${{ env.CHAT_ID }}
-          FILE_PATH: ${{ env.IPK_PATH }}
-          COMMIT_NAME: ${{ steps.commit.outputs.name }}
-          BUILDER: LG webOS ${{ matrix.arch }}
-        shell: bash
-        run: python3 .github/scripts/telegram_upload_file.py
+        uses: actions/upload-artifact@v7
+        with:
+          name: telegram-LG webOS ${{ matrix.arch }}
+          path: ${{ env.IPK_PATH }}
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+          overwrite: true
 
       - name: Mark failed build in summary
         if: always() && env.LGWEBOS_BUILD_OK != '1'
@@ -1133,16 +1121,16 @@ jobs:
           cp -f "$apk" "$final"
           echo "APK_PATH=$final" >> "$GITHUB_ENV"
 
-      - name: Upload Android universal build to Telegram
+      - name: Stage build for Telegram
         if: env.ANDROID_BUILD_OK == '1' && github.event_name != 'pull_request'
-        env:
-          TOKEN: ${{ secrets.TOKEN }}
-          CHAT_ID: ${{ env.CHAT_ID }}
-          FILE_PATH: ${{ env.APK_PATH }}
-          COMMIT_NAME: ${{ steps.commit.outputs.name }}
-          BUILDER: Android universal APK
-        shell: bash
-        run: python3 .github/scripts/telegram_upload_file.py
+        uses: actions/upload-artifact@v7
+        with:
+          name: telegram-Android universal APK
+          path: ${{ env.APK_PATH }}
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+          overwrite: true
 
       - name: Mark failed build in summary
         if: always() && env.ANDROID_BUILD_OK != '1'
@@ -1327,16 +1315,16 @@ jobs:
           cp -f "$apk" "$final"
           echo "APK_PATH=$final" >> "$GITHUB_ENV"
 
-      - name: Upload Android TV build to Telegram
+      - name: Stage build for Telegram
         if: env.ANDROID_TV_BUILD_OK == '1' && github.event_name != 'pull_request'
-        env:
-          TOKEN: ${{ secrets.TOKEN }}
-          CHAT_ID: ${{ env.CHAT_ID }}
-          FILE_PATH: ${{ env.APK_PATH }}
-          COMMIT_NAME: ${{ steps.commit.outputs.name }}
-          BUILDER: Android TV APK
-        shell: bash
-        run: python3 .github/scripts/telegram_upload_file.py
+        uses: actions/upload-artifact@v7
+        with:
+          name: telegram-Android TV APK
+          path: ${{ env.APK_PATH }}
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+          overwrite: true
 
       - name: Mark failed build in summary
         if: always() && env.ANDROID_TV_BUILD_OK != '1'
@@ -1481,16 +1469,16 @@ jobs:
           fi
           echo "ZIP_PATH=$zip_path" >> "$GITHUB_ENV"
 
-      - name: Upload Wii build to Telegram
+      - name: Stage build for Telegram
         if: env.WII_BUILD_OK == '1' && github.event_name != 'pull_request'
-        env:
-          TOKEN: ${{ secrets.TOKEN }}
-          CHAT_ID: ${{ env.CHAT_ID }}
-          FILE_PATH: ${{ env.ZIP_PATH }}
-          COMMIT_NAME: ${{ steps.commit.outputs.name }}
-          BUILDER: Nintendo Wii DOL
-        shell: bash
-        run: python3 .github/scripts/telegram_upload_file.py
+        uses: actions/upload-artifact@v7
+        with:
+          name: telegram-Nintendo Wii DOL
+          path: ${{ env.ZIP_PATH }}
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+          overwrite: true
 
       - name: Mark failed build in summary
         if: always() && env.WII_BUILD_OK != '1'
@@ -1607,16 +1595,16 @@ jobs:
           (cd "$package_dir" && zip -r "../$(basename "$zip_path")" .)
           echo "ZIP_PATH=$zip_path" >> "$GITHUB_ENV"
 
-      - name: Upload PSP build to Telegram
+      - name: Stage build for Telegram
         if: env.PSP_BUILD_OK == '1' && github.event_name != 'pull_request'
-        env:
-          TOKEN: ${{ secrets.TOKEN }}
-          CHAT_ID: ${{ env.CHAT_ID }}
-          FILE_PATH: ${{ env.ZIP_PATH }}
-          COMMIT_NAME: ${{ steps.commit.outputs.name }}
-          BUILDER: Sony PSP EBOOT
-        shell: bash
-        run: python3 .github/scripts/telegram_upload_file.py
+        uses: actions/upload-artifact@v7
+        with:
+          name: telegram-Sony PSP EBOOT
+          path: ${{ env.ZIP_PATH }}
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+          overwrite: true
 
       - name: Mark failed build in summary
         if: always() && env.PSP_BUILD_OK != '1'
@@ -1679,26 +1667,19 @@ jobs:
           if (!$pkg) { throw "missing Xbox UWP appx/msix package in dist" }
           "XBOX_UWP_PATH=$($pkg.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
-      - name: Upload Xbox One UWP build to Telegram
+      - name: Stage build for Telegram
         if: env.XBOX_UWP_BUILD_OK == '1' && github.event_name != 'pull_request'
-        env:
-          TOKEN: ${{ secrets.TOKEN }}
-          CHAT_ID: ${{ env.CHAT_ID }}
-          FILE_PATHS: |
+        uses: actions/upload-artifact@v7
+        with:
+          name: telegram-Xbox One UWP Dev Mode
+          path: |
             ${{ env.XBOX_UWP_PATH }}
             dist/pexcraft-xbox-one-uwp-devmode-build-notes.txt
             dist/pexcraft-xbox-one-uwp-devmode-testcert.cer
-          COMMIT_NAME: ${{ steps.commit.outputs.name }}
-          BUILDER: Xbox One UWP Dev Mode
-        shell: pwsh
-        run: |
-          if (Get-Command python -ErrorAction SilentlyContinue) {
-            python .github/scripts/telegram_upload_file.py
-          } elseif (Get-Command py -ErrorAction SilentlyContinue) {
-            py -3 .github/scripts/telegram_upload_file.py
-          } else {
-            throw "Python was not found for Telegram upload"
-          }
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+          overwrite: true
 
       - name: Mark failed build in summary
         if: always() && env.XBOX_UWP_BUILD_OK != '1'
@@ -1739,12 +1720,12 @@ jobs:
         shell: bash
         run: ./build_wasm.sh
 
-      - name: Verify Telegram-only WASM output
+      - name: Verify single-file WASM output
         shell: bash
         run: |
           test -s dist/PexCraft-WASM.html
           test "$(find dist -maxdepth 1 -type f | wc -l | tr -d ' ')" = "1"
-          echo "The WASM job produced only dist/PexCraft-WASM.html and does not publish a GitHub artifact or release."
+          echo "The WASM job produced only dist/PexCraft-WASM.html."
 
       - name: Check offline startup in Chrome
         timeout-minutes: 3
@@ -1753,13 +1734,35 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/wasm-test" --ignore-scripts --no-audit --no-fund playwright-core@1.56.1 pngjs@7.0.0
           NODE_PATH="$RUNNER_TEMP/wasm-test/node_modules" node tools/test_wasm_startup.cjs dist/PexCraft-WASM.html
 
-      - name: Upload standalone HTML directly to Telegram
+      - name: Stage build for Telegram
         if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v7
+        with:
+          name: telegram-WebAssembly single-file HTML
+          path: dist/PexCraft-WASM.html
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+          overwrite: true
+
+  telegram_upload:
+    name: Publish completed builds to Telegram
+    needs: [notify_build_start, windows, windows_arm32, windows_arm64, linux, lgwebos, android, android_tv, wii, psp, xbox_uwp, wasm]
+    # Optional targets can be skipped. Publish the successful builds even
+    # when another target fails, leaving the failed job visible in Actions.
+    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Collect this run's completed packages
+        uses: actions/download-artifact@v8
+        with:
+          pattern: telegram-*
+          path: ${{ runner.temp }}/telegram-builds
+      - name: Send build album
         env:
           TOKEN: ${{ secrets.TOKEN }}
           CHAT_ID: ${{ env.CHAT_ID }}
-          FILE_PATH: dist/PexCraft-WASM.html
-          COMMIT_NAME: ${{ steps.commit.outputs.name }}
-          BUILDER: WebAssembly single-file HTML
-        shell: bash
+          COMMIT_NAME: ${{ needs.notify_build_start.outputs.commit_name }}
+          BUILD_DIR: ${{ runner.temp }}/telegram-builds
         run: python3 .github/scripts/telegram_upload_file.py

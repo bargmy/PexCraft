@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
-"""Upload one or more build outputs directly to Telegram.
-
-This avoids GitHub Actions artifact storage entirely. Configure with:
-  TOKEN, CHAT_ID, FILE_PATH or FILE_PATHS, BUILDER, COMMIT_NAME
-"""
+"""Send the current run's staged packages as Telegram document albums."""
+import json
+from pathlib import Path
 import mimetypes
 import os
 import sys
@@ -71,22 +69,54 @@ def multipart(fields, files):
     return boundary, b"".join(body)
 
 
-def send_document(token: str, chat_id: str, path: str, caption: str) -> None:
-    boundary, data = multipart(
-        {
-            "chat_id": chat_id,
-            "caption": caption[:1024],
-        },
-        [("document", path)],
-    )
+def build_files():
+    root = os.environ.get("BUILD_DIR")
+    if not root:
+        for path in iter_paths():
+            yield os.environ.get("BUILDER") or "PexCraft build", Path(path)
+        return
+    # download-artifact preserves one folder per builder, including matrix jobs.
+    for folder in sorted(Path(root).glob("telegram-*")):
+        for path in sorted(folder.rglob("*")):
+            if path.is_file():
+                yield folder.name[len("telegram-"):], path
+
+
+def send_batch(token, chat_id, documents):
+    fields = {"chat_id": chat_id}
+    if len(documents) == 1:
+        method = "sendDocument"
+        path, caption = documents[0]
+        fields["caption"] = caption
+        files = [("document", path)]
+    else:
+        method = "sendMediaGroup"
+        files = []
+        media = []
+        for i, (path, caption) in enumerate(documents):
+            key = f"build{i}"
+            files.append((key, path))
+            media.append({"type": "document", "media": f"attach://{key}", "caption": caption})
+        fields["media"] = json.dumps(media)
+    boundary, data = multipart(fields, files)
     req = urllib.request.Request(
-        f"https://api.telegram.org/bot{token}/sendDocument",
+        f"https://api.telegram.org/bot{token}/{method}",
         data=data,
         headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
     )
     for attempt in range(3):
         try:
             response = urllib.request.urlopen(req, timeout=300)
+        except urllib.error.HTTPError as exc:
+            # An explicit size rejection means no album was delivered.
+            # Split this batch only, never replay a previous successful one.
+            if exc.code != 413 or len(documents) == 1:
+                raise
+            exc.close()
+            middle = len(documents) // 2
+            send_batch(token, chat_id, documents[:middle])
+            send_batch(token, chat_id, documents[middle:])
+            return
         except urllib.error.URLError as exc:
             # A response timeout can mean the document was already sent.
             # Only retry a timeout while writing the multipart request.
@@ -98,7 +128,10 @@ def send_document(token: str, chat_id: str, path: str, caption: str) -> None:
             time.sleep(delay)
             continue
         with response:
-            print(response.read().decode("utf-8", "replace"))
+            result = json.load(response)
+            if not result.get("ok"):
+                fail(result.get("description", "Telegram rejected the upload."))
+            print(f"Sent {len(documents)} build file(s).")
         return
 
 
@@ -110,21 +143,23 @@ def main() -> int:
     if not chat_id:
         fail("Missing Telegram chat id. Set CHAT_ID in the workflow env.")
 
-    paths = list(iter_paths())
-    if not paths:
-        fail("No FILE_PATH or FILE_PATHS provided for Telegram upload.")
-
-    builder = os.environ.get("BUILDER", "PexCraft build").strip() or "PexCraft build"
     commit = os.environ.get("COMMIT_NAME", "").strip()
     sha = os.environ.get("GITHUB_SHA", "")[:12]
-    for i, path in enumerate(paths):
-        if not os.path.exists(path):
-            fail(f"Telegram upload file does not exist: {path}")
+    documents = []
+    for builder, path in build_files():
+        if not path.is_file():
+            fail(f"Missing build file {path}")
+        print(f"Staged {path.name} for {builder}", flush=True)
         caption = f"PexCraft build\nBuilder: {builder}\nCommit: {commit} - {sha}"
-        if len(paths) > 1:
-            caption += f"\nPart: {i + 1}/{len(paths)}"
-        print(f"Uploading {path} to Telegram...")
-        send_document(token, chat_id, path, caption)
+        documents.append((path, caption[:1024]))
+    if not documents:
+        fail("No build files available for Telegram.")
+
+    # Telegram accepts 2–10 documents per album. Avoid a trailing singleton.
+    while documents:
+        size = 9 if len(documents) == 11 else 10
+        send_batch(token, chat_id, documents[:size])
+        del documents[:size]
     return 0
 
 
