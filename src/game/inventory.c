@@ -3393,6 +3393,8 @@ static void wake_falling_blocks_around(int x, int y, int z);
 
 static void drop_block_no_particles(int x, int y, int z, int drop_ok);
 
+static void update_column_plant_neighbors(int x,int y,int z);
+
 static void flat_set_fluid(int x, int y, int z, int id, int level) {
     if (!flat_in_bounds(x, y, z)) return;
     int yi = flat_y_index(y), zi = flat_storage_z_index(z), xi = flat_storage_index(x);
@@ -3400,7 +3402,8 @@ static void flat_set_fluid(int x, int y, int z, int id, int level) {
     int old_id = *cell;
     unsigned char *lvl = &g_flat_levels[yi][zi][xi];
     unsigned char want_level = (unsigned char)(level & 15);
-    if (*cell != (unsigned char)id || *lvl != want_level || g_flat_meta[yi][zi][xi] != want_level) {
+    int level_changed = *lvl != want_level;
+    if (*cell != (unsigned char)id || level_changed || g_flat_meta[yi][zi][xi] != want_level) {
         *cell = (unsigned char)id;
         *lvl = want_level;
         g_flat_meta[yi][zi][xi] = want_level;
@@ -3419,6 +3422,7 @@ static void flat_set_fluid(int x, int y, int z, int id, int level) {
             g_save_dirty = 1;
         }
     }
+    if (!g_mp_connected && (old_id != id || level_changed)) update_column_plant_neighbors(x,y,z);
     if (!g_mp_connected && (want_level || !block_is_water(id)) &&
         flat_get_block(x,y+1,z) == BLOCK_LILY_PAD)
         drop_block_no_particles(x,y+1,z,1);
@@ -4575,7 +4579,7 @@ static int block_custom_collision_intersects(int id, float minx, float maxx, flo
         return aabb_intersects_box(minx, maxx, miny, maxy, minz, maxz, x, y, z, x + 1.0f, y + h, z + 1.0f);
     }
     if (id == BLOCK_CHEST) return aabb_intersects_box(minx, maxx, miny, maxy, minz, maxz, x, y, z, x + 1, y + 1, z + 1);
-    if (id == BLOCK_CACTUS) return aabb_intersects_box(minx, maxx, miny, maxy, minz, maxz, x + 1.0f/16.0f, y, z + 1.0f/16.0f, x + 15.0f/16.0f, y + 1.0f, z + 15.0f/16.0f);
+    if (id == BLOCK_CACTUS) return aabb_intersects_box(minx, maxx, miny, maxy, minz, maxz, x + 1.0f/16.0f, y, z + 1.0f/16.0f, x + 15.0f/16.0f, y + 15.0f/16.0f, z + 15.0f/16.0f);
     if (id == BLOCK_WOOD_STAIRS || id == BLOCK_COBBLE_STAIRS || id == BLOCK_BRICK_STAIRS ||
         id == BLOCK_STONE_BRICK_STAIRS || id == BLOCK_NETHER_BRICK_STAIRS) {
         int meta = flat_get_meta(x, y, z);
@@ -5359,7 +5363,7 @@ static void flat_block_add_collision_boxes(int id, int x, int y, int z, int stat
         return;
     }
     if (id == BLOCK_CHEST) { flat_add_collision_box(boxes, count, max_boxes, query, x, y, z, x + 1, y + 1, z + 1); return; }
-    if (id == BLOCK_CACTUS) { flat_add_collision_box(boxes, count, max_boxes, query, x + 1.0f/16.0f, y, z + 1.0f/16.0f, x + 15.0f/16.0f, y + 1.0f, z + 15.0f/16.0f); return; }
+    if (id == BLOCK_CACTUS) { flat_add_collision_box(boxes, count, max_boxes, query, x + 1.0f/16.0f, y, z + 1.0f/16.0f, x + 15.0f/16.0f, y + 15.0f/16.0f, z + 15.0f/16.0f); return; }
     if (id == BLOCK_WOOD_STAIRS || id == BLOCK_COBBLE_STAIRS || id == BLOCK_BRICK_STAIRS || id == BLOCK_STONE_BRICK_STAIRS || id == BLOCK_NETHER_BRICK_STAIRS) {
         int meta=state,dir=meta&3,upside=(meta&4)!=0;
         float b0=upside?y+0.5f:(float)y,b1=upside?y+1.0f:y+0.5f;
@@ -7769,7 +7773,7 @@ static void update_buttons_and_plates(void) {
 
 /* Material.isSolid differs from both movement collision and fluid blocking. */
 static int placement_solid_material(int id) {
-    if (id == BLOCK_STONE_PRESSURE_PLATE || id == BLOCK_WOOD_PRESSURE_PLATE) return 1;
+    if (id == BLOCK_STONE_PRESSURE_PLATE || id == BLOCK_WOOD_PRESSURE_PLATE || id == BLOCK_WEB) return 1;
     return block_material_blocks_liquid(id) && id != BLOCK_REEDS && id != BLOCK_LADDER &&
            id != BLOCK_PORTAL && id != BLOCK_END_PORTAL &&
            id != BLOCK_REDSTONE_REPEATER_OFF && id != BLOCK_REDSTONE_REPEATER_ON;
@@ -7801,10 +7805,24 @@ static void drop_block_no_particles(int x, int y, int z, int drop_ok) {
     if (drop_ok && id != BLOCK_SNOW_LAYER) drop_harvest_at(x,y,z,id,meta,NULL);
 }
 
+/* Java notifies the six face neighbors. Water beside a cane root is
+   diagonal to the cane itself, so draining it alone does not break it. */
+static void update_column_plant_neighbors(int x,int y,int z) {
+    static const int dirs[6][3]={{-1,0,0},{1,0,0},{0,-1,0},{0,1,0},{0,0,-1},{0,0,1}};
+    for (int i=0;i<6;i++) {
+        int a=x+dirs[i][0], b=y+dirs[i][1], c=z+dirs[i][2];
+        int id=flat_get_block(a,b,c);
+        if ((id==BLOCK_CACTUS && !cactus_can_stay_at(a,b,c)) ||
+            (id==BLOCK_REEDS && !reeds_can_stay_at(a,b,c)))
+            drop_block_no_particles(a,b,c,1);
+    }
+}
+
 /* Check the old slope before removing the upper rail can flatten it.
    A rail needs both its floor and the block beneath its uphill end. */
 static void update_rail_and_plant_support(int x, int y, int z, int id) {
     static const int dx[] = {-1,1,0,0}, dz[] = {0,0,1,-1};
+    update_column_plant_neighbors(x,y,z);
     int solid = block_is_normal_cube_125(id);
     for (int i=0; i<4; ++i) {
         int nx=x+dx[i], nz=z+dz[i], side=flat_get_block(nx,y,nz);
@@ -7812,14 +7830,10 @@ static void update_rail_and_plant_support(int x, int y, int z, int id) {
             int shape=flat_get_meta(nx,y,nz);
             if (side != BLOCK_RAILS) shape &= 7;
             if (shape == i+2) drop_block_no_particles(nx,y,nz,1);
-        } else if (side == BLOCK_CACTUS && placement_solid_material(id)) {
-            drop_block_no_particles(nx,y,nz,1);
         }
     }
     int above=flat_get_block(x,y+1,z);
     if ((!solid && block_is_rail_id(above)) ||
-        (above == BLOCK_CACTUS && !cactus_can_stay_at(x,y+1,z)) ||
-        (above == BLOCK_REEDS && !reeds_can_stay_at(x,y+1,z)) ||
         (above == BLOCK_LILY_PAD && (!block_is_water(id) || flat_get_level(x,y,z))))
         drop_block_no_particles(x,y+1,z,1);
 }
@@ -11241,6 +11255,17 @@ static int dropped_item_touches_player(const FlatDroppedItem *e) {
 
 static float fluid_surface_y(int x, int y, int z, int water);
 
+/* Entity.doBlockCollisions contracts the body by .001 on each face.
+   Each touched cell receives a callback, even outside its solid shape. */
+static int entity_block_contacts(float x,float feet,float z,float radius,float height,int block) {
+    int count=0;
+    for (int a=(int)floorf(x-radius+.001f);a<=(int)floorf(x+radius-.001f);a++)
+    for (int b=(int)floorf(feet+.001f);b<=(int)floorf(feet+height-.001f);b++)
+    for (int c=(int)floorf(z-radius+.001f);c<=(int)floorf(z+radius-.001f);c++)
+        if (flat_get_block(a,b,c)==block) ++count;
+    return count;
+}
+
 static int dropped_item_heat_damage(const FlatDroppedItem *e) {
     int damage = 0;
     for (int x = (int)floorf(e->x - 0.125f); x < e->x + 0.125f; ++x)
@@ -11289,6 +11314,12 @@ static void update_dropped_items(void) {
            old PexCraft axis rewind/bounce that made dropped items jitter. */
         int was_grounded = e->on_ground;
         dropped_item_move_entity(e, e->mx, e->my, e->mz);
+        int cactus_hits = g_mp_connected ? 0 : entity_block_contacts(e->x,e->y-.125f,e->z,.125f,.25f,BLOCK_CACTUS);
+        if (cactus_hits) {
+            g_save_dirty = 1;
+            e->health -= cactus_hits;
+            if (e->health <= 0) { e->active = 0; continue; }
+        }
         int damage = g_mp_connected ? 0 : dropped_item_heat_damage(e);
         if (damage) {
             g_save_dirty = 1;

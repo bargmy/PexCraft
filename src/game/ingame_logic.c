@@ -1070,18 +1070,12 @@ static void player_tick_air(void) {
     (void)player_attack_entity_from(pex_damage_source_simple(PEX_DAMAGE_DROWN), 2);
 }
 
-/* Entity movement tests the whole box, contracted by .001 on each face. */
-static int player_touches_fire(void) {
-    float feet=g_player_y-1.62f;
-    for (int x=(int)floorf(g_player_x-.299f); x<=(int)floorf(g_player_x+.299f); ++x)
-    for (int y=(int)floorf(feet+.001f); y<=(int)floorf(feet+1.799f); ++y)
-    for (int z=(int)floorf(g_player_z-.299f); z<=(int)floorf(g_player_z+.299f); ++z)
-        if (flat_get_block(x,y,z)==BLOCK_FIRE) return 1;
-    return 0;
+static int player_touches_block(int id) {
+    return entity_block_contacts(g_player_x,g_player_y-1.62f,g_player_z,.3f,1.8f,id)>0;
 }
 
 static int player_tick_fire(int in_water) {
-    int contact=player_touches_fire();
+    int contact=player_touches_block(BLOCK_FIRE);
     int wet=in_water || ((contact || g_player_fire_ticks>0) &&
         fire_rain_at((int)floorf(g_player_x),(int)floorf(g_player_y),(int)floorf(g_player_z)));
     if (wet && g_player_fire_ticks > 0) {
@@ -1544,9 +1538,13 @@ static void ingame_tick(void) {
             g_player_motion_z *= 0.4f;
         }
         if (java_in_web) g_player_motion_x = g_player_motion_y = g_player_motion_z = 0.0f;
-    } else if (swimming || player_near_boat() || (leaving_water && !in_ladder && !g_creative_flying)) {
-        /* Clip vertically first even on the first dry tick, when the
-           player's feet can clear the bank during the move. */
+    } else if (swimming || player_near_boat() || (leaving_water && !in_ladder && !g_creative_flying) ||
+               (!g_mp_connected && entity_block_contacts(g_player_x+g_player_motion_x,
+                   g_player_y-1.62f,g_player_z+g_player_motion_z,.3f,1.8f,BLOCK_CACTUS))) {
+        /* Clip to the inset cactus face. Rejecting the entire horizontal
+           step can leave the player outside the block's damage region.
+           Vertical clipping first also lets the player clear a bank on
+           the first dry tick after leaving water. */
         java47_player_move_entity(g_player_motion_x, g_player_motion_y, g_player_motion_z,
                                   input_active && sneaking, was_on_ground);
     } else {
@@ -1578,6 +1576,9 @@ static void ingame_tick(void) {
         g_player_collided_horiz = player_collided_horiz_this_tick;
         move_player_vertical_local();
     }
+
+    if (!g_mp_connected && player_touches_block(BLOCK_CACTUS))
+        (void)player_attack_entity_from(pex_damage_source_simple(PEX_DAMAGE_CACTUS),1);
 
     /* Contact starts the climb on the next tick, after gravity and drag. */
     if (delayed_gravity && g_player_collided_horiz && flat_player_in_ladder())

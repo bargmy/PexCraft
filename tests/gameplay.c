@@ -1351,12 +1351,63 @@ static void test_growth(void) {
     plant_random_tick(8,145,8,BLOCK_FARMLAND,&r);
     assert(flat_get_block(8,145,8)==BLOCK_DIRT);
     flat_set_block_raw(8,145,8,BLOCK_SAND);
-    flat_set_block_raw(8,146,8,BLOCK_CACTUS);
-    for (int y=146;y<=148;y++) for (int i=0;i<16;i++) plant_random_tick(8,y,8,BLOCK_CACTUS,&r);
-    assert(flat_get_block(8,148,8)==BLOCK_CACTUS && !flat_get_block(8,149,8));
-    for (int y=145;y<=148;y++) flat_set_block_raw(8,y,8,0);
+    for (int k=0;k<2;k++) {
+        int id=k ? BLOCK_CACTUS : BLOCK_REEDS, item=k ? BLOCK_CACTUS : ITEM_REED;
+        memset(g_drops,0,sizeof(g_drops));
+        assert(!reeds_can_stay_at(8,146,8));
+        flat_set_fluid(9,145,8,BLOCK_WATER,3);
+        assert(reeds_can_stay_at(8,146,8) && cactus_can_stay_at(8,146,8));
+        flat_set_block(8,146,8,id);
+        for (int y=146;y<=147;y++) {
+            for (int i=0;i<15;i++) plant_random_tick(8,y,8,id,&r);
+            assert(flat_get_meta(8,y,8)==15 && !flat_get_block(8,y+1,8));
+            flat_set_block(8,y+1,8,BLOCK_STONE);
+            plant_random_tick(8,y,8,id,&r);
+            assert(flat_get_meta(8,y,8)==15);
+            flat_set_block(8,y+1,8,0);
+            plant_random_tick(8,y,8,id,&r);
+            assert(!flat_get_meta(8,y,8) && flat_get_block(8,y+1,8)==id);
+        }
+        for (int i=0;i<16;i++) plant_random_tick(8,148,8,id,&r);
+        assert(!flat_get_meta(8,148,8) && !flat_get_block(8,149,8));
+        flat_set_meta_raw(8,147,8,12);
+        g_game_mode=0;
+        g_break_x=g_break_z=8; g_break_y=147;
+        break_target_block();
+        g_game_mode=1;
+        assert(flat_get_block(8,146,8)==id && !flat_get_block(8,147,8) && !flat_get_block(8,148,8));
+        for (int i=0;i<2;i++) assert(g_drops[i].active && g_drops[i].stack.id==item &&
+            g_drops[i].stack.count==1 && !g_drops[i].stack.damage);
+        assert(!g_drops[2].active);
+        flat_set_block(9,145,8,0);
+        assert(flat_get_block(8,146,8)==id);
+        if (!k) {
+            flat_set_block(9,146,8,BLOCK_TORCH);
+            assert(!flat_get_block(8,146,8) && g_drops[2].stack.id==ITEM_REED);
+            flat_set_block_raw(9,146,8,0);
+        } else {
+            flat_set_block(9,147,8,BLOCK_WEB);
+            flat_set_meta_raw(8,146,8,15);
+            plant_random_tick(8,146,8,id,&r);
+            assert(!flat_get_block(8,147,8) && g_drops[2].stack.id==BLOCK_CACTUS);
+            assert(flat_get_block(8,146,8)==id && !flat_get_meta(8,146,8));
+            flat_set_block_raw(9,147,8,0);
+        }
+    }
+    memset(g_drops,0,sizeof(g_drops));
+    assert(spawn_item_stack(8.5f,147.0625f,8.5f,make_stack(BLOCK_STONE,3,0),1));
+    FlatDroppedItem *drop=g_drops;
+    drop->mx=drop->my=drop->mz=0;
+    for (int i=1;i<=5;i++) {
+        update_dropped_items();
+        assert(drop->health==5-i && drop->active==(i<5));
+    }
+    assert(!flat_player_aabb_collides(8.5f,146.9375f+1.62f,8.5f));
+    assert(flat_player_aabb_collides(8.5f,146.92f+1.62f,8.5f));
+    flat_set_block_raw(8,146,8,0);
+    flat_set_block_raw(8,145,8,0);
     flat_end_persistent_edit();
-    puts("Farmland watering, drying, crop growth, crowding and cactus height passed");
+    puts("Farmland watering, drying, crops, cane and cactus growth, harvest, updates and item damage passed");
 }
 
 static void test_fire(void) {
@@ -1466,9 +1517,9 @@ static void test_fire(void) {
     g_player_y=81.62f; g_player_z=4.5f;
     flat_set_block_raw(4,81,4,BLOCK_FIRE);
     g_player_x=3.7f;
-    assert(!player_touches_fire());
+    assert(!player_touches_block(BLOCK_FIRE));
     g_player_x=3.71f;
-    assert(player_touches_fire());
+    assert(player_touches_block(BLOCK_FIRE));
     g_player_health=20;
     g_hearts_life=g_player_fire_ticks=0;
     player_tick_fire(0);
@@ -2401,7 +2452,29 @@ static void test_travel_and_hits(void) {
         assert(!flat_player_aabb_collides(g_player_x,g_player_y,g_player_z));
     }
     assert(g_player_x > 8.5f && g_player_z > 8.5f);
-    puts("Travel and hit particles passed");
+    g_gamepad_vk_state['A']=g_gamepad_vk_state['W']=g_gamepad_vk_state[32]=0;
+    g_mp_connected=g_game_mode=g_creative_flying=g_hearts_life=0;
+    g_player_health=20;
+    flat_set_block_raw(6,89,6,BLOCK_SAND);
+    flat_set_block_raw(6,90,6,BLOCK_CACTUS);
+    g_player_x=g_player_z=6.5f;
+    g_player_y=91.f+1.62f;
+    g_player_motion_x=g_player_motion_z=g_player_fall_distance=0;
+    g_player_motion_y=-.1f;
+    ingame_tick();
+    assert(g_player_on_ground && fabsf(g_player_y-1.62f-90.9375f)<.001f);
+    assert(g_player_health==19);
+    ingame_tick();
+    assert(g_player_health==19);
+    flat_set_block_raw(5,89,6,BLOCK_STONE);
+    g_player_x=5.65f;
+    g_player_y=91.62f;
+    g_player_motion_x=.2f;
+    g_player_motion_y=-.0784f;
+    g_hearts_life=0;
+    ingame_tick();
+    assert(fabsf(g_player_x-5.7625f)<.001f && g_player_health==18);
+    puts("Travel, cactus contact and hit particles passed");
 }
 
 static void test_sleep_and_portals(void) {

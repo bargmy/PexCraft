@@ -163,7 +163,19 @@ static void test_placement_pixels(void) {
         flat_direct_free_builder(&held);
     }
     puts("Held piston and sticky piston face checks passed");
+    FlatDirectMeshBuilder cane;
+    flat_direct_begin(&cane);
+    emit_cross_plant_block(BLOCK_REEDS,0,64,0);
+    flat_direct_end();
+    assert(cane.vcount==8);
+    for (unsigned i=0;i<cane.vcount;i++) {
+        PexVertex v=cane.v[i];
+        assert(fabsf(fabsf(v.x-.5f)-.45f)<.0001f && fabsf(fabsf(v.z-.5f)-.45f)<.0001f);
+        assert((v.color&255)==((v.color>>8)&255) && (v.color&255)==((v.color>>16)&255));
+    }
+    flat_direct_free_builder(&cane);
     const int states[][2] = {
+        {BLOCK_CACTUS,15},
         {BLOCK_STONE,0}, {BLOCK_PLANKS,BLOCK_META_WOOD_BIRCH}, {BLOCK_GRASS,0}, {BLOCK_GLASS,0},
         {BLOCK_SLAB,11}, {BLOCK_DOUBLE_SLAB,3}, {BLOCK_WOOD_STAIRS,5}, {BLOCK_JACK_O_LANTERN,0},
         {BLOCK_FURNACE,3}, {BLOCK_FURNACE,2}, {BLOCK_FURNACE_LIT,4}, {BLOCK_FURNACE_LIT,5},
@@ -197,6 +209,18 @@ static void test_placement_pixels(void) {
         flat_direct_begin(&mesh);
         if (block_uses_special_model(id)) draw_special_block_model(id,0,64,0);
         else for (int face=0; face<6; ++face) emit_world_block_face(id,0,64,0,face);
+        if (id==BLOCK_CACTUS) {
+            assert(mesh.vcount==24);
+            for (int i=0;i<24;i++) {
+                int f=i/4;
+                PexVertex v=mesh.v[i];
+                float u0,v0,u1,v1;
+                terrain_tile_uv(f==0 ? 71 : f==1 ? 69 : 70,&u0,&v0,&u1,&v1);
+                assert(v.u==u0 || v.u==u1);
+                assert(v.v==v0 || v.v==v1);
+                if (f>=2) assert((f<4 ? v.z : v.x)==(f%2 ? .9375f : .0625f));
+            }
+        }
         if (id==BLOCK_FURNACE || id==BLOCK_FURNACE_LIT) {
             assert(mesh.vcount==24);
             for (int i=0;i<24;i++) {

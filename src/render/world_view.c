@@ -5120,16 +5120,17 @@ static void emit_cross_plant_block_float(int id, float x, float y, float z) {
         v0 += 4.0f / th;
     }
 
-    float x0 = x + 0.10f, x1 = x + 0.90f;
-    float y0 = y,       y1 = y + 1.00f;
-    float z0 = z + 0.10f, z1 = z + 0.90f;
+    float inset = id == BLOCK_REEDS ? .05f : .10f;
+    float x0 = x + inset, x1 = x + (1-inset);
+    float y0 = y,         y1 = y + 1.00f;
+    float z0 = z + inset, z1 = z + (1-inset);
 
     /* Grass/fern textures in terrain.png are grayscale masks in this era;
        Java tints them with the biome grass color at render time.  Without this
        pass they show up as the gray "paper" plants visible in snowy/tundra
        screenshots. */
     if (id == BLOCK_TALL_GRASS && plant_meta != 0) world_set_color_shade(java_grass_color_at(bx, bz), 1.0f);
-    else if (id == BLOCK_REEDS || id == BLOCK_SAPLING) world_set_color_shade(java_foliage_color_at(bx, bz), 1.0f);
+    else if (id == BLOCK_SAPLING) world_set_color_shade(java_foliage_color_at(bx, bz), 1.0f);
     else world_set_shade(1.0f);
     world_tex_vertex(x0, y1, z0, u0, v0);
     world_tex_vertex(x1, y1, z1, u1, v0);
@@ -5392,6 +5393,7 @@ static int block_texture_resolve(int block_id, int meta, int face) {
         case BLOCK_PISTON_EXTENSION:
         case BLOCK_PISTON_MOVING:
             return (face == (meta & 7)) ? (((meta & 8) != 0) ? 106 : 107) : 108;
+        case BLOCK_CACTUS: return face==0 ? 71 : face==1 ? 69 : 70;
         case BLOCK_WEB: return 11;
         case BLOCK_TALL_GRASS:
         case BLOCK_DEAD_BUSH:
@@ -6268,6 +6270,23 @@ static void emit_block_cuboid_faces(int id, float x, float y, float z,
                                 x0, y0, z0, x1, y1, z1);
 }
 
+/* RenderBlocks type 13 translates the four sides inward, keeping
+   the complete tile (including spines) and full-width end caps. */
+static void draw_cactus_model(float x,float y,float z,int world) {
+    glBegin(GL_QUADS);
+    for (int face=0;face<6;face++) {
+        if (world) {
+            if (!flat_face_exposed_for_block(BLOCK_CACTUS,(int)x,(int)y,(int)z,face)) continue;
+            world_light_set_pos_for_face((int)x,(int)y,(int)z,face);
+        }
+        float dx=face==4 ? .0625f : face==5 ? -.0625f : 0;
+        float dz=face==2 ? .0625f : face==3 ? -.0625f : 0;
+        emit_cuboid_face_tile(x+dx,y,z+dz,x+1+dx,y+1,z+1+dz,0,0,0,1,1,1,
+                              face,block_texture_resolve(BLOCK_CACTUS,0,face));
+    }
+    glEnd();
+}
+
 static void draw_cuboid_model_for_block(int id, float x, float y, float z, float x0, float y0, float z0, float x1, float y1, float z1) {
     glBegin(GL_QUADS);
     emit_block_cuboid_faces(id, x, y, z, x0, y0, z0, x1, y1, z1);
@@ -6362,7 +6381,7 @@ static void draw_block_item_model_with_meta(int id, int meta, float x, float y, 
         goto done;
     }
     if (id == BLOCK_CACTUS) {
-        draw_cuboid_model_for_block(id, x, y, z, 1.0f/16.0f, 0, 1.0f/16.0f, 15.0f/16.0f, 1, 15.0f/16.0f);
+        draw_cactus_model(x,y,z,0);
         goto done;
     }
     if (id == BLOCK_GLASS || id == BLOCK_ICE) {
@@ -7427,7 +7446,7 @@ static void draw_special_block_model(int id, int x, int y, int z) {
         }
         return;
     }
-    if (id == BLOCK_CACTUS) { draw_cuboid_model_for_block(id, (float)x, (float)y, (float)z, 0.0625f,0,0.0625f,0.9375f,1,0.9375f); return; }
+    if (id == BLOCK_CACTUS) { draw_cactus_model(x,y,z,1); return; }
     if (id == BLOCK_STONE_PRESSURE_PLATE || id == BLOCK_WOOD_PRESSURE_PLATE) { float h = (flat_get_meta(x,y,z) & 1) ? (1.0f/32.0f) : (1.0f/16.0f); draw_cuboid_model_for_block(id, (float)x, (float)y, (float)z, 0.0625f,0,0.0625f,0.9375f,h,0.9375f); return; }
     if (block_is_rail_id(id) || id == BLOCK_REDSTONE_WIRE) {
         glBegin(GL_QUADS);

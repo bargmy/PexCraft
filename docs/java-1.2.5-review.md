@@ -23,6 +23,12 @@ All 265 registered Java item stack limits and maximum damage values matched the 
 | Dispensers | An arrow emerged as dropped item 262. | Added arrows, eggs, snowballs, splash potions, XP bottles and spawn eggs following `alj`. Tests exercise the five projectile types. Fire charges retain their existing path. |
 | Growth | The random tick loop handled leaves, fire and lava without agricultural updates. | Added hydration, drying, wheat, stems and fruit, reeds, cactus, Nether wart, grass and mycelium. Tests cover water at the diagonal limit, planted dry soil, crowding, wheat maturity and cactus height. |
 
+### Sugar cane and cactus follow-up
+
+An isolated Java 1.2.5 world ran the original plant methods (`ago`, `aer`) and neighbor dispatch (`xd`) with scheduled sand physics disabled. Both tips reached age 15 after 15 eligible random ticks. On tick 16 the cane grew and the cactus beside a cobweb lost its new tip. Removing the water left the cane standing until a direct neighbor changed, then both segments broke. PexCraft now checks all six adjacent cells on block changes, fluid changes and plant age updates, including the age reset after growth.
+
+Regression tests cover the three-block natural limit, blocked growth, harvesting the middle segment and receiving both drops, delayed support loss, cactus farming, player contact from above and beside, and destruction of dropped items. Rendering checks cover untinted cane sheets and full cactus tiles with inset sides. These tests exercise selected block ticks. Actual time to grow depends on random selection and the active simulation radius.
+
 The earlier boat work compared a controlled Java lake trace through 200 powered ticks, 16 turning ticks, four coasting ticks and 14 reverse ticks. Existing tests also exercise player and mob pushes, currents, collisions, wake particles, independent camera yaw and hull depth. Remaining comparisons include crowded collisions, live camera interpolation, random splash sequences and third-person obstruction near partial blocks.
 
 ## Remaining work in priority order

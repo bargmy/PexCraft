@@ -34,7 +34,13 @@ static void plant_random_tick(int x,int y,int z,int id,JavaRandom *r) {
         if (above || y>=FLAT_WORLD_Y_MAX ||
             (flat_get_block(x,y-1,z)==id && flat_get_block(x,y-2,z)==id)) return;
         if (meta==15) flat_set_block(x,y+1,z,id);
-        flat_set_meta_raw(x,y,z,(meta+1)&15);
+        /* Growth can notify an unsupported root and remove the whole stack.
+           Reset age only on a surviving plant. The reset itself notifies
+           the new tip, which breaks beside a solid block (cactus farms). */
+        if (flat_get_block(x,y,z)==id) {
+            flat_set_meta_raw(x,y,z,(meta+1)&15);
+            update_column_plant_neighbors(x,y,z);
+        }
     } else if (id==BLOCK_NETHER_WART) {
         if (meta<3 && g_current_dimension==PEX_DIM_NETHER && !jr_next_int_bound(r,10))
             flat_set_meta_raw(x,y,z,meta+1);
