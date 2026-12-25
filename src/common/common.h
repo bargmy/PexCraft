@@ -3398,6 +3398,7 @@ static int pex_potion_tooltip_lines(const ItemStack *st, char out[][96], int max
 static int pex_active_potion_count(void);
 static PexMapData *pex_map_find(int id, int create);
 static void update_held_map_item_tick(void);
+static void trample_farmland(int x,int y,int z,float distance);
 static void update_projectiles(void);
 static void update_xp_orbs(void);
 static float block_slipperiness_for_item(int id);
