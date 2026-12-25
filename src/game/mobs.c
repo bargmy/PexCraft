@@ -1331,7 +1331,7 @@ static void passive_silverfish_spawn_from_block_125(int x, int y, int z) {
     m->yaw = m->prev_yaw = pex_rand_float01() * 360.0f;
     m->head_yaw = m->prev_head_yaw = m->yaw;
     m->render_yaw = m->prev_render_yaw = m->yaw;
-    spawn_block_destroy_particles(x, y, z, BLOCK_SILVERFISH);
+    /* Both callers already emitted debris before clearing the disguise. */
     g_save_dirty = 1;
 }
 
@@ -7430,9 +7430,9 @@ static void passive_silverfish_try_hide_125(PassiveMob *m) {
     int id = flat_get_block(x, y, z);
     int meta = passive_silverfish_block_meta_for_id_125(id);
     if (meta < 0) return;
+    spawn_block_destroy_particles(x, y, z, id);
     flat_set_block(x, y, z, BLOCK_SILVERFISH);
     flat_set_meta_raw(x, y, z, meta);
-    spawn_block_destroy_particles(x, y, z, id);
     m->active = 0;
     g_save_dirty = 1;
 }

@@ -3127,118 +3127,53 @@ static void world_tex_vertex(float x, float y, float z, float u, float v) {
 }
 
 
-static int dig_particle_tile_for_block_face(int id, int face) {
-    /* Particles use the same terrain tile families as the block renderer.  The
-       previous fallback returned dirt for most IDs, so sand/gravel/wood/etc.
-       broke with dirt particles. */
-    if (id == BLOCK_GRASS) {
-        /* This terrain atlas stores the grass-top tile as a grayscale mask;
-           without biome tint it looks like stone in dig particles.  Use the
-           already-green grass side for top-hit particles too. */
-        if (face == 1) return 3;
-        if (face == 0) return 2;
-        return 3;
+static int block_texture_resolve(int block_id, int meta, int face);
+static int block_item_tile_for_id(int id);
+static int stivufine_lily_pad_color(void);
+
+/* Java 1.2.5 EntityDiggingFX (mc) calls Block.a(0, metadata) for both
+   hits and breaks. The struck face controls position only. */
+static int dig_particle_tile_for_block(int id, int meta) {
+    meta &= 15;
+    switch (id) {
+        case BLOCK_GRASS: return 2;
+        case BLOCK_TNT: return 10;
+        case BLOCK_CRAFTING_TABLE:
+        case BLOCK_BOOKSHELF: return 4;
+        case BLOCK_FURNACE:
+        case BLOCK_FURNACE_LIT: return 62;
+        case BLOCK_CHEST:
+        case BLOCK_LOCKED_CHEST: return 25;
+        case BLOCK_PISTON_MOVING:
+        case BLOCK_END_PORTAL: return 0;
+        case BLOCK_PISTON_EXTENSION:
+            if ((meta & 7)==1) return 107;
+            break;
+        case BLOCK_PISTON:
+        case BLOCK_STICKY_PISTON:
+            if ((meta & 7)>5) return id==BLOCK_PISTON ? 107 : 106;
+            break;
+        case BLOCK_PLANKS: if (meta>3) return 4; break;
+        case BLOCK_TALL_GRASS: if (meta>2) return 39; break;
+        case BLOCK_CROPS: return 88+meta;
+        case BLOCK_PUMPKIN_STEM:
+        case BLOCK_MELON_STEM: return 111;
+        case BLOCK_BROWN_MUSHROOM_CAP:
+        case BLOCK_RED_MUSHROOM_CAP:
+            if (meta==15) return 141;
+            if (meta!=14) return 142;
+            break;
     }
-    if (id == BLOCK_WATER || id == BLOCK_STILL_WATER) return liquid_top_tile_for_block(id);
-    if (id == BLOCK_LAVA || id == BLOCK_STILL_LAVA) return liquid_top_tile_for_block(id);
-    if (id == BLOCK_STONE) return 1;
-    if (id == BLOCK_DIRT) return 2;
-    if (id == BLOCK_COBBLESTONE) return 16;
-    if (id == BLOCK_BEDROCK) return 17;
-    if (id == BLOCK_PLANKS) return 4;
-    if (id == BLOCK_SAND) return 18;
-    if (id == BLOCK_GRAVEL) return 19;
-    if (id == BLOCK_LOG) return (face == 0 || face == 1) ? 21 : 20;
-    if (id == BLOCK_LEAVES) return flat_fancy_leaf_texture_enabled() ? 52 : 53;
-    if (id == BLOCK_GLASS) return 49;
-    if (id == BLOCK_GOLD_ORE) return 32;
-    if (id == BLOCK_IRON_ORE) return 33;
-    if (id == BLOCK_COAL_ORE) return 34;
-    if (id == BLOCK_BOOKSHELF) return (face == 0 || face == 1) ? 4 : 35;
-    if (id == BLOCK_MOSSY_COBBLESTONE) return 36;
-    if (id == BLOCK_OBSIDIAN) return 37;
-    if (id == BLOCK_GOLD_BLOCK) return 39;
-    if (id == BLOCK_IRON_BLOCK) return 38;
-    if (id == BLOCK_DIAMOND_BLOCK) return 40;
-    if (id == BLOCK_DOUBLE_SLAB || id == BLOCK_SLAB) return (face == 0 || face == 1) ? 6 : 5;
-    if (id == BLOCK_BRICK) return 7;
-    if (id == BLOCK_TNT) return (face == 0 ? 10 : (face == 1 ? 9 : 8));
-    if (id == BLOCK_MOB_SPAWNER) return 65;
-    if (id == BLOCK_WOOD_STAIRS || id == BLOCK_WOOD_PRESSURE_PLATE || id == BLOCK_FENCE) return 4;
-    if (id == BLOCK_COBBLE_STAIRS) return 16;
-    if (id == BLOCK_CRAFTING_TABLE) {
-        if (face == 1) return 43;
-        if (face == 0) return 4;
-        if (face == 2 || face == 3) return 59;
-        return 60;
-    }
-    if (id == BLOCK_CHEST) {
-        if (face == 1 || face == 0) return chest_top_tile();
-        if (face == 3) return chest_front_tile();
-        return chest_side_tile();
-    }
-    if (id == BLOCK_DIAMOND_ORE) return 50;
-    if (id == BLOCK_REDSTONE_ORE || id == BLOCK_REDSTONE_ORE_GLOWING) return 51;
-    if (id == BLOCK_LAPIS_ORE) return 38;
-    if (id == BLOCK_LAPIS_BLOCK) return 39;
-    if (id == BLOCK_FURNACE || id == BLOCK_FURNACE_LIT) {
-        if (face == 1 || face == 0) return furnace_top_tile();
-        if (face == 3) return id == BLOCK_FURNACE_LIT ? furnace_front_lit_tile() : furnace_front_tile();
-        return furnace_side_tile();
-    }
-    if (id == BLOCK_SIGN_POST || id == BLOCK_WALL_SIGN) return 4;
-    if (id == BLOCK_WOOD_DOOR) return 97;
-    if (id == BLOCK_LADDER) return 83;
-    if (id == BLOCK_RAILS) return 128;
-    if (id == BLOCK_LEVER) return 96;
-    if (id == BLOCK_STONE_PRESSURE_PLATE || id == BLOCK_STONE_BUTTON) return 1;
-    if (id == BLOCK_IRON_DOOR) return 98;
-    if (id == BLOCK_REDSTONE_WIRE) return 84;
-    if (id == BLOCK_REDSTONE_TORCH_OFF) return 115;
-    if (id == BLOCK_REDSTONE_TORCH_ON) return 99;
-    if (id == BLOCK_YELLOW_FLOWER) return 13;
-    if (id == BLOCK_RED_ROSE) return 12;
-    if (id == BLOCK_BROWN_MUSHROOM) return 29;
-    if (id == BLOCK_RED_MUSHROOM) return 28;
-    if (id == BLOCK_WOOL) return 64;
-    if (id == BLOCK_SNOW_LAYER || id == BLOCK_SNOW_BLOCK) return 66;
-    if (id == BLOCK_ICE) return 67;
-    if (id == BLOCK_FARMLAND) return face == 1 ? 87 : 2;
-    if (id == BLOCK_CACTUS) return (face == 1 ? 69 : (face == 0 ? 71 : 70));
-    if (id == BLOCK_CLAY) return 72;
-    if (id == BLOCK_REEDS) return 73;
-    if (id == BLOCK_NOTE_BLOCK) return 74;
-    if (id == BLOCK_JUKEBOX) return (face == 1 ? 75 : 74);
-    if (id == BLOCK_PUMPKIN || id == BLOCK_JACK_O_LANTERN) return (face == 1 || face == 0) ? 102 : (face == 3 ? 119 : 118);
-    if (id == BLOCK_NETHERRACK) return 103;
-    if (id == BLOCK_SOUL_SAND) return 104;
-    if (id == BLOCK_GLOWSTONE) return 105;
-    if (id == BLOCK_PORTAL) return 14;
-    return 2;
+    int tile=block_texture_resolve(id,meta,0);
+    return tile>=0 ? tile : block_item_tile_for_id(id);
 }
 
-static int dig_particle_tile_for_block(int id) {
-    /* Destroy particles in Java use the block's base texture.  Use a stable,
-       visible face for special blocks but keep sand/gravel/etc. on their actual
-       atlas tiles instead of falling through to dirt. */
-    if (id == BLOCK_GRASS) return 3;
-    if (id == BLOCK_LOG || id == BLOCK_CACTUS || id == BLOCK_PUMPKIN || id == BLOCK_JACK_O_LANTERN || id == BLOCK_FURNACE || id == BLOCK_FURNACE_LIT || id == BLOCK_CRAFTING_TABLE || id == BLOCK_CHEST || id == BLOCK_TNT || id == BLOCK_FARMLAND || id == BLOCK_JUKEBOX) {
-        return dig_particle_tile_for_block_face(id, 3);
-    }
-    return dig_particle_tile_for_block_face(id, 1);
-}
-
-static void dig_particle_color_for_block(int id, int wx, int wz, float *r, float *g, float *b) {
-    /* EntityDiggingFX darkens dig particles, then some blocks (notably foliage)
-       multiply that by the block color.  Leaves should use the same biome
-       foliage tint as the rendered block instead of the gray placeholder. */
-    *r = 0.6f; *g = 0.6f; *b = 0.6f;
-    if (id == BLOCK_LEAVES) {
-        int col = java_foliage_color_at(wx, wz);
-        *r *= (float)((col >> 16) & 255) / 255.0f;
-        *g *= (float)((col >> 8) & 255) / 255.0f;
-        *b *= (float)(col & 255) / 255.0f;
-    }
+static int dig_particle_tint(int id,int meta,int x,int z) {
+    if (id==BLOCK_LEAVES) return java_foliage_color_for_meta_at(x,z,meta);
+    if (id==BLOCK_VINE) return java_foliage_color_at(x,z);
+    if (id==BLOCK_TALL_GRASS && meta) return java_grass_color_at(x,z);
+    if (id==BLOCK_LILY_PAD) return stivufine_lily_pad_color();
+    return 0xffffff;
 }
 
 static float frand01(void) {
@@ -3259,7 +3194,7 @@ static void particle_initial_motion(DigParticle *p,float mx,float my,float mz) {
 }
 
 static void add_dig_particle(float x, float y, float z, float mx, float my, float mz,
-                             int tile, int block_id, int tint_x, int tint_z,
+                             int tile, int tint,
                              float motion_scale, float size_scale) {
     if (!stivufine_particle_allowed()) return;
     DigParticle *p = &g_dig_particles[g_next_dig_particle++ % MAX_DIG_PARTICLES];
@@ -3284,14 +3219,18 @@ static void add_dig_particle(float x, float y, float z, float mx, float my, floa
     p->max_age = (int)(4.0f / (frand01() * 0.9f + 0.1f));
     if (p->max_age < 1) p->max_age = 1;
     p->age = 0;
-    dig_particle_color_for_block(block_id, tint_x, tint_z, &p->r, &p->g, &p->b);
+    p->r=.6f*((tint>>16)&255)/255.f;
+    p->g=.6f*((tint>>8)&255)/255.f;
+    p->b=.6f*(tint&255)/255.f;
 }
 
 static void spawn_block_destroy_particles(int bx, int by, int bz, int block_id) {
     /* Exact source structure: EffectRenderer.func_1186_a uses a 4x4x4 grid.
        pos = block + (i+0.5)/4, motion = pos - block - 0.5. */
     const int n = 4;
-    int tile = dig_particle_tile_for_block(block_id);
+    int meta=flat_get_meta(bx,by,bz);
+    int tile=dig_particle_tile_for_block(block_id,meta);
+    int tint=dig_particle_tint(block_id,meta,bx,bz);
     for (int ix = 0; ix < n; ix++) {
         for (int iy = 0; iy < n; iy++) {
             for (int iz = 0; iz < n; iz++) {
@@ -3302,7 +3241,7 @@ static void spawn_block_destroy_particles(int bx, int by, int bz, int block_id) 
                                  x - (float)bx - 0.5f,
                                  y - (float)by - 0.5f,
                                  z - (float)bz - 0.5f,
-                                 tile, block_id, bx, bz, 1.0f, 1.0f);
+                                 tile, tint, 1.0f, 1.0f);
             }
         }
     }
@@ -3328,8 +3267,9 @@ static void spawn_block_hit_particle(int bx, int by, int bz, int face, int block
     if (face == 3) z = b.z1 + eps;
     if (face == 4) x = b.x0 - eps;
     if (face == 5) x = b.x1 + eps;
+    int meta=flat_get_meta(bx,by,bz);
     add_dig_particle(x, y, z, 0.0f, 0.0f, 0.0f,
-                     dig_particle_tile_for_block_face(block_id, face), block_id, bx, bz,
+                     dig_particle_tile_for_block(block_id,meta), dig_particle_tint(block_id,meta,bx,bz),
                      0.2f, 0.6f);
 }
 

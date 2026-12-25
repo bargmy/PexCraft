@@ -2400,6 +2400,37 @@ static void test_travel_and_hits(void) {
     g_flat_world_chunk_generated[cz][cx] = 1;
     g_flat_chunk_world_cx[cz][cx] = g_flat_chunk_world_cz[cz][cx] = 0;
     g_opts.sf_particles = 0;
+    /* Java 1.2.5 Block.a(0,meta), excluding four invalid piston-head
+       orientations where the original throws an array bounds exception. */
+    int trees=g_opts.sf_trees;
+    g_opts.sf_trees=SF_FANCY;
+    uint64_t tiles=0;
+    for (int id=1;id<=124;id++) for (int meta=0;meta<16;meta++) {
+        if (id==BLOCK_PISTON_EXTENSION && (meta&7)>5) continue;
+        tiles=tiles*31+dig_particle_tile_for_block(id,meta);
+    }
+    assert(tiles==UINT64_C(0xf312a94e77662c49));
+    g_opts.sf_trees=trees;
+    const int debris[][3]={{BLOCK_TRAPDOOR,0,84},{BLOCK_TRAPDOOR,7,84},{BLOCK_SILVERFISH,1,16},
+                          {BLOCK_WOOL,14,129},{BLOCK_PLANKS,2,214},{BLOCK_TORCH,5,80}};
+    for (unsigned j=0;j<sizeof(debris)/sizeof(debris[0]);j++) {
+        int id=debris[j][0], first=g_next_dig_particle;
+        flat_set_block_raw(5,80,5,id);
+        flat_set_meta_raw(5,80,5,debris[j][1]);
+        for (int face=0;face<6;face++) spawn_block_hit_particle(5,80,5,face,id);
+        spawn_block_destroy_particles(5,80,5,id);
+        if (id==BLOCK_SILVERFISH) {
+            flat_set_block_raw(5,80,5,0);
+            passive_mobs_on_block_broken_125(id,1,5,80,5);
+            assert(g_passive_mobs[0].active && g_passive_mobs[0].type==PASSIVE_MOB_SILVERFISH);
+            g_passive_mobs[0]=(PassiveMob){0};
+        }
+        assert(g_next_dig_particle==first+70);
+        for (int k=0;k<70;k++) {
+            DigParticle *p=&g_dig_particles[(first+k)%MAX_DIG_PARTICLES];
+            assert(p->active && p->kind==PARTICLE_DIG && p->tile==debris[j][2]);
+        }
+    }
     flat_set_block(5,80,5,BLOCK_SLAB);
     for (int upper = 0; upper <= 1; ++upper) {
         flat_set_meta_raw(5,80,5,upper * 8);
@@ -3882,7 +3913,7 @@ int main(int argc, char **argv) {
         assert(block_texture_resolve(BLOCK_JUKEBOX, 0, face) == (face == 1 ? 75 : 74));
     }
     assert(block_item_tile_for_id(BLOCK_NOTE_BLOCK) == 74);
-    assert(dig_particle_tile_for_block(BLOCK_NOTE_BLOCK) == 74);
+    assert(dig_particle_tile_for_block(BLOCK_NOTE_BLOCK,0) == 74);
     ItemStack torch = make_stack(BLOCK_TORCH, 1, 0);
     assert(!render_item_as_block_id(torch.id) && item_block_tile_for_stack(&torch) == 80);
     assert(!render_item_as_block_id(BLOCK_REDSTONE_TORCH_ON));
