@@ -2361,14 +2361,6 @@ static void mark_flat_chunk_modified_at(int x, int z) {
     }
 }
 
-static void flat_mark_all_chunks_modified(void) {
-    for (int cz = 0; cz < FLAT_RENDER_CHUNKS; cz++) {
-        for (int cx = 0; cx < FLAT_RENDER_CHUNKS; cx++) {
-            g_flat_world_chunk_modified[cz][cx] = 1;
-        }
-    }
-}
-
 static TerrainProvider *beta_stream_provider(void);
 
 #if (defined(PEX_PLATFORM_PSP) && !(defined(PEX_PSP_REAL_BETA_GEN) && PEX_PSP_REAL_BETA_GEN)) || defined(PEX_PLATFORM_WII)
@@ -3785,9 +3777,9 @@ static int beta_preview_copy_chunk_to_flat(int cx, int cz) {
 
 
 static void beta_preview_generate_world(void) {
-    memset(g_flat_blocks, 0, sizeof(g_flat_blocks));
-    memset(g_flat_meta, 0, sizeof(g_flat_meta));
-    memset(g_flat_levels, 0, sizeof(g_flat_levels));
+    FLAT_CLEAR_ARRAY(g_flat_blocks);
+    FLAT_CLEAR_ARRAY(g_flat_meta);
+    FLAT_CLEAR_ARRAY(g_flat_levels);
     memset(g_flat_chunk_section_non_empty_mask, 0, sizeof(g_flat_chunk_section_non_empty_mask));
 
     int min_cx = floor_div16(g_flat_world_origin_x);
@@ -3947,11 +3939,11 @@ static void flat_center_origin_near(float px, float pz) {
 }
 
 static void flat_prepare_initial_generation(void) {
-    memset(g_flat_blocks, 0, sizeof(g_flat_blocks));
-    memset(g_flat_meta, 0, sizeof(g_flat_meta));
-    memset(g_flat_levels, 0, sizeof(g_flat_levels));
-    memset(g_flat_sky_light, 0, sizeof(g_flat_sky_light));
-    memset(g_flat_block_light, 0, sizeof(g_flat_block_light));
+    FLAT_CLEAR_ARRAY(g_flat_blocks);
+    FLAT_CLEAR_ARRAY(g_flat_meta);
+    FLAT_CLEAR_ARRAY(g_flat_levels);
+    FLAT_CLEAR_ARRAY(g_flat_sky_light);
+    FLAT_CLEAR_ARRAY(g_flat_block_light);
     g_flat_light_dirty = 0;
     memset(g_flat_world_chunk_modified, 0, sizeof(g_flat_world_chunk_modified));
     memset(g_flat_world_chunk_generated, 0, sizeof(g_flat_world_chunk_generated));
@@ -4190,11 +4182,11 @@ static void flat_finish_initial_generation(void) {
 }
 
 static void flat_generate_origin_blocks(void) {
-    memset(g_flat_blocks, 0, sizeof(g_flat_blocks));
-    memset(g_flat_meta, 0, sizeof(g_flat_meta));
-    memset(g_flat_levels, 0, sizeof(g_flat_levels));
-    memset(g_flat_sky_light, 0, sizeof(g_flat_sky_light));
-    memset(g_flat_block_light, 0, sizeof(g_flat_block_light));
+    FLAT_CLEAR_ARRAY(g_flat_blocks);
+    FLAT_CLEAR_ARRAY(g_flat_meta);
+    FLAT_CLEAR_ARRAY(g_flat_levels);
+    FLAT_CLEAR_ARRAY(g_flat_sky_light);
+    FLAT_CLEAR_ARRAY(g_flat_block_light);
     g_flat_light_dirty = 0;
     memset(g_flat_world_chunk_modified, 0, sizeof(g_flat_world_chunk_modified));
     memset(g_flat_world_chunk_generated, 0, sizeof(g_flat_world_chunk_generated));
@@ -4255,11 +4247,11 @@ static void flat_generate_traceplace_area(int center_wcx, int center_wcz, int ra
     if (radius_chunks < 2) radius_chunks = 2;
     if (radius_chunks > 6) radius_chunks = 6;
 
-    memset(g_flat_blocks, 0, sizeof(g_flat_blocks));
-    memset(g_flat_meta, 0, sizeof(g_flat_meta));
-    memset(g_flat_levels, 0, sizeof(g_flat_levels));
-    memset(g_flat_sky_light, 0, sizeof(g_flat_sky_light));
-    memset(g_flat_block_light, 0, sizeof(g_flat_block_light));
+    FLAT_CLEAR_ARRAY(g_flat_blocks);
+    FLAT_CLEAR_ARRAY(g_flat_meta);
+    FLAT_CLEAR_ARRAY(g_flat_levels);
+    FLAT_CLEAR_ARRAY(g_flat_sky_light);
+    FLAT_CLEAR_ARRAY(g_flat_block_light);
     g_flat_light_dirty = 0;
     memset(g_flat_world_chunk_modified, 0, sizeof(g_flat_world_chunk_modified));
     memset(g_flat_world_chunk_generated, 0, sizeof(g_flat_world_chunk_generated));
@@ -4322,7 +4314,7 @@ static void flat_world_reset_blocks(void) {
 
     flat_generate_origin_blocks();
 
-    memset(g_flat_levels, 0, sizeof(g_flat_levels));
+    FLAT_CLEAR_ARRAY(g_flat_levels);
     memset(g_drops, 0, sizeof(g_drops));
     g_pending_drop_count = 0;
     g_view_drop=g_prev_view_drop=0;
@@ -4387,7 +4379,7 @@ static void flat_world_unload_state(void) {
     memset(g_flat_section_mesh_light_version, 0, sizeof(g_flat_section_mesh_light_version));
     memset(g_flat_section_skip_pass, 0, sizeof(g_flat_section_skip_pass));
 
-    memset(g_flat_levels, 0, sizeof(g_flat_levels));
+    FLAT_CLEAR_ARRAY(g_flat_levels);
     memset(g_drops, 0, sizeof(g_drops));
     g_pending_drop_count = 0;
     g_view_drop=g_prev_view_drop=0;
@@ -13814,24 +13806,17 @@ static void stream_queue_missing_chunks(int old_origin_x, int old_origin_z) {
 
     int base_cx = floor_div16(g_flat_world_origin_x);
     int base_cz = floor_div16(g_flat_world_origin_z);
-    stream_queue_chunk_safety(base_cx, base_cz, pcx, pcz, stream_load_radius());
+    int radius = stream_load_radius();
+    stream_queue_chunk_safety(base_cx, base_cz, pcx, pcz, radius);
 
-    /* Queue only chunks that are newly exposed by the window shift.  The old
-       version regenerated the entire 256x256 window synchronously here, which
-       is exactly the hitch seen when the chat says "Generated new terrain
-       chunks."  Ring order makes the nearest missing terrain appear first. */
-    for (int ring = 0; ring < FLAT_RENDER_CHUNKS; ring++) {
-        for (int dz = -ring; dz <= ring; dz++) {
-            for (int dx = -ring; dx <= ring; dx++) {
-                if (ring != 0 && abs(dx) != ring && abs(dz) != ring) continue;
-                int lcx = pcx + dx;
-                int lcz = pcz + dz;
-                if (lcx < 0 || lcx >= FLAT_RENDER_CHUNKS || lcz < 0 || lcz >= FLAT_RENDER_CHUNKS) continue;
-                int wcx = base_cx + lcx;
-                int wcz = base_cz + lcz;
-                if (stream_world_chunk_in_window(wcx, wcz, old_origin_x, old_origin_z)) continue;
+    /* A larger cache must not generate the full width of every new strip
+       at small view distances. The priority sort below handles ordering. */
+    for (int z = pcz - radius; z <= pcz + radius; ++z) {
+        for (int x = pcx - radius; x <= pcx + radius; ++x) {
+            if (!flat_local_chunk_valid(x, z)) continue;
+            int wcx = base_cx + x, wcz = base_cz + z;
+            if (!stream_world_chunk_in_window(wcx, wcz, old_origin_x, old_origin_z))
                 stream_queue_add_chunk(wcx, wcz);
-            }
         }
     }
     stream_reprioritize_queue();

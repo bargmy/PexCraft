@@ -1677,7 +1677,15 @@ static double g_system_info_last_time = -10.0;
 #define MAX_DROP_ENTITIES 128
 #define MAX_FALLING_BLOCK_ENTITIES PEX_NET_MAX_FALLING_BLOCKS
 #else
+/* A 32-chunk radius needs 65 columns plus neighbor and slide margins.
+   On 64-bit Linux reserve the address space and fault pages in on demand. */
+#if defined(PEX_PLATFORM_LINUX_SDL2) && defined(__linux__) && defined(__LP64__) && !defined(PEX_PLATFORM_WASM)
+#include <sys/mman.h>
+#define PEX_WIDE_TERRAIN 1
+#define FLAT_WORLD_SIZE (70 * 16)
+#else
 #define FLAT_WORLD_SIZE 576
+#endif
 #define FLAT_WORLD_Y_MIN 0
 #define FLAT_WORLD_Y_MAX 255
 #define MAX_DROP_ENTITIES 256
@@ -2338,6 +2346,28 @@ static unsigned char g_flat_levels[FLAT_WORLD_HEIGHT][FLAT_WORLD_SIZE][FLAT_WORL
    bit packing. */
 static unsigned char g_flat_sky_light[FLAT_WORLD_HEIGHT][FLAT_WORLD_SIZE][FLAT_WORLD_SIZE];
 static unsigned char g_flat_block_light[FLAT_WORLD_HEIGHT][FLAT_WORLD_SIZE][FLAT_WORLD_SIZE];
+
+static void flat_clear_voxels(unsigned char *data, size_t bytes) {
+#if defined(PEX_WIDE_TERRAIN) && defined(MADV_DONTNEED)
+    /* Only discard complete anonymous BSS pages belonging to this array.
+       The first/last page may also hold unrelated globals. */
+    long page = sysconf(_SC_PAGESIZE);
+    if (page > 0) {
+        size_t lead = (page - (uintptr_t)data % page) % page;
+        if (lead < bytes) {
+            size_t span = (bytes - lead) / page * page;
+            if (span && madvise(data + lead, span, MADV_DONTNEED) == 0) {
+                memset(data, 0, lead);
+                memset(data + lead + span, 0, bytes - lead - span);
+                return;
+            }
+        }
+    }
+#endif
+    memset(data, 0, bytes);
+}
+#define FLAT_CLEAR_ARRAY(a) flat_clear_voxels((unsigned char *)(a), sizeof(a))
+
 /* Worker-side mesh building uses a tiny thread-local section snapshot so the
    mesh worker never reads the live world arrays while the game thread mutates
    them.  When these pointers are NULL, flat_get_block/meta read normal globals. */
@@ -3475,7 +3505,6 @@ static void save_modified_flat_chunks(void);
 static int save_modified_flat_chunks_sync(void);
 static void request_chunk_save_async(void);
 static void flat_load_chunk_delta(int cx, int cz);
-static void flat_mark_all_chunks_modified(void);
 static void async_section_mesh_request_stop(void);
 static void async_section_mesh_shutdown(void);
 static void flat_world_render_resources_release_begin(void);

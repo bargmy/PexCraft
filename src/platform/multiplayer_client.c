@@ -637,10 +637,10 @@ static int pex_mcpe_begin_bedrock_protocol_81_join(const char *host, int port, i
     g_mp_connect_start_time = now_seconds();
     g_mp_connect_progress = 8;
     g_mp_bedrock_session_active = 1;
-    memset(g_flat_blocks, 0, sizeof(g_flat_blocks));
-    memset(g_flat_meta, 0, sizeof(g_flat_meta));
-    memset(g_flat_levels, 0, sizeof(g_flat_levels));
-    memset(g_flat_block_light, 0, sizeof(g_flat_block_light));
+    FLAT_CLEAR_ARRAY(g_flat_blocks);
+    FLAT_CLEAR_ARRAY(g_flat_meta);
+    FLAT_CLEAR_ARRAY(g_flat_levels);
+    FLAT_CLEAR_ARRAY(g_flat_block_light);
     memset(g_flat_world_chunk_generated, 0, sizeof(g_flat_world_chunk_generated));
 
     PexMcpeMotdInfo mi;
@@ -1524,9 +1524,9 @@ static DWORD WINAPI pex_net_connect_worker(LPVOID unused) {
     /* This used to happen when PEX_S2C_WELCOME was handled on the render
        thread.  Clearing the large block/meta/level arrays here makes the
        "Logging in" screen keep repainting while the async connect runs. */
-    memset(g_flat_blocks, 0, sizeof(g_flat_blocks));
-    memset(g_flat_meta, 0, sizeof(g_flat_meta));
-    memset(g_flat_levels, 0, sizeof(g_flat_levels));
+    FLAT_CLEAR_ARRAY(g_flat_blocks);
+    FLAT_CLEAR_ARRAY(g_flat_meta);
+    FLAT_CLEAR_ARRAY(g_flat_levels);
 
     struct addrinfo hints;
     struct addrinfo *result = NULL;
@@ -3441,11 +3441,11 @@ static int pex_net_connect_to_server(const char *server) {
             g_mp_connect_start_time = now_seconds();
             g_mp_connect_progress = 8;
             snprintf(g_mp_server_name, sizeof(g_mp_server_name), "%s:%d", host, java_port);
-            memset(g_flat_blocks, 0, sizeof(g_flat_blocks));
-            memset(g_flat_meta, 0, sizeof(g_flat_meta));
-            memset(g_flat_levels, 0, sizeof(g_flat_levels));
-            memset(g_flat_block_light, 0, sizeof(g_flat_block_light));
-            memset(g_flat_sky_light, 0, sizeof(g_flat_sky_light));
+            FLAT_CLEAR_ARRAY(g_flat_blocks);
+            FLAT_CLEAR_ARRAY(g_flat_meta);
+            FLAT_CLEAR_ARRAY(g_flat_levels);
+            FLAT_CLEAR_ARRAY(g_flat_block_light);
+            FLAT_CLEAR_ARRAY(g_flat_sky_light);
             memset(g_flat_world_chunk_generated, 0, sizeof(g_flat_world_chunk_generated));
             flat_center_origin_near(0.0f, 0.0f);
             if (!pex_java47_begin_join(host, java_port, g_multiplayer_username[0] ? g_multiplayer_username : "Player")) {

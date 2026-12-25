@@ -1603,7 +1603,11 @@ static int load_current_world_state(void) {
        performance hotfix does not wipe inventories/chests just because the
        in-memory cache size changed. */
     if (!ok_magic || h != FLAT_WORLD_HEIGHT || y_min != FLAT_WORLD_Y_MIN ||
-        (w != FLAT_WORLD_SIZE && version < 12)) {
+        (w != FLAT_WORLD_SIZE && version < 12
+#ifdef PEX_WIDE_TERRAIN
+         && w != 576
+#endif
+        )) {
         fclose(f);
         return 0;
     }
@@ -1743,17 +1747,33 @@ static int load_current_world_state(void) {
     }
 
     if (version < 12) {
-        if (fread(g_flat_blocks, sizeof(g_flat_blocks), 1, f) != 1) {
-            fclose(f);
-            return 0;
-        }
-        /* Old saves contain a full active-window block dump.  Mark every chunk so
-           the next save converts the bloated file into delta chunks. */
-        flat_mark_all_chunks_modified();
+        if (version < 11) g_flat_world_origin_x = g_flat_world_origin_z = -w / 2;
         int base_cx = pex_save_floor_div16(g_flat_world_origin_x);
         int base_cz = pex_save_floor_div16(g_flat_world_origin_z);
-        for (int lcz = 0; lcz < FLAT_RENDER_CHUNKS; lcz++)
-            for (int lcx = 0; lcx < FLAT_RENDER_CHUNKS; lcx++) {
+        if (w == FLAT_WORLD_SIZE) {
+            if (fread(g_flat_blocks, sizeof(g_flat_blocks), 1, f) != 1) {
+                fclose(f);
+                return 0;
+            }
+        } else {
+            /* Older desktop dumps stored physical ring rows. Map the same
+               absolute blocks into the wider ring without inventing chunks. */
+            unsigned char row[FLAT_WORLD_SIZE];
+            for (int y = 0; y < h; ++y) for (int z = 0; z < w; ++z) {
+                if (fread(row, 1, w, f) != (size_t)w) { fclose(f); return 0; }
+                int wz = g_flat_world_origin_z + (z - g_flat_world_origin_z % w + w) % w;
+                int pz = flat_storage_z_world(wz);
+                for (int x = 0; x < w; ++x) {
+                    int wx = g_flat_world_origin_x + (x - g_flat_world_origin_x % w + w) % w;
+                    g_flat_blocks[y][pz][flat_storage_x_world(wx)] = row[x];
+                }
+            }
+        }
+        memset(g_flat_world_chunk_generated, 0, sizeof(g_flat_world_chunk_generated));
+        memset(g_flat_world_chunk_modified, 0, sizeof(g_flat_world_chunk_modified));
+        for (int lcz = 0; lcz < w / FLAT_RENDER_CHUNK; lcz++)
+            for (int lcx = 0; lcx < w / FLAT_RENDER_CHUNK; lcx++) {
+                g_flat_world_chunk_modified[lcz][lcx] = 1;
                 g_flat_world_chunk_generated[lcz][lcx] = 1;
                 g_flat_chunk_world_cx[lcz][lcx] = base_cx + lcx;
                 g_flat_chunk_world_cz[lcz][lcx] = base_cz + lcz;
@@ -1808,7 +1828,6 @@ static int load_current_world_state(void) {
         flat_generate_origin_blocks();
         g_last_load_state_had_terrain=1;
     }
-    if (version < 11) { g_flat_world_origin_x = -(FLAT_WORLD_SIZE / 2); g_flat_world_origin_z = -(FLAT_WORLD_SIZE / 2); }
     if (g_selected_hotbar_slot < 0 || g_selected_hotbar_slot > 8) g_selected_hotbar_slot = 0;
     if (g_player_health <= 0) g_player_dead = 1;
     if (g_player_dead) g_player_fire_ticks = 0;
@@ -2340,6 +2359,9 @@ static void worldgen_tick(void) {
             return;
         }
 
+        /* Saved cache origins can be off-center after travel or a change
+           of window size. The seed and deltas use absolute coordinates. */
+        if (g_worldgen.loaded_state) flat_center_origin_near(g_player_x, g_player_z);
         flat_prepare_initial_generation();
         flat_begin_initial_generation();
         g_worldgen.terrain_total = flat_initial_generation_total();

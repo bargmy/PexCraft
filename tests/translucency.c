@@ -115,6 +115,31 @@ static void test_mesh_snapshot(void) {
     g_async_mesh_d = ASYNC_SECTION_MESH_D;
     assert(flat_get_block(2,80,3) == BLOCK_RED_ROSE);
     assert(flat_pack_sky_block_light(2,80,3,0) == 0);
+    /* A submerged section has water but no visible faces. If the empty
+       pass requests a mesh forever it starves everything farther away. */
+    unsigned char *old_rgba = tex_terrain.rgba;
+    tex_terrain.rgba = calloc(256*256, 4);
+    assert(tex_terrain.rgba);
+    memset(j.blocks, BLOCK_STILL_WATER, sizeof(j.blocks));
+    for (int surface = 0; surface <= 1; ++surface) {
+        if (surface) memset(j.blocks + (ASYNC_SECTION_MESH_H - ASYNC_MESH_BORDER) *
+                            ASYNC_SECTION_MESH_D * ASYNC_SECTION_MESH_W, 0,
+                            ASYNC_MESH_BORDER * ASYNC_SECTION_MESH_D * ASYNC_SECTION_MESH_W);
+        FlatDirectMeshBuilder solid = {0}, water = {0};
+        int skip0 = -1, skip1 = -1;
+        g_flat_direct_capture_only = 1;
+        g_flat_direct_capture_out0 = &solid;
+        g_flat_direct_capture_out1 = &water;
+        g_flat_direct_capture_skip0 = &skip0;
+        g_flat_direct_capture_skip1 = &skip1;
+        rebuild_flat_section_mesh(j.sy, j.cx, j.cz);
+        assert(g_flat_direct_capture_success && skip0 && skip1 == !surface);
+        assert((water.icount > 0) == surface);
+        flat_direct_free_builder(&solid);
+        flat_direct_free_builder(&water);
+    }
+    free(tex_terrain.rgba);
+    tex_terrain.rgba = old_rgba;
     async_section_mesh_clear_tls();
     flat_set_block_raw(2,80,3,0);
     puts("Wrapped mesh snapshot checks passed");
@@ -295,6 +320,18 @@ static void test_placement_pixels(void) {
         flat_direct_end();
         if (id == BLOCK_GLASS || id == BLOCK_TRAPDOOR) mesh.glass_icount = mesh.icount;
         assert(flat_gl_cpu_mesh_install(4,cz,cx,0,&mesh,0,1,g_flat_world_origin_x,g_flat_world_origin_z));
+        FlatGLCpuMesh *installed = flat_local_mesh(4,cz,cx,0);
+        if (flat_gl_vbo_supported()) {
+            assert(installed->vbo_uploaded && !installed->lit_v && !installed->vbo_shader_mode);
+            GLint bytes = 0;
+            g_flat_glBindBuffer(GL_ARRAY_BUFFER, installed->vbo);
+            PFNGLGETBUFFERPARAMETERIVPROC get_size =
+                (PFNGLGETBUFFERPARAMETERIVPROC)SDL_GL_GetProcAddress("glGetBufferParameteriv");
+            assert(get_size);
+            get_size(GL_ARRAY_BUFFER, GL_BUFFER_SIZE, &bytes);
+            assert(bytes == installed->vcount * sizeof(FlatLitVertex));
+            g_flat_glBindBuffer(GL_ARRAY_BUFFER, 0);
+        }
         g_flat_section_valid[4][cz][cx] = 1;
         g_flat_section_dirty[4][cz][cx] = g_flat_section_skip_pass[4][cz][cx][0] = 0;
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);

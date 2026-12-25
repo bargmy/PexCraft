@@ -2128,11 +2128,11 @@ static void j47_clear_remote_entities(void) {
 }
 
 static void j47_reset_world_for_respawn_ex(int preserve_position) {
-    memset(g_flat_blocks, 0, sizeof(g_flat_blocks));
-    memset(g_flat_meta, 0, sizeof(g_flat_meta));
-    memset(g_flat_levels, 0, sizeof(g_flat_levels));
-    memset(g_flat_block_light, 0, sizeof(g_flat_block_light));
-    memset(g_flat_sky_light, 0, sizeof(g_flat_sky_light));
+    FLAT_CLEAR_ARRAY(g_flat_blocks);
+    FLAT_CLEAR_ARRAY(g_flat_meta);
+    FLAT_CLEAR_ARRAY(g_flat_levels);
+    FLAT_CLEAR_ARRAY(g_flat_block_light);
+    FLAT_CLEAR_ARRAY(g_flat_sky_light);
     memset(g_flat_world_chunk_generated, 0, sizeof(g_flat_world_chunk_generated));
     memset(g_flat_world_chunk_valid, 0, sizeof(g_flat_world_chunk_valid));
     memset(g_flat_chunk_light_ready, 0, sizeof(g_flat_chunk_light_ready));

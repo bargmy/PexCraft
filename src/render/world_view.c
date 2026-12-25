@@ -634,19 +634,7 @@ static void draw_chat_lines(int force_visible) {
 
 
 static int generated_render_radius(void) {
-    int chunks = g_opts.render_distance;
-    if (chunks < 2) chunks = 2;
-    /* The active world window must contain player +/- render radius plus a small
-       safety ring for chunk/section edge rebuilds.  Values above this cap would
-       only show outside the generated in-memory terrain window. */
-#if defined(PEX_PLATFORM_ANDROID) || defined(PEX_PLATFORM_ANDROID_TV)
-    int max_chunks = (FLAT_RENDER_CHUNKS / 2) - 3;
-#else
-    int max_chunks = (FLAT_RENDER_CHUNKS / 2) - 2;
-#endif
-    if (max_chunks < 2) max_chunks = 2;
-    if (chunks > max_chunks) chunks = max_chunks;
-    return chunks;
+    return stream_render_radius();
 }
 
 static float current_render_distance_blocks(void) {
@@ -1663,6 +1651,14 @@ static int flat_gl_vbo_supported(void) {
     }
     return g_flat_gl_vbo_available;
 }
+/* Fixed-function GL reads just this prefix of PexVertex. Keep one
+   render-thread staging buffer instead of a lit copy per resident mesh. */
+typedef struct FlatLitVertex {
+    float x, y, z, u, v;
+    uint32_t color;
+} FlatLitVertex;
+static FlatLitVertex *g_flat_lit_upload;
+static size_t g_flat_lit_capacity;
 static int flat_gl_cpu_mesh_upload_vbo(FlatGLCpuMesh *m);
 #endif
 
@@ -2419,6 +2415,9 @@ static void flat_retire_mesh(FlatGLCpuMesh *m) {
 
 static void flat_cpu_mesh_free_all(void) {
 #if defined(PEX_PLATFORM_LINUX_SDL2)
+    free(g_flat_lit_upload);
+    g_flat_lit_upload = NULL;
+    g_flat_lit_capacity = 0;
     while (g_flat_retired_count) flat_drain_retired_meshes(512);
 #endif
     for (int sy = 0; sy < FLAT_RENDER_SECTIONS_Y; ++sy) {
@@ -2588,6 +2587,10 @@ static void flat_gl_cpu_mesh_check_origin(void) {
         for (int cz = 0; cz < FLAT_RENDER_CHUNKS; ++cz) {
             for (int cx = 0; cx < FLAT_RENDER_CHUNKS; ++cx) {
                 if (!flat_direct_backend()) {
+                    if (!flat_section_has_blocks(cx, cz, sy)) {
+                        flat_mark_generated_section(cx, cz, sy);
+                        continue;
+                    }
                     g_flat_section_valid[sy][cz][cx] = 0;
                     g_flat_section_dirty[sy][cz][cx] = 1;
                     flat_note_section_mesh_changed(sy, cz, cx);
@@ -2870,7 +2873,7 @@ static int flat_gl_cpu_mesh_upload_vbo(FlatGLCpuMesh *m) {
     int shader_mode = pex_shaders_use_original_vertex_colors();
     unsigned int wanted_light_version = shader_mode ? 0u : flat_current_lightmap_version();
     int needs_vertex_upload = !m->vbo_uploaded || m->vbo_lightmap_version != wanted_light_version || m->vbo_shader_mode != shader_mode;
-    if (needs_vertex_upload && m->vbo_uploaded && g_flat_gl_light_upload_budget <= 0) {
+    if (needs_vertex_upload && m->vbo_uploaded && m->vbo_shader_mode == shader_mode && g_flat_gl_light_upload_budget <= 0) {
         /* Keep drawing the previous daylight colors until this mesh reaches the
            bounded refresh queue. Updating hundreds of VBOs in one frame caused
            periodic day/night hitches. */
@@ -2880,12 +2883,26 @@ static int flat_gl_cpu_mesh_upload_vbo(FlatGLCpuMesh *m) {
     if (!m->ibo) g_flat_glGenBuffers(1, &m->ibo);
     if (!m->vbo || !m->ibo) return 0;
     if (needs_vertex_upload) {
-        if (!shader_mode) flat_gl_cpu_mesh_refresh_lightmap(m);
-        const PexVertex *draw_v = shader_mode ? m->v : (m->lit_v ? m->lit_v : m->v);
-        unsigned int light_version = shader_mode ? 0u : (m->lit_v ? m->lit_lightmap_version : 0u);
+        const void *vertices = m->v;
+        size_t stride = sizeof(PexVertex);
+        if (!shader_mode) {
+            stride = sizeof(FlatLitVertex);
+            if (m->vcount > g_flat_lit_capacity) {
+                FlatLitVertex *next = (FlatLitVertex *)realloc(g_flat_lit_upload, m->vcount * stride);
+                if (!next) return 0;
+                g_flat_lit_upload = next;
+                g_flat_lit_capacity = m->vcount;
+            }
+            for (uint32_t i = 0; i < m->vcount; ++i) {
+                const PexVertex *v = m->v + i;
+                g_flat_lit_upload[i] = (FlatLitVertex){v->x, v->y, v->z, v->u, v->v,
+                    flat_apply_lightmap_to_color(v->color, v->light)};
+            }
+            vertices = g_flat_lit_upload;
+        }
         g_flat_glBindBuffer(GL_ARRAY_BUFFER, m->vbo);
-        g_flat_glBufferData(GL_ARRAY_BUFFER, (PexGLsizeiptr)((size_t)m->vcount * sizeof(PexVertex)), draw_v, GL_STATIC_DRAW);
-        m->vbo_lightmap_version = light_version;
+        g_flat_glBufferData(GL_ARRAY_BUFFER, (PexGLsizeiptr)(m->vcount * stride), vertices, GL_STATIC_DRAW);
+        m->vbo_lightmap_version = wanted_light_version;
         m->vbo_shader_mode = shader_mode;
         m->vbo_uploaded = 1;
         if (g_flat_gl_light_upload_budget > 0) g_flat_gl_light_upload_budget--;
@@ -3004,9 +3021,10 @@ static void flat_gl_draw_cpu_mesh(FlatGLCpuMesh *m) {
     if (flat_gl_cpu_mesh_upload_vbo(m)) {
         g_flat_glBindBuffer(GL_ARRAY_BUFFER, m->vbo);
         g_flat_glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m->ibo);
-        glVertexPointer(3, GL_FLOAT, sizeof(PexVertex), (const GLvoid*)offsetof(PexVertex, x));
-        glTexCoordPointer(2, GL_FLOAT, sizeof(PexVertex), (const GLvoid*)offsetof(PexVertex, u));
-        glColorPointer(4, GL_UNSIGNED_BYTE, sizeof(PexVertex), (const GLvoid*)offsetof(PexVertex, color));
+        GLsizei stride = m->vbo_shader_mode ? sizeof(PexVertex) : sizeof(FlatLitVertex);
+        glVertexPointer(3, GL_FLOAT, stride, (const GLvoid*)offsetof(PexVertex, x));
+        glTexCoordPointer(2, GL_FLOAT, stride, (const GLvoid*)offsetof(PexVertex, u));
+        glColorPointer(4, GL_UNSIGNED_BYTE, stride, (const GLvoid*)offsetof(PexVertex, color));
         pex_shaders_terrain_array_pointers(NULL, 1);
         flat_draw_index_ranges(m, NULL);
         pex_shaders_terrain_arrays_end();
@@ -8181,6 +8199,11 @@ static void rebuild_flat_section_mesh(int sy, int cx, int cz) {
         return;
     }
 
+    /* A block in a pass does not imply any visible faces. In particular,
+       fully submerged sections may emit no water geometry. An empty pass
+       must be marked complete or it consumes the rebuild budget forever. */
+    has0 = mb0.vcount && mb0.icount;
+    has1 = mb1.vcount && mb1.icount;
     if (g_flat_direct_capture_only) {
         if (g_flat_direct_capture_out0) *g_flat_direct_capture_out0 = mb0;
         if (g_flat_direct_capture_out1) *g_flat_direct_capture_out1 = mb1;
@@ -8760,6 +8783,22 @@ static DWORD WINAPI async_section_mesh_worker_proc(LPVOID unused) {
             r.visibility_mask = flat_compute_snapshot_visibility(job.blocks);
             r.skip0 = skip0;
             r.skip1 = skip1;
+#if defined(PEX_PLATFORM_LINUX_SDL2)
+            /* Builders grow geometrically. A small cave or shoreline can
+               leave most of the initial allocation unused for the whole session. */
+            for (int pass = 0; pass < 2; ++pass) {
+                FlatDirectMeshBuilder *b = pass ? &mb1 : &mb0;
+                if (!b->vcount || !b->icount) continue;
+                if (b->vcap > b->vcount) {
+                    PexVertex *v = (PexVertex *)realloc(b->v, b->vcount * sizeof(*v));
+                    if (v) { b->v = v; b->vcap = b->vcount; }
+                }
+                if (b->icap > b->icount) {
+                    uint32_t *indices = (uint32_t *)realloc(b->i, b->icount * sizeof(*indices));
+                    if (indices) { b->i = indices; b->icap = b->icount; }
+                }
+            }
+#endif
             r.mb0 = mb0;
             r.mb1 = mb1;
             memset(&mb0, 0, sizeof(mb0));
@@ -9405,7 +9444,7 @@ static int build_flat_visible_sections(const FlatFrustum *fr, FlatRenderSectionR
 
     if (g_flat_world_chunk_generated[pcz][pcx] && flat_chunk_light_ready(pcx, pcz)) {
         queue[qtail++] = (FlatVisibilityQueueNode){ (short)pcx, (short)pcz, (short)psy, (signed char)FLAT_VIS_START };
-        visited[psy][pcz][pcx] = (unsigned char)(1u << FLAT_VIS_START);
+        visited[psy][pcz][pcx] = 0xff; /* Start can already exit on every face. */
     }
 
     static const int dx[6] = { -1, 1, 0, 0, 0, 0 };
@@ -9419,7 +9458,7 @@ static int build_flat_visible_sections(const FlatFrustum *fr, FlatRenderSectionR
         if (cx < 0 || cx >= FLAT_RENDER_CHUNKS || cz < 0 || cz >= FLAT_RENDER_CHUNKS || sy < 0 || sy >= FLAT_RENDER_SECTIONS_Y) continue;
         if (abs(cx - pcx) > radius || abs(cz - pcz) > radius) continue;
         if (!g_flat_world_chunk_generated[cz][cx] || !flat_chunk_light_ready(cx, cz)) continue;
-        if (!flat_section_aabb_visible(fr, cx, cz, sy) && !(cx == pcx && cz == pcz && sy == psy)) continue;
+        /* Neighbors passed the frustum test before enqueue. */
 
         if (!emitted[sy][cz][cx]) {
             emitted[sy][cz][cx] = 1;
@@ -9433,7 +9472,7 @@ static int build_flat_visible_sections(const FlatFrustum *fr, FlatRenderSectionR
                 float mz = (float)(g_flat_world_origin_z + cz * 16 + 8) - pz;
                 out[count].cx = cx; out[count].cz = cz; out[count].sy = sy;
                 out[count].dist2 = mx*mx + my*my + mz*mz;
-                list_hash ^= (unsigned int)(cx + cz * 37 + sy * 1369);
+                list_hash ^= (unsigned int)(cx + FLAT_RENDER_CHUNKS * (cz + sy * FLAT_RENDER_CHUNKS));
                 list_hash *= 16777619u;
                 count++;
             }
@@ -9447,12 +9486,18 @@ static int build_flat_visible_sections(const FlatFrustum *fr, FlatRenderSectionR
             int nsy = sy + dy[exit_face];
             if (ncx < 0 || ncx >= FLAT_RENDER_CHUNKS || ncz < 0 || ncz >= FLAT_RENDER_CHUNKS || nsy < 0 || nsy >= FLAT_RENDER_SECTIONS_Y) continue;
             if (abs(ncx - pcx) > radius || abs(ncz - pcz) > radius) continue;
-            if (!g_flat_world_chunk_generated[ncz][ncx] || !flat_chunk_light_ready(ncx, ncz)) continue;
             int entry = flat_visibility_opposite(exit_face);
             unsigned char bit = (unsigned char)(1u << entry);
             if (visited[nsy][ncz][ncx] & bit) continue;
-            if (!flat_section_aabb_visible(fr, ncx, ncz, nsy)) continue;
-            visited[nsy][ncz][ncx] |= bit;
+            if (!flat_chunk_light_ready(ncx, ncz) || !flat_section_aabb_visible(fr, ncx, ncz, nsy)) {
+                visited[nsy][ncz][ncx] = 0xff;
+                continue;
+            }
+            /* Fully open sections have the same exits from every face.
+               Traverse them once, retaining per-entry visits for caves. */
+            if (flat_section_visibility_mask(ncx, ncz, nsy) == FLAT_VIS_ALL)
+                visited[nsy][ncz][ncx] = 0xff;
+            else visited[nsy][ncz][ncx] |= bit;
             if (qtail < (int)ARRAY_COUNT(queue)) {
                 queue[qtail++] = (FlatVisibilityQueueNode){ (short)ncx, (short)ncz, (short)nsy, (signed char)entry };
             }
@@ -9654,6 +9699,18 @@ static void rebuild_visible_flat_sections(const FlatRenderSectionRef *refs, int 
     drain_edit_priority_meshes(streaming, recent_edit);
     flat_self_heal_visible_sections(refs, count);
     int sf_updates = stivufine_chunk_updates();
+    int first_mesh = 0;
+#if defined(PEX_PLATFORM_LINUX_SDL2)
+    /* New sections have nothing to draw. Feed idle workers from the
+       visible backlog under the existing frame deadline. Keep the normal
+       chunk-update setting for edits to already displayed terrain. */
+    if (async_mesh && !recent_edit) {
+        for (int i = 0; i < count; ++i) {
+            const FlatRenderSectionRef *r = refs + i;
+            if (!g_flat_section_valid[r->sy][r->cz][r->cx]) { first_mesh = 1; break; }
+        }
+    }
+#endif
     LONG light_boost = InterlockedCompareExchange(&g_flat_light_mesh_boost_frames, 0, 0);
     int lighting_repaint = flat_lighting_pending_dirty() || light_boost > 0;
     if (light_boost > 0) {
@@ -9695,10 +9752,12 @@ static void rebuild_visible_flat_sections(const FlatRenderSectionRef *refs, int 
         int install_budget = recent_edit ? 8 : ((streaming || lighting_repaint) ? 4 : 2);
         if (!recent_edit && g_prof_mesh_results_last > 12) install_budget = (streaming || lighting_repaint) ? 8 : 4;
 #endif
+        if (first_mesh && install_budget < 12) install_budget = 12;
         async_section_mesh_install_ready(install_budget);
     }
 #endif
 
+    if (first_mesh && rebuilds_left < 12) rebuilds_left = 12;
     for (int i = 0; i < count && rebuilds_left > 0; i++) {
         if (now_seconds() > deadline) break;
         int cx = refs[i].cx, cz = refs[i].cz, sy = refs[i].sy;
@@ -9737,8 +9796,13 @@ static void rebuild_visible_flat_sections(const FlatRenderSectionRef *refs, int 
         if (needs) {
             int near_player_edit = recent_edit && (refs[i].dist2 < (48.0f * 48.0f));
             if (async_mesh) {
-                if (near_player_edit) (void)async_mesh_submit_priority(sy, cx, cz);
-                else (void)async_section_mesh_submit(sy, cx, cz);
+                /* A matching job already in flight costs no new submission. */
+                if (g_flat_section_mesh_building[sy][cz][cx] &&
+                    g_flat_section_building_mesh_version[sy][cz][cx] == g_flat_section_mesh_version[sy][cz][cx] &&
+                    g_flat_section_building_light_version[sy][cz][cx] == g_flat_chunk_light_version[cz][cx]) continue;
+                int submitted = near_player_edit ? async_mesh_submit_priority(sy, cx, cz)
+                                                 : async_section_mesh_submit(sy, cx, cz);
+                if (submitted != 1) break;
             } else {
                 /* Only legacy/non-threaded platforms use this fallback.  Desktop
                    OpenGL/D3D use the worker-pool path above. */

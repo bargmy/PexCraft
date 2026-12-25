@@ -294,6 +294,8 @@ int main(void) {
     FILE *legacy=fopen("legacy/level.dat","wb");
     int old_version=38;
     memcpy(data+8,&old_version,sizeof(int));
+    int old_width = 576;
+    memcpy(data+12,&old_width,sizeof(int));
     assert(legacy && fwrite(data,1,env-data,legacy)==(size_t)(env-data) && !fclose(legacy));
     strcpy(g_loaded_world_dir,"legacy");
     g_load_state_skip_terrain_rebuild=1;

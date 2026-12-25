@@ -2823,6 +2823,30 @@ static void test_sleep_and_portals(void) {
     g_dimension_loading=0;
     queue_initial_terrain();
     assert(g_stream_gen_queue_count==33*33);
+#ifdef PEX_WIDE_TERRAIN
+    stream_generation_queue_clear();
+    g_opts.render_distance = 32;
+    assert(stream_render_radius() == 32 && generated_render_radius() == 32);
+    assert(stream_load_radius() == 33 && current_render_distance_blocks() == 512);
+    queue_initial_terrain();
+    assert(g_stream_gen_queue_count == 65*65);
+    unsigned char seen[65][65] = {{0}};
+    for (int i = 0; i < g_stream_gen_queue_count; ++i) {
+        int x = g_stream_gen_queue_cx[i] + 26 + 32, z = g_stream_gen_queue_cz[i] - 150 + 32;
+        assert(x >= 0 && x < 65 && z >= 0 && z < 65 && !seen[z][x]);
+        seen[z][x] = 1;
+    }
+    stream_generation_queue_clear();
+    g_opts.render_distance = 8;
+    stream_queue_missing_chunks(g_flat_world_origin_x-16, g_flat_world_origin_z);
+    for (int i = 0; i < g_stream_gen_queue_count; ++i) {
+        assert(abs(g_stream_gen_queue_cx[i]+26) <= stream_load_radius());
+        assert(abs(g_stream_gen_queue_cz[i]-150) <= stream_load_radius());
+    }
+    stream_generation_queue_clear();
+    g_opts.render_distance = 16;
+    queue_initial_terrain();
+#endif
     /* Complete the pending fallback from the missing bed in a disposable world. */
     g_dimension_loading=TRAVEL_RESPAWN;
     assert(g_worldgen.phase==-1);
