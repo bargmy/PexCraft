@@ -177,11 +177,11 @@ static void pex_stats_username(char *out, size_t cap, const char *src) {
 }
 
 static void pex_stats_path(char *out, size_t cap, const char *suffix) {
-    char dir[MAX_PATHBUF], user[48], file[96];
+    char dir[MAX_PATHBUF], file[96];
     path_join(dir, sizeof(dir), g_mc_dir, "stats");
     ensure_dir(dir);
-    pex_stats_username(user, sizeof(user), g_opts.username);
-    snprintf(file, sizeof(file), "stats_%s.dat%s", user, suffix ? suffix : "");
+    /* Options may already name the next player when we flush this profile. */
+    snprintf(file, sizeof(file), "stats_%s.dat%s", g_pex_stats_loaded_user, suffix ? suffix : "");
     path_join(out, cap, dir, file);
 }
 
@@ -221,11 +221,14 @@ static void pex_stats_load_file(const char *path) {
 
 static void pex_stats_flush(void);
 
-static void pex_stats_ensure_loaded(void) {
+static int pex_stats_ensure_loaded(void) {
     char user[32], path[MAX_PATHBUF], old[MAX_PATHBUF];
     pex_stats_username(user, sizeof(user), g_opts.username);
-    if (g_pex_stats_loaded && !strcmp(user, g_pex_stats_loaded_user)) return;
-    if (g_pex_stats_loaded && g_pex_stats_dirty) pex_stats_flush();
+    if (g_pex_stats_loaded && !strcmp(user, g_pex_stats_loaded_user)) return 1;
+    if (g_pex_stats_loaded && g_pex_stats_dirty) {
+        pex_stats_flush();
+        if (g_pex_stats_dirty) return 0;
+    }
     pex_stats_reset_memory();
     snprintf(g_pex_stats_loaded_user, sizeof(g_pex_stats_loaded_user), "%s", user);
     pex_stats_path(path, sizeof(path), "");
@@ -235,6 +238,7 @@ static void pex_stats_ensure_loaded(void) {
         pex_stats_load_file(old);
     }
     g_pex_stats_loaded = 1;
+    return 1;
 }
 
 static void pex_stats_write_nonzero(FILE *f, char kind, const long long *values, int count) {
@@ -259,10 +263,14 @@ static void pex_stats_flush(void) {
     pex_stats_write_nonzero(f, 'P', g_pex_profile_stats.picked, PEX_STAT_OBJECT_MAX);
     for (int i = 0; i < PEX_ACHIEVEMENT_COUNT; ++i)
         if (g_pex_profile_stats.achievements[i]) fprintf(f, "A %d 1\n", i);
-    if (fclose(f) != 0) return;
-    remove(old);
-    rename(path, old);
+    int failed = ferror(f);
+    if (fclose(f) != 0 || failed) return;
+    if (file_exists(path)) {
+        remove(old);
+        if (rename(path, old) != 0) return;
+    }
     if (rename(tmp, path) == 0) g_pex_stats_dirty = 0;
+    else if (file_exists(old)) rename(old, path);
 }
 
 static void pex_stats_mark_dirty(void) {
@@ -272,7 +280,7 @@ static void pex_stats_mark_dirty(void) {
 
 static void pex_stats_add_general(PexGeneralStat stat, long long amount) {
     if (stat < 0 || stat >= PEX_GENERAL_STAT_COUNT || amount == 0) return;
-    pex_stats_ensure_loaded();
+    if (!pex_stats_ensure_loaded()) return;
     g_pex_profile_stats.general[stat] += amount;
     if (g_pex_profile_stats.general[stat] < 0) g_pex_profile_stats.general[stat] = 0;
     pex_stats_mark_dirty();
@@ -280,7 +288,7 @@ static void pex_stats_add_general(PexGeneralStat stat, long long amount) {
 
 static void pex_stats_add_object(long long *array, int id, long long amount) {
     if (!pex_stats_valid_object_id(id) || amount == 0) return;
-    pex_stats_ensure_loaded();
+    if (!pex_stats_ensure_loaded()) return;
     array[id] += amount;
     if (array[id] < 0) array[id] = 0;
     pex_stats_mark_dirty();
@@ -293,7 +301,7 @@ static void pex_stats_add_broken(int id, int amount) { pex_stats_add_object(g_pe
 static void pex_stats_add_picked(int id, int amount) { pex_stats_add_object(g_pex_profile_stats.picked, id, amount); }
 
 static int pex_achievement_unlocked(int id) {
-    pex_stats_ensure_loaded();
+    if (!pex_stats_ensure_loaded()) return 0;
     return id >= 0 && id < PEX_ACHIEVEMENT_COUNT && g_pex_profile_stats.achievements[id] != 0;
 }
 
@@ -312,7 +320,7 @@ static void pex_achievement_queue_toast(int id) {
 }
 
 static int pex_achievement_unlock(int id) {
-    pex_stats_ensure_loaded();
+    if (!pex_stats_ensure_loaded()) return 0;
     if (id < 0 || id >= PEX_ACHIEVEMENT_COUNT) return 0;
     if (g_pex_profile_stats.achievements[id] || !pex_achievement_can_unlock(id)) return 0;
     g_pex_profile_stats.achievements[id] = 1;
@@ -371,7 +379,7 @@ static void pex_achievement_on_item_picked(int id, int amount) {
 static void pex_achievement_on_potion_taken(void) { (void)pex_achievement_unlock(PEX_ACH_POTION); }
 static void pex_achievement_on_portal(void) { (void)pex_achievement_unlock(PEX_ACH_PORTAL); }
 static void pex_achievement_on_end_enter(void) { (void)pex_achievement_unlock(PEX_ACH_THE_END); }
-static void pex_achievement_on_dragon_killed(void) { (void)pex_achievement_unlock(PEX_ACH_THE_END_2); }
+static void pex_achievement_on_end_exit(void) { (void)pex_achievement_unlock(PEX_ACH_THE_END_2); }
 static void pex_achievement_on_pig_fall(void) { (void)pex_achievement_unlock(PEX_ACH_FLY_PIG); }
 static void pex_achievement_on_ghast_reflect(void) { (void)pex_achievement_unlock(PEX_ACH_GHAST); }
 static void pex_achievement_on_skeleton_snipe(void) { (void)pex_achievement_unlock(PEX_ACH_SNIPE_SKELETON); }
@@ -387,7 +395,7 @@ static void pex_achievement_on_mob_killed(int mob_type, int hostile, const PexDa
     (void)source;
     pex_stats_add_general(PEX_STAT_MOB_KILLS, 1);
     if (hostile) (void)pex_achievement_unlock(PEX_ACH_KILL_ENEMY);
-    if (mob_type == PASSIVE_MOB_ENDER_DRAGON) pex_achievement_on_dragon_killed();
+    (void)mob_type;
 }
 
 static void pex_stats_world_entered(int multiplayer, int created) {

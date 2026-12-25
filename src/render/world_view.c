@@ -993,36 +993,15 @@ static void apply_hurt_camera_effect(float partial) {
     glRotatef(pr->attacked_at_yaw, 0.0f, 1.0f, 0.0f);
 }
 
-static int third_person_camera_blocker(int bx, int by, int bz) {
-    int id = flat_get_block(bx, by, bz);
-    if (id == 0 || block_is_liquid(id)) return 0;
-    if (id == BLOCK_SNOW_LAYER || id == BLOCK_TORCH || id == BLOCK_FIRE ||
-        id == BLOCK_REDSTONE_WIRE || id == BLOCK_REEDS ||
-        id == BLOCK_YELLOW_FLOWER || id == BLOCK_RED_ROSE ||
-        id == BLOCK_BROWN_MUSHROOM || id == BLOCK_RED_MUSHROOM) return 0;
-    return 1;
-}
-
 static int third_person_trace_blocks(float ax, float ay, float az,
                                      float bx, float by, float bz,
                                      float *out_dist) {
-    float dx = bx - ax;
-    float dy = by - ay;
-    float dz = bz - az;
-    float len = sqrtf(dx * dx + dy * dy + dz * dz);
-    if (len <= 0.0001f) return 0;
-    int steps = (int)(len / 0.05f) + 1;
-    for (int i = 1; i <= steps; ++i) {
-        float t = (float)i / (float)steps;
-        float x = ax + dx * t;
-        float y = ay + dy * t;
-        float z = az + dz * t;
-        if (third_person_camera_blocker((int)floorf(x), (int)floorf(y), (int)floorf(z))) {
-            if (out_dist) *out_dist = len * t;
-            return 1;
-        }
-    }
-    return 0;
+    const float origin[] = {ax,ay,az}, delta[] = {bx-ax,by-ay,bz-az};
+    FlatRayHit hit = block_ray(origin, delta, 1.f, 0);
+    if (!hit.hit) return 0;
+    float dx = hit.hx-ax, dy = hit.hy-ay, dz = hit.hz-az;
+    if (out_dist) *out_dist = sqrtf(dx*dx + dy*dy + dz*dz);
+    return 1;
 }
 
 static float third_person_camera_distance(float x, float y, float z,
@@ -1061,8 +1040,7 @@ static void apply_player_camera(float partial) {
     float yaw = lerp_angle(pr->prev_yaw, pr->yaw, partial);
     float pitch = pr->prev_pitch + (pr->pitch - pr->prev_pitch) * partial;
 
-    /* Sneaking lowers the player camera/eye a bit, like the earlier patch. */
-    if (!g_sleep_ticks && !pr->riding_boat && g_screen == SCREEN_INGAME && key_down_vk(g_opts.keys[5])) y -= 0.18f;
+    y -= player_view_drop(pr->riding_boat);
 
     apply_hurt_camera_effect(partial);
     if (!pr->riding_boat) apply_view_bobbing(partial);
@@ -3762,6 +3740,18 @@ static void update_dig_particles(void) {
     }
 }
 
+/* EntityPortalFX raises only skylight. EntityFlameFX raises only block light. */
+static int particle_light_125(int packed, const DigParticle *p, float partial) {
+    if (p->kind != PARTICLE_PORTAL && p->kind != PARTICLE_FLAME) return packed;
+    int portal = p->kind == PARTICLE_PORTAL;
+    int shift = portal ? 16 : 0;
+    float t = (p->age + (portal ? 0.f : partial)) / (p->max_age > 0 ? p->max_age : 1);
+    t = fmaxf(0.f, fminf(1.f, t));
+    if (portal) { t *= t; t *= t; }
+    int value = ((packed >> shift) & 255) + (int)(t * 240.f);
+    return (packed & ~(255 << shift)) | ((value > 240 ? 240 : value) << shift);
+}
+
 static void draw_dig_particles(float partial) {
     if (!tex_terrain.id) return;
 
@@ -3839,7 +3829,7 @@ static void draw_dig_particles(float partial) {
                 if (life < 0.0f) life = 0.0f; if (life > 1.0f) life = 1.0f;
                 float grow = 1.0f - (1.0f - life) * (1.0f - life);
                 q = 0.1f * p->scale * grow;
-                light = flat_fullbright_packed_light();
+                light = particle_light_125(light, p, partial);
             } else if (p->kind == PARTICLE_CRIT || p->kind == PARTICLE_SMOKE) {
                 float grow = (((float)p->age + partial) / (float)(p->max_age > 0 ? p->max_age : 1)) * 32.0f;
                 if (grow < 0.0f) grow = 0.0f; if (grow > 1.0f) grow = 1.0f;
@@ -3848,7 +3838,7 @@ static void draw_dig_particles(float partial) {
                 float life = ((float)p->age + partial) / (float)(p->max_age > 0 ? p->max_age : 1);
                 if (life < 0.0f) life = 0.0f; if (life > 1.0f) life = 1.0f;
                 q = 0.1f * p->base_scale * (1.0f - life * life * 0.5f);
-                light = flat_fullbright_packed_light();
+                light = particle_light_125(light, p, partial);
             } else if (p->kind == PARTICLE_EXPLODE) {
                 q = 0.1f * p->base_scale;
             }
@@ -4853,22 +4843,17 @@ static void draw_xp_orbs(float partial) {
     glColor4f(1,1,1,1); glEnable(GL_TEXTURE_2D);
 }
 
-static float entity_light_factor_at(float x, float y, float z) {
-    float br = flat_light_brightness((int)floorf(x), (int)floorf(y), (int)floorf(z));
-    if (br < 0.18f) br = 0.18f;
-    if (br > 1.0f) br = 1.0f;
-    return br;
-}
-
 static int entity_item_light_prepare(float x, float y, float z) {
-    float br = entity_light_factor_at(x, y, z);
-    glColor4f(br, br, br, 1.0f);
     int lx = (int)floorf(x);
     int ly = (int)floorf(y);
     int lz = (int)floorf(z);
     world_style_set_pos(lx, ly, lz);
     world_light_set_pos(lx, ly, lz);
-    return flat_pack_sky_block_light(lx, ly, lz, 0);
+    int light = flat_pack_sky_block_light(lx, ly, lz, 0);
+    float r, g, b;
+    flat_lightmap_color(light, &r, &g, &b);
+    glColor4f(r, g, b, 1.f);
+    return light;
 }
 
 static void draw_dropped_items(void) {
@@ -4895,7 +4880,7 @@ static void draw_dropped_items(void) {
         draw_java_entity_shadow(x, y, z, 0.15f, 1.0f);
 
         glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-        int item_light = entity_item_light_prepare(x, y + 0.5f, z);
+        int item_light = entity_item_light_prepare(x, y - .125f + .25f * .66f, z);
         glPushMatrix();
         glTranslatef(x, y + bob, z);
 
@@ -4945,7 +4930,7 @@ static void draw_pickup_fx_items(void) {
         float y = fx->start_y + (py - fx->start_y) * t;
         float z = fx->start_z + (pz - fx->start_z) * t;
 
-        int item_light = entity_item_light_prepare(x, y + 0.5f, z);
+        int item_light = entity_item_light_prepare(x, y - .125f + .25f * .66f, z);
         glPushMatrix();
         glTranslatef(x, y, z);
         if (render_item_as_block_id(fx->stack.id) && tex_terrain.id) {
@@ -8910,12 +8895,13 @@ static void flat_capture_mesh_snapshot(AsyncSectionMeshJob *j) {
                         memcpy(j->meta+i, &g_flat_meta[y][pz+r][px], width);
                         memcpy(j->levels+i, &g_flat_levels[y][pz+r][px], width);
                     }
-                    if (!lit) {
+                    if (!copy) {
                         memset(j->sky_light+i, sky, width);
                         continue;
                     }
+                    /* Light can cross into air-only sections at the mesh border. */
                     for (int k = 0; k < width; ++k) {
-                        j->sky_light[i+k] = g_flat_sky_light[y][pz+r][px+k] & 15;
+                        j->sky_light[i+k] = lit ? (g_flat_sky_light[y][pz+r][px+k] & 15) : sky;
                         j->block_light[i+k] = g_flat_block_light[y][pz+r][px+k] & 15;
                     }
                 }
@@ -10505,9 +10491,10 @@ static void draw_third_person_player(void) {
     glBindTexture(GL_TEXTURE_2D, local_skin->id);
     steve_set_texture_dims(local_skin);
     {
-        float entity_br = entity_light_factor_at(x, eye_y, z);
-        if (pr->hurt_time > 0 || pr->dead) steve_set_tint(entity_br, entity_br * 0.35f, entity_br * 0.35f);
-        else steve_set_tint(entity_br, entity_br, entity_br);
+        float lr, lg, lb;
+        flat_light_color((int)floorf(x), mob_light_y(feet_y,1.8f), (int)floorf(z), &lr, &lg, &lb);
+        if (pr->hurt_time > 0 || pr->dead) { lg *= .35f; lb *= .35f; }
+        steve_set_tint(lr, lg, lb);
     }
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
@@ -10789,9 +10776,10 @@ static void draw_multiplayer_remote_players(const FlatFrustum *fr, int remote_pl
         glBindTexture(GL_TEXTURE_2D, skin_tex->id);
         steve_set_texture_dims(skin_tex);
         {
-            float entity_br = entity_light_factor_at(rx, ry, rz);
-            if (r->hurt_time > 0.0f || r->health <= 0) steve_set_tint(entity_br, entity_br * 0.35f, entity_br * 0.35f);
-            else steve_set_tint(entity_br, entity_br, entity_br);
+            float lr, lg, lb;
+            flat_light_color((int)floorf(rx), mob_light_y(feet_y,1.8f), (int)floorf(rz), &lr, &lg, &lb);
+            if (r->hurt_time > 0.0f || r->health <= 0) { lg *= .35f; lb *= .35f; }
+            steve_set_tint(lr, lg, lb);
         }
         glTranslatef(rx, feet_y, rz);
         glRotatef(180.0f - yaw, 0.0f, 1.0f, 0.0f);
@@ -11882,7 +11870,7 @@ static void draw_first_person_hand(void) {
     float equip = g_prev_equipped_progress + (g_equipped_progress - g_prev_equipped_progress) * g_frame_partial;
     if (equip < 0.0f) equip = 0.0f; if (equip > 1.0f) equip = 1.0f;
 
-    int item_light = entity_item_light_prepare(g_player_x, g_player_y, g_player_z);
+    int item_light = entity_item_light_prepare(g_player_x, player_pick_y(), g_player_z);
 
     if (!stack_empty(held) && render_item_as_block_id(held->id) && tex_terrain.id) {
         /* ItemRenderer held-block branch: when a block is selected Java renders the

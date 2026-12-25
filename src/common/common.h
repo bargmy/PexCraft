@@ -1334,7 +1334,8 @@ static int g_world_drag_scroll_pixels = 0;
 static int g_world_drag_mode = 0; /* 0=list swipe, 1=scrollbar thumb */
 static int g_world_drag_start_y = 0;
 static int g_world_drag_start_scroll = 0;
-static int g_world_type = 1; /* 0 superflat, 1 default terrain */
+#define PEX_WORLD_DEBUG 2
+static int g_world_type = 1; /* 0 superflat, 1 default terrain, 2 debug with default terrain */
 static int g_game_mode = 0;  /* 0 survival, 1 creative */
 typedef struct PexPlayerCapabilities {
     int disable_damage;

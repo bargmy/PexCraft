@@ -1338,7 +1338,7 @@ static void ingame_tick(void) {
         if (key_down_vk(g_opts.keys[3])) strafe -= 1.0f;
         jumping = key_down_vk(g_opts.keys[4]);
         sneaking = key_down_vk(g_opts.keys[5]);
-        sprint_key_down = g_mp_connected && key_down_vk(g_opts.keys[PEX_KEY_SPRINT]);
+        sprint_key_down = key_down_vk(g_opts.keys[PEX_KEY_SPRINT]);
         forward_for_sprint = (raw_forward_input >= 0.8f) ? 1 : 0;
 
         /* Keep Java 1.2.5's double-tap-forward sprint, and also expose the
@@ -1347,9 +1347,10 @@ static void ingame_tick(void) {
            A held sprint key can start sprinting whenever forward input and the
            normal food/item/sneak gates permit it; releasing the key does not
            cancel an already-started sprint, matching EntityPlayerSP 1.8.8. */
-        if (g_player_on_ground && !g_prev_sprint_forward && forward_for_sprint &&
-            !g_player_sprinting && player_can_sprint_125() && !sneaking && !using_item &&
-            (g_mp_connected || !player_has_potion(PEX_POTION_BLINDNESS))) {
+        int can_start_sprint = !g_player_sprinting && forward_for_sprint &&
+            player_can_sprint_125() && !sneaking && !using_item &&
+            (g_mp_connected || !player_has_potion(PEX_POTION_BLINDNESS));
+        if (can_start_sprint && g_player_on_ground && !g_prev_sprint_forward) {
             if (g_sprint_toggle_timer == 0 && !sprint_key_down) {
                 g_sprint_toggle_timer = 7;
             } else {
@@ -1357,8 +1358,7 @@ static void ingame_tick(void) {
                 g_sprint_toggle_timer = 0;
             }
         }
-        if (!g_player_sprinting && sprint_key_down && forward_for_sprint &&
-            player_can_sprint_125() && !sneaking && !using_item) {
+        if (can_start_sprint && sprint_key_down && !g_player_sprinting) {
             player_set_sprinting_125(1);
             g_sprint_toggle_timer = 0;
         }

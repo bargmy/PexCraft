@@ -76,6 +76,7 @@ static void set_screen(ScreenId s) {
     if (old_screen == SCREEN_FURNACE && s != SCREEN_FURNACE) furnace_close_open_inventory();
     if (old_screen == SCREEN_CHEST && s != SCREEN_CHEST) chest_close_open_inventory();
     g_screen = s;
+    if (s != old_screen && (s == SCREEN_INVENTORY || s == SCREEN_CREATIVE)) pex_achievement_on_inventory_open();
     if ((s == SCREEN_INGAME || s == SCREEN_DEATH) && !g_dimension_loading && pex_screen_is_world_loading(old_screen))
         pex_stats_world_entered(old_screen == SCREEN_CONNECTING || g_mp_connected,
                                 old_screen == SCREEN_GENERATING && g_worldgen.newly_created);
@@ -1158,6 +1159,7 @@ static void rebuild_screen(void) {
             add_button_full(4, g_gui_w / 2 - 155, 100, 150, 20, mf, BUTTON_NORMAL);
             snprintf(wt, sizeof(wt), "%s %s",
                      tr_key_default("selectWorld.mapType", "World Type:"),
+                     g_pending_world_type == PEX_WORLD_DEBUG ? "PexCraft Debug" :
                      g_pending_world_type ? tr_key_default("generator.default", "Default") : tr_key_default("generator.flat", "Superflat"));
             add_button_full(5, g_gui_w / 2 + 5, 100, 150, 20, wt, BUTTON_NORMAL);
             add_button_full(3, g_gui_w / 2 - 75, 172, 150, 20, tr_key_default("gui.done", "Done"), BUTTON_NORMAL);
@@ -1579,7 +1581,7 @@ static void on_button(Button *b) {
             g_pending_map_features = !g_pending_map_features;
             rebuild_screen();
         } else if (b->id == 5) {
-            g_pending_world_type = g_pending_world_type ? 0 : 1;
+            g_pending_world_type = (g_pending_world_type + 2) % 3;
             rebuild_screen();
         }
     } else if (g_screen == SCREEN_WORLD_TYPE) {
@@ -2159,7 +2161,7 @@ static int handle_traceplace_command(int argc, char **argv) {
         hud_add_chat("/traceplace is local-world debug only.");
         return 1;
     }
-    if (g_world_type != 1) {
+    if (g_world_type == 0) {
         hud_add_chat("/traceplace needs Default world generator mode.");
         return 1;
     }
@@ -2573,7 +2575,7 @@ static void handle_keydown(WPARAM vk) {
         if (g_debug_menu_shown && vk == 'X') { player_add_experience(key_down_vk(VK_SHIFT) ? 10 : 1); g_save_dirty = 1; return; }
         if (vk == VK_F5) { third_person_view_cycle(); return; }
         if ((int)vk == g_opts.keys[6]) { inventory_drop_selected_one(); return; }
-        if ((int)vk == g_opts.keys[7]) { pex_achievement_on_inventory_open(); set_screen(player_is_creative() ? SCREEN_CREATIVE : SCREEN_INVENTORY); return; }
+        if ((int)vk == g_opts.keys[7]) { set_screen(player_is_creative() ? SCREEN_CREATIVE : SCREEN_INVENTORY); return; }
         if ((int)vk == g_opts.keys[8]) { g_chat_input[0] = 0; g_suppress_next_chat_char = 0; set_screen(SCREEN_CHAT); return; }
         if (vk >= '1' && vk <= '9') { g_selected_hotbar_slot = (int)(vk - '1'); return; }
         return;

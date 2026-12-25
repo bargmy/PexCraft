@@ -222,7 +222,7 @@ static int read_level_summary(const char *dir, long long *out_seed, int *out_wor
             fread(&dead, sizeof(dead), 1, f) == 1 &&
             fread(&wt, sizeof(wt), 1, f) == 1) {
             if (out_seed) *out_seed = seed;
-            if (out_world_type) *out_world_type = wt ? 1 : 0;
+            if (out_world_type) *out_world_type = wt == PEX_WORLD_DEBUG ? wt : !!wt;
             ok = 1;
         }
     }
@@ -277,8 +277,8 @@ static int read_world_seed_for_dir(const char *dir, long long *out_seed) {
 
 static int read_world_type_for_dir(const char *dir) {
     int type = 0;
-    if (read_level_metadata(dir, NULL, &type)) return type ? 1 : 0;
-    if (read_level_int_tag_for_dir(dir, "WorldType", &type)) return type ? 1 : 0;
+    if (read_level_metadata(dir, NULL, &type)) return type == PEX_WORLD_DEBUG ? type : !!type;
+    if (read_level_int_tag_for_dir(dir, "WorldType", &type)) return type == PEX_WORLD_DEBUG ? type : !!type;
 
     char gen[64];
     if (read_level_string_tag_for_dir(dir, "generatorName", gen, sizeof(gen))) {
@@ -1691,7 +1691,7 @@ static int load_current_world_state(void) {
                 return 0;
             }
             g_armor_inventory[i].pop_time = 0;
-            if (g_armor_inventory[i].count <= 0 || armor_stack_type(g_armor_inventory[i].id) < 0) memset(&g_armor_inventory[i], 0, sizeof(g_armor_inventory[i]));
+            if (g_armor_inventory[i].count <= 0 || (armor_stack_type(g_armor_inventory[i].id) < 0 && !(i == 3 && g_armor_inventory[i].id == BLOCK_PUMPKIN && g_armor_inventory[i].count == 1))) memset(&g_armor_inventory[i], 0, sizeof(g_armor_inventory[i]));
         }
     }
     armor_sync_player_armor();

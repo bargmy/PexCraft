@@ -138,6 +138,8 @@ int main(void) {
     g_map_data[0].id = 12;
     g_map_data[0].colors[37] = 62;
     g_next_map_id = 13;
+    g_inventory[0]=make_stack(ITEM_DIAMOND,7,0);
+    g_armor_inventory[3]=make_stack(BLOCK_PUMPKIN,1,0);
     g_player_health = 17;
     g_drops[0].active = 1;
     g_drops[0].health = 2;
@@ -171,6 +173,8 @@ int main(void) {
     assert(local_weather.rain_time>=12000 && local_weather.rain_time<24000);
     assert(local_weather.thunder_time>=3600 && local_weather.thunder_time<15600);
     save_world_state_sync();
+    stack_clear(g_inventory);
+    stack_clear(g_armor_inventory+3);
     g_note_count = 0;
     g_home_bed.valid = 0;
     memset(g_falling_blocks,0,sizeof(g_falling_blocks));
@@ -179,6 +183,7 @@ int main(void) {
     g_button_timers[0].active=g_pressure_plate_timers[0].active=0;
     g_ingame_ticks+=100;
     assert(load_current_world_state());
+    assert(g_inventory[0].id==ITEM_DIAMOND && g_inventory[0].count==7 && g_armor_inventory[3].id==BLOCK_PUMPKIN);
     assert(piston_count==1 && piston_moves[0].age==1 && flat_get_block(6,72,6)==BLOCK_PISTON_MOVING);
     piston_advance();
     assert(piston_count && piston_moves[0].age==2);
@@ -245,6 +250,7 @@ int main(void) {
     assert(file_exists("world/level.dat_old"));
     scan_world_saves();
     assert(!strcmp(g_world_saves[0].display_name, "Renamed"));
+    stack_clear(g_armor_inventory+3);
     check_death_save();
     g_player_health = 17;
     save_world_state_sync();

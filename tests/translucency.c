@@ -84,9 +84,26 @@ static void test_mesh_snapshot(void) {
         int pz = flat_storage_z_world(z), px = flat_storage_x_world(x);
         g_flat_meta[64][pz][px] = g_flat_block_light[64][pz][px] = 0;
     }
+    /* An air-only section can hold propagated light from the section below. */
+    int pz=flat_storage_z_world(3), px=flat_storage_x_world(2);
+    g_flat_block_light[80][pz][px]=11;
+    flat_capture_mesh_snapshot(&j);
+    assert(j.block_light[(18*ASYNC_SECTION_MESH_D+5)*ASYNC_SECTION_MESH_W+4]==11);
+    assert(flat_get_block_light(2,80,3)==11);
+    g_flat_block_light[80][pz][px]=0;
     /* A rose just above the section needs the light one cell above it. */
     g_flat_chunk_section_non_empty_mask[j.cz][j.cx] |= 1u << 5;
     flat_set_block_raw(2,80,3,BLOCK_RED_ROSE);
+    g_flat_block_light[81][pz][px]=9;
+    assert(entity_item_light_prepare(2.5f,80.5f,3.5f)==(9<<4));
+    GLfloat tint[4];
+    glGetFloatv(GL_CURRENT_COLOR,tint);
+    assert(tint[0]>tint[1] && tint[1]>tint[2]);
+    g_flat_block_light[81][pz][px]=0;
+    entity_item_light_prepare(2.5f,80.5f,3.5f);
+    glGetFloatv(GL_CURRENT_COLOR,tint);
+    assert(fabsf(tint[0]-.0588f)<.0001f);
+    glColor4f(1,1,1,1);
     flat_capture_mesh_snapshot(&j);
     g_async_mesh_blocks = j.blocks;
     g_async_mesh_sky_light = j.sky_light;

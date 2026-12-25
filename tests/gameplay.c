@@ -2481,6 +2481,32 @@ static void test_travel_and_hits(void) {
         ingame_tick();
         assert(!g_player_sprinting);
     }
+    /* A bound sprint key can also start a local sprint mid-stride. */
+    g_mp_connected=0;
+    int old_sprint=g_opts.keys[PEX_KEY_SPRINT];
+    g_opts.keys[PEX_KEY_SPRINT]='R';
+    g_player_z=8.25f; g_player_y=91.62f;
+    g_player_motion_x=g_player_motion_y=g_player_motion_z=0;
+    g_player_on_ground=1;
+    g_gamepad_vk_state['W']=g_gamepad_vk_state['R']=1;
+    g_player_potion_effects[PEX_POTION_BLINDNESS].duration=10;
+    ingame_tick();
+    assert(!g_player_sprinting);
+    g_player_potion_effects[PEX_POTION_BLINDNESS].duration=0;
+    g_player_food_level=6;
+    ingame_tick();
+    assert(!g_player_sprinting);
+    g_player_food_level=20;
+    ingame_tick();
+    assert(g_player_sprinting);
+    g_gamepad_vk_state['R']=0;
+    ingame_tick();
+    assert(g_player_sprinting);
+    g_gamepad_vk_state['W']=0;
+    ingame_tick();
+    assert(!g_player_sprinting);
+    g_opts.keys[PEX_KEY_SPRINT]=old_sprint;
+    g_mp_connected=1;
     /* Flying uses the same input damping before the 0.05 air factor. */
     g_game_mode = 1;
     g_creative_flying = 1;
@@ -2557,6 +2583,38 @@ static void test_sleep_and_portals(void) {
     int cx=flat_local_chunk_x(0), cz=flat_local_chunk_z(0);
     g_flat_world_chunk_generated[cz][cx]=1;
     g_flat_chunk_world_cx[cz][cx]=g_flat_chunk_world_cz[cz][cx]=0;
+    PexPortalPlacement landing;
+    assert(!dimension_find_portal_creation_spot(8,40,8,2,&landing));
+    assert(landing.base_y==70 && landing.axis==1);
+    assert(!dimension_find_portal_creation_spot(8,125,8,3,&landing) && landing.base_y==118);
+    for (int x=4;x<=12;x++) for (int z=4;z<=12;z++)
+        flat_set_block_raw(x,50,z,BLOCK_NETHERRACK);
+    for (int rot=0;rot<4;rot++) {
+        assert(dimension_find_portal_creation_spot(8.5f,94,8.5f,rot,&landing));
+        assert(landing.base_y==51 && landing.axis==1-(rot&1));
+        assert(landing.base_x+!landing.axis==(rot==3 ? 7 : 8));
+        assert(landing.base_z+landing.axis==(rot==2 ? 7 : 8));
+    }
+    for (int x=4;x<=12;x++) for (int z=4;z<=12;z++)
+        flat_set_block_raw(x,50,z,x==8 ? BLOCK_STONE : BLOCK_STILL_LAVA);
+    assert(dimension_find_portal_creation_spot(8,94,8,0,&landing) && landing.base_y==51);
+    for (int z=4;z<=12;z++) flat_set_block_raw(8,50,z,BLOCK_STILL_LAVA);
+    assert(!dimension_find_portal_creation_spot(8,94,8,0,&landing));
+    flat_set_block_raw(9,94,7,BLOCK_STONE);
+    dimension_create_nether_portal(&landing);
+    for (int x=7;x<=9;x++) for (int z=8;z<=9;z++) {
+        assert(flat_get_block(x,93,z)==BLOCK_OBSIDIAN);
+        assert(flat_get_block(x,94,z)==(x==8 ? BLOCK_PORTAL : 0));
+    }
+    assert(flat_get_block(9,94,7)==BLOCK_STONE);
+    int obsidian=0;
+    for (int x=4;x<=12;x++) for (int z=4;z<=12;z++)
+        for (int y=93;y<=97;y++) obsidian+=flat_get_block(x,y,z)==BLOCK_OBSIDIAN;
+    assert(obsidian==18);
+    for (int x=4;x<=12;x++) for (int z=4;z<=12;z++) {
+        flat_set_block_raw(x,50,z,0);
+        for (int y=93;y<=97;y++) flat_set_block_raw(x,y,z,0);
+    }
     g_screen=SCREEN_INGAME;
     g_player_health=20;
     g_player_x=8.5f; g_player_y=81.62f; g_player_z=7.5f;
@@ -2763,6 +2821,43 @@ static void test_light_removal(void) {
         flat_set_block_raw(16*x,78,16*z,BLOCK_STONE);
         flat_set_block_raw(16*x,80,16*z,BLOCK_STONE);
     }
+    g_screen=SCREEN_INGAME;
+    g_opts.keys[5]=VK_SHIFT;
+    g_player_x=23.5f; g_player_y=80.04f; g_player_z=21.5f;
+    g_player_yaw=g_player_pitch=0;
+    flat_set_block_raw(23,80,23,BLOCK_STONE);
+    flat_set_block_raw(23,79,23,BLOCK_STONE);
+    assert(flat_raycast().by==80);
+    g_gamepad_vk_state[VK_SHIFT]=1;
+    FlatRayHit low=flat_raycast();
+    assert(low.hit && low.by==79 && fabsf(low.hy-79.96f)<.0001f);
+    assert(player_view_drop(1)==0 && g_player_y==80.04f);
+    g_gamepad_vk_state[VK_SHIFT]=0;
+    flat_set_block_raw(23,80,23,0);
+    flat_set_block_raw(23,79,23,BLOCK_SLAB);
+    float distance=0;
+    assert(passive_ray_clear_blocks_125(23.5f,79.8f,21.5f,23.5f,79.8f,25));
+    assert(!passive_ray_clear_blocks_125(23.5f,79.2f,21.5f,23.5f,79.2f,25));
+    assert(third_person_trace_blocks(23.5f,79.2f,21.5f,23.5f,79.2f,25,&distance));
+    assert(fabsf(distance-1.5f)<.0001f);
+    assert(!third_person_trace_blocks(23.5f,79.8f,21.5f,23.5f,79.8f,25,&distance));
+    g_flat_sky_light[flat_y_index(80)][flat_storage_z_index(23)][flat_storage_index(23)]=13;
+    for (int i=-1;i<=1;i++) for (int j=-1;j<=1;j++)
+        g_flat_sky_light[flat_y_index(79)][flat_storage_z_index(23+i)][flat_storage_index(23+j)]=0;
+    assert(flat_sample_sky_light(23,79,23,1)==13);
+    flat_set_block_raw(23,79,23,0);
+    DigParticle fx={.kind=PARTICLE_PORTAL,.age=5,.max_age=10};
+    assert(particle_light_125(0x200030,&fx,.5f)==0x2f0030);
+    fx.kind=PARTICLE_FLAME;
+    assert(particle_light_125(0x200030,&fx,0)==0x2000a8);
+    assert(particle_light_125(0x2000c0,&fx,0)==0x2000f0);
+    assert(mob_light_y(70.f,1.8f)==71 && mob_light_y(70.f,.9f)==70);
+    float gamma=g_opts.sf_gamma;
+    g_opts.sf_gamma=0;
+    float brightness=passive_brightness_at(23,80,23);
+    g_opts.sf_gamma=1;
+    assert(brightness==passive_brightness_at(23,80,23));
+    g_opts.sf_gamma=gamma;
     const int sources[]={BLOCK_TORCH,BLOCK_GLOWSTONE,BLOCK_REDSTONE_TORCH_ON};
     for (int i=0;i<ARRAY_COUNT(sources);++i) {
         int strength=flat_block_light_value_for_id(sources[i]);
@@ -2793,7 +2888,7 @@ static void test_light_removal(void) {
     for (int i=0;i<3;i++) {
         int y=i==0 ? FLAT_WORLD_Y_MIN : i==1 ? FLAT_WORLD_Y_MAX : 79;
         flat_set_block(15,y,15,BLOCK_GLOWSTONE);
-        assert(flat_get_block_light(16,y,15)==14 || !flat_section_has_storage_at_block(16,y,15));
+        assert(flat_get_block_light(16,y,15)==14);
         flat_set_block(15,y,15,0);
         assert(!g_flat_block_light[flat_y_index(y)][flat_storage_z_index(15)][flat_storage_index(16)]);
     }
@@ -3439,10 +3534,85 @@ static void test_generation_reference(void) {
     puts("24 Java stronghold centers, Eye trajectory and 224 plant layouts passed");
 }
 
+static void test_inventory_parity(void) {
+    strcpy(g_mc_dir, ".");
+    strcpy(g_opts.username, "Profile_A");
+    g_game_mode = 0;
+    for (g_world_type = 0; g_world_type < 2; ++g_world_type) {
+        g_inventory[1] = make_stack(ITEM_DIAMOND, 3, 0);
+        inventory_reset();
+        for (int i=0; i<36; ++i) assert(stack_empty(&g_inventory[i]));
+        assert(stack_empty(&g_equipped_item));
+    }
+    inventory_reset();
+    assert(g_inventory[1].id == ITEM_STONE_PICKAXE && g_inventory[25].id == ITEM_SADDLE);
+    assert(!mkdir("debug", 0700));
+    assert(write_level_dat("debug","debug",123,0,65,0,0));
+    assert(read_world_type_for_dir("debug") == PEX_WORLD_DEBUG);
+    g_world_type = 1;
+    inventory_reset();
+    g_gui_w = 320; g_gui_h = 240;
+    set_screen(SCREEN_INVENTORY);
+    assert(pex_achievement_unlocked(PEX_ACH_OPEN_INVENTORY));
+    pex_achievement_on_item_picked(BLOCK_LOG, 3);
+    strcpy(g_opts.username, "Profile_B");
+    assert(!pex_achievement_unlocked(PEX_ACH_OPEN_INVENTORY));
+    assert(!pex_achievement_unlock(PEX_ACH_MINE_WOOD));
+    strcpy(g_opts.username, "Profile_A");
+    assert(pex_achievement_unlocked(PEX_ACH_MINE_WOOD) && g_pex_profile_stats.picked[BLOCK_LOG] == 3);
+    int x=(g_gui_w-176)/2, y=(g_gui_h-166)/2;
+    g_inventory[0]=make_stack(BLOCK_LOG,7,0);
+    g_inventory[10]=make_stack(BLOCK_LOG,62,0);
+    g_gamepad_vk_state[VK_SHIFT]=1;
+    inventory_mouse_click(x+9,y+143,0);
+    g_gamepad_vk_state[VK_SHIFT]=0;
+    assert(stack_empty(g_inventory) && g_inventory[10].count==64 && g_inventory[9].count==5);
+    g_carried_stack=make_stack(BLOCK_STONE,3,0);
+    inventory_mouse_click(x+9,y+85,1);
+    assert(g_inventory[9].id==BLOCK_STONE && g_carried_stack.id==BLOCK_LOG);
+    g_craft_grid[0]=make_stack(BLOCK_LOG,3,0);
+    inventory_shift_click(104);
+    assert(g_inventory[8].id==BLOCK_PLANKS && g_inventory[8].count==12 && stack_empty(g_craft_grid));
+    assert(g_carried_stack.id==BLOCK_LOG && g_carried_stack.count==5);
+    for (int i=0;i<36;i++) g_inventory[i]=make_stack(BLOCK_STONE,64,0);
+    g_inventory[0]=make_stack(BLOCK_PLANKS,63,0);
+    g_craft_grid[0]=make_stack(BLOCK_LOG,1,0);
+    inventory_shift_click(104);
+    assert(g_inventory[0].count==63 && g_craft_grid[0].count==1);
+    memset(g_inventory,0,sizeof(g_inventory));
+    g_carried_stack=make_stack(BLOCK_PUMPKIN,3,0);
+    inventory_mouse_click(x+9,y+9,0);
+    assert(g_armor_inventory[3].count==1 && g_carried_stack.count==2);
+    g_screen=SCREEN_WORKBENCH;
+    assert(inventory_slot_at(x+9,y+9)==-1 && inventory_slot_at(x+92,y+50)!=101);
+    g_screen=SCREEN_CHEST;
+    g_open_chest_count=1; g_open_chest_indices[0]=0; g_chest_tiles[0].active=1;
+    g_inventory[2]=make_stack(BLOCK_LOG,4,2);
+    inventory_shift_click(2);
+    assert(chest_get_open_slot_ptr(0)->damage==2 && stack_empty(&g_inventory[2]));
+    inventory_shift_click(200);
+    assert(g_inventory[8].count==4);
+    g_screen=SCREEN_FURNACE;
+    g_open_furnace_index=0; g_furnace_tiles[0].active=1;
+    g_inventory[1]=make_stack(BLOCK_IRON_ORE,3,0);
+    g_inventory[2]=make_stack(ITEM_COAL,2,0);
+    inventory_shift_click(1); inventory_shift_click(2);
+    assert(furnace_get_slot_ptr(0)->count==3 && furnace_get_slot_ptr(1)->count==2);
+    *furnace_get_slot_ptr(2)=make_stack(ITEM_INGOT_IRON,4,0);
+    g_carried_stack=make_stack(ITEM_INGOT_IRON,61,0);
+    inventory_mouse_click(x+117,y+36,1);
+    assert(g_carried_stack.count==61 && furnace_get_slot_ptr(2)->count==4);
+    g_pex_profile_stats.achievements[PEX_ACH_BUILD_FURNACE]=1;
+    inventory_shift_click(402);
+    assert(g_inventory[7].count==4 && pex_achievement_unlocked(PEX_ACH_ACQUIRE_IRON));
+    puts("Inventory, debug world, profile and achievement checks passed");
+}
+
 int main(int argc, char **argv) {
     char dir[] = "/tmp/pex-gameplay-XXXXXX";
     assert(mkdtemp(dir) && !chdir(dir));
     g_opts.sound = 0;
+    if (argc == 2 && !strcmp(argv[1], "--inventory")) { test_inventory_parity(); return 0; }
     if (argc == 2 && !strcmp(argv[1], "--generation")) { test_generation_reference(); return 0; }
     if (argc == 2 && !strcmp(argv[1], "--updates")) { test_support_and_monsters(); return 0; }
     if (argc == 2 && !strcmp(argv[1], "--place")) { test_block_placement(); return 0; }
@@ -3499,6 +3669,17 @@ int main(int argc, char **argv) {
         }
         assert(found == 3);
     }
+    Button world_button={.id=5,.enabled=1};
+    on_button(&world_button);
+    assert(g_pending_world_type==0);
+    on_button(&world_button);
+    assert(g_pending_world_type==PEX_WORLD_DEBUG);
+    int debug_label=0;
+    for (int i=0;i<g_button_count;i++) if (g_buttons[i].id==5)
+        debug_label=strstr(g_buttons[i].label,"PexCraft Debug")!=NULL;
+    assert(debug_label);
+    on_button(&world_button);
+    assert(g_pending_world_type==1);
     g_create_more_options = 0;
     int cx = flat_local_chunk_x(0), cz = flat_local_chunk_z(0);
     g_flat_world_chunk_generated[cz][cx] = 1;

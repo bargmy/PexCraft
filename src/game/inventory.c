@@ -398,6 +398,7 @@ static int armor_slot_type_for_slot(int slot) {
 }
 
 static int armor_stack_valid_for_slot(const ItemStack *st, int slot) {
+    if (slot == 110 && st && st->id == BLOCK_PUMPKIN) return 1;
     int required_type = armor_slot_type_for_slot(slot);
     int type = st ? armor_stack_type(st->id) : -1;
     return required_type >= 0 && type == required_type && st->count == 1;
@@ -752,7 +753,8 @@ static int flat_get_block_light(int x, int y, int z) {
         return g_async_mesh_block_light[((iy * g_async_mesh_d) + iz) * g_async_mesh_w + ix] & 15;
     }
     if (!flat_in_bounds(x, y, z)) return 0;
-    if (!flat_section_has_storage_at_block(x, y, z)) return 0;
+    /* Chunk.setLightValue can allocate light storage even in pure air. */
+    if (!flat_chunk_has_render_data_at_block(x, z)) return 0;
     return g_flat_block_light[flat_y_index(y)][flat_storage_z_index(z)][flat_storage_index(x)] & 15;
 }
 
@@ -934,8 +936,7 @@ static int flat_sample_sky_light(int x, int y, int z, int use_neighbor) {
     if (!use_neighbor || !flat_uses_neighbor_brightness(flat_get_block(x, y, z))) {
         return flat_saved_sky_light(x, y, z);
     }
-    int id = flat_get_block(x,y,z);
-    int best = flat_sky_light_after_block(flat_saved_sky_light(x, y + 1, z),id);
+    int best = flat_saved_sky_light(x, y + 1, z);
     int v = flat_saved_sky_light(x + 1, y, z); if (v > best) best = v;
     v = flat_saved_sky_light(x - 1, y, z); if (v > best) best = v;
     v = flat_saved_sky_light(x, y, z + 1); if (v > best) best = v;
@@ -2423,7 +2424,7 @@ static void generate_chunk_with_loot(int cx, int cz, unsigned char *out, unsigne
         return;
     }
 
-    if (world_type == 1) {
+    if (world_type != 0) {
 #if (defined(PEX_PLATFORM_PSP) && !(defined(PEX_PSP_REAL_BETA_GEN) && PEX_PSP_REAL_BETA_GEN)) || defined(PEX_PLATFORM_WII)
         for (int lx = 0; lx < 16; lx++) {
             int wx = cx * 16 + lx;
@@ -2539,7 +2540,7 @@ static void flat_generate_chunk_base_to_buffer(int cx, int cz, unsigned char *ou
 #if (defined(PEX_PLATFORM_PSP) && !(defined(PEX_PSP_REAL_BETA_GEN) && PEX_PSP_REAL_BETA_GEN)) || defined(PEX_PLATFORM_WII)
     TerrainProvider *reuse = NULL;
 #else
-    TerrainProvider *reuse = (g_world_type == 1) ? beta_stream_provider() : NULL;
+    TerrainProvider *reuse = (g_world_type != 0) ? beta_stream_provider() : NULL;
 #endif
     flat_generate_chunk_base(cx, cz, out, g_world_type, g_world_seed, reuse);
 }
@@ -3675,14 +3676,14 @@ static int wii_copy_chunk_to_flat(int cx, int cz) {
             if (wz < g_flat_world_origin_z || wz >= g_flat_world_origin_z + FLAT_WORLD_SIZE) continue;
             int fz = flat_storage_z_index(wz);
             int h = 3;
-            if (g_world_type == 1) h = psp_safe_height_at(wx, wz, g_world_seed);
+            if (g_world_type != 0) h = psp_safe_height_at(wx, wz, g_world_seed);
             if (h < 3) h = 3;
             if (h > FLAT_WORLD_Y_MAX - 2) h = FLAT_WORLD_Y_MAX - 2;
 
             for (int y = FLAT_WORLD_Y_MIN; y <= FLAT_WORLD_Y_MAX; ++y) {
                 int id = 0;
                 if (y == FLAT_WORLD_Y_MIN) id = BLOCK_BEDROCK;
-                else if (g_world_type == 1) {
+                else if (g_world_type != 0) {
                     if (y < h - 4) {
                         unsigned int oh = psp_safe_terrain_hash(wx, wz, y * 31 + 7, g_world_seed);
                         if (y < 18 && (oh % 900u) < 4u) id = BLOCK_DIAMOND_ORE;
@@ -3730,7 +3731,7 @@ static int beta_preview_copy_chunk_to_flat(int cx, int cz) {
     unsigned char *buf = (unsigned char*)malloc(FLAT_CHUNK_BLOCK_COUNT);
     unsigned char *meta = (unsigned char*)calloc(FLAT_CHUNK_BLOCK_COUNT, 1);
     if (!buf || !meta) { free(buf); free(meta); return 0; }
-    TerrainProvider *reuse = (g_world_type == 1) ? beta_stream_provider() : NULL;
+    TerrainProvider *reuse = (g_world_type != 0) ? beta_stream_provider() : NULL;
     flat_generate_chunk_base_with_meta(cx, cz, buf, meta, g_world_type, g_world_seed, reuse, g_current_dimension);
     flat_copy_chunk_buffers(cx, cz, buf, meta);
     /* Overlay only gameplay edits.  Unchanged chunks live only as seed + coords. */
@@ -4106,14 +4107,14 @@ static int flat_initial_generation_active(void) {
 }
 
 static int flat_initial_generation_total(void) {
-    if (g_stream_generation_keep_completed && g_world_type == 1 && g_stream_initial_batch_total_units > 0) {
+    if (g_stream_generation_keep_completed && g_world_type != 0 && g_stream_initial_batch_total_units > 0) {
         return g_stream_initial_batch_total_units;
     }
     return g_stream_gen_queue_count;
 }
 
 static int flat_initial_generation_done(void) {
-    if (g_stream_generation_keep_completed && g_world_type == 1 && g_stream_initial_batch_total_units > 0) {
+    if (g_stream_generation_keep_completed && g_world_type != 0 && g_stream_initial_batch_total_units > 0) {
         int done = g_stream_initial_batch_done_units;
         int total = g_stream_initial_batch_total_units;
         if (done < 0) done = 0;
@@ -4171,7 +4172,7 @@ static void flat_generate_origin_blocks(void) {
     memset(g_flat_chunk_section_non_empty_mask, 0, sizeof(g_flat_chunk_section_non_empty_mask));
     stream_generation_queue_clear();
 
-    if (g_world_type == 1 && g_current_dimension == PEX_DIM_OVERWORLD) {
+    if (g_world_type != 0 && g_current_dimension == PEX_DIM_OVERWORLD) {
         /* Exact same Beta 1.0 generator as before.  The difference is that the
            result is not saved unless gameplay edits the chunk.  Only use this
            Overworld batch path in the Overworld; Nether/End chunks must go
@@ -4254,7 +4255,7 @@ static void flat_generate_traceplace_area(int center_wcx, int center_wcz, int ra
     unsigned char *meta = (unsigned char*)calloc(FLAT_CHUNK_BLOCK_COUNT, 1);
     TerrainProvider *reuse = NULL;
 #if !(defined(PEX_PLATFORM_PSP) || defined(PEX_PLATFORM_WII))
-    reuse = (g_world_type == 1) ? beta_stream_provider() : NULL;
+    reuse = (g_world_type != 0) ? beta_stream_provider() : NULL;
 #endif
     if (buf && meta) {
         for (int cz = min_cz; cz <= max_cz; ++cz) {
@@ -5553,6 +5554,13 @@ static void inventory_reset(void) {
         return;
     }
 
+    if (g_world_type != PEX_WORLD_DEBUG || g_mp_connected) {
+        stack_clear(&g_equipped_item);
+        g_equipped_slot = g_selected_hotbar_slot;
+        g_equipped_progress = g_prev_equipped_progress = 1.0f;
+        return;
+    }
+
     /* Start hotbar stone tool set. Only the stone shovel gets the dirt/grass
        mining boost; sword/pickaxe/axe are added as usable visible items only. */
     g_inventory[0] = make_stack(ITEM_STONE_SWORD, 1, 0);
@@ -6347,6 +6355,22 @@ static ItemStack current_crafting_output(void) {
     return inventory_crafting_output();
 }
 
+static void inventory_consume_recipe(ItemStack out) {
+    int workbench = g_screen == SCREEN_WORKBENCH;
+    ItemStack *grid = workbench ? g_workbench_grid : g_craft_grid;
+    for (int i = 0; i < (workbench ? 9 : 4); ++i) {
+        if (stack_empty(&grid[i])) continue;
+        int milk = grid[i].id == ITEM_BUCKET_MILK;
+        if (--grid[i].count <= 0) stack_clear(&grid[i]);
+        if (milk) {
+            ItemStack bucket = make_stack(ITEM_BUCKET_EMPTY, 1, 0);
+            if (!inventory_add_stack(bucket)) grid[i] = bucket;
+        }
+    }
+    pex_achievement_on_crafted(out.id, out.count);
+    g_save_dirty = 1;
+}
+
 static int inventory_take_crafting_output(void) {
     ItemStack out = current_crafting_output();
     if (stack_empty(&out)) return 0;
@@ -6379,19 +6403,7 @@ static int inventory_take_crafting_output(void) {
         return 0;
     }
 
-    int workbench = g_screen == SCREEN_WORKBENCH;
-    ItemStack *grid = workbench ? g_workbench_grid : g_craft_grid;
-    for (int i = 0; i < (workbench ? 9 : 4); ++i) {
-        if (stack_empty(&grid[i])) continue;
-        int milk = grid[i].id == ITEM_BUCKET_MILK;
-        if (--grid[i].count <= 0) stack_clear(&grid[i]);
-        if (milk) {
-            ItemStack bucket = make_stack(ITEM_BUCKET_EMPTY, 1, 0);
-            if (!inventory_add_stack(bucket)) grid[i] = bucket;
-        }
-    }
-    pex_achievement_on_crafted(out.id, out.count);
-    g_save_dirty = 1;
+    inventory_consume_recipe(out);
     return 1;
 }
 
@@ -6473,24 +6485,25 @@ static int inventory_slot_at(int mx, int my) {
         return -1;
     }
 
-    for (int row = 0; row < 4; row++) {
-        int sx = 8;
-        int sy = 8 + row * 18;
-        if (rx >= sx - 1 && rx < sx + 17 && ry >= sy - 1 && ry < sy + 17) return 110 + row;
-    }
-
-    /* 2x2 crafting grid, matching gui_inventory.mcrw layout. */
-    for (int row = 0; row < 2; row++) {
-        for (int col = 0; col < 2; col++) {
-            int sx = 88 + col * 18;
-            int sy = 26 + row * 18;
-            if (rx >= sx - 1 && rx < sx + 17 && ry >= sy - 1 && ry < sy + 17) return 100 + col + row * 2;
+    if (g_screen == SCREEN_INVENTORY) {
+        for (int row = 0; row < 4; row++) {
+            int sx = 8;
+            int sy = 8 + row * 18;
+            if (rx >= sx - 1 && rx < sx + 17 && ry >= sy - 1 && ry < sy + 17) return 110 + row;
         }
+
+        /* 2x2 crafting grid, matching gui_inventory.mcrw layout. */
+        for (int row = 0; row < 2; row++) {
+            for (int col = 0; col < 2; col++) {
+                int sx = 88 + col * 18;
+                int sy = 26 + row * 18;
+                if (rx >= sx - 1 && rx < sx + 17 && ry >= sy - 1 && ry < sy + 17) return 100 + col + row * 2;
+            }
+        }
+
+        /* Crafting output slot. */
+        if (rx >= 144 - 1 && rx < 144 + 17 && ry >= 36 - 1 && ry < 36 + 17) return 104;
     }
-
-    /* Crafting output slot. */
-    if (rx >= 144 - 1 && rx < 144 + 17 && ry >= 36 - 1 && ry < 36 + 17) return 104;
-
     for (int row = 0; row < 3; row++) {
         for (int col = 0; col < 9; col++) {
             int sx = 8 + col * 18;
@@ -6504,6 +6517,72 @@ static int inventory_slot_at(int mx, int my) {
         if (rx >= sx - 1 && rx < sx + 17 && ry >= sy - 1 && ry < sy + 17) return col;
     }
     return -1;
+}
+
+/* Java container order is main storage followed by the hotbar. Merge
+   matching stacks before looking for an empty slot, in either direction. */
+static int inventory_transfer(ItemStack *src, int first, int count, int reverse, int preview) {
+    int left = src->count;
+    for (int pass = 0; pass < 2 && left; ++pass) {
+        for (int i = 0; i < count && left; ++i) {
+            int slot = first + (reverse ? count - 1 - i : i);
+            ItemStack *dst = inventory_slot_ptr(first == 9 ? slot % 36 : slot);
+            if (!dst || dst == src) continue;
+            int empty = stack_empty(dst);
+            if (empty != pass || (!empty && !stack_same_item(dst, src))) continue;
+            int room = stack_limit_for_id(src->id) - (empty ? 0 : dst->count);
+            if (room <= 0) continue;
+            int move = left < room ? left : room;
+            if (!preview) {
+                if (empty) { *dst = *src; dst->count = 0; }
+                dst->count += move;
+            }
+            left -= move;
+        }
+    }
+    int moved = src->count - left;
+    if (!preview) {
+        src->count = left;
+        if (!left) stack_clear(src);
+    }
+    return moved;
+}
+
+static void inventory_shift_click(int slot) {
+    if (slot == 104 || slot == 309) {
+        for (;;) {
+            ItemStack result = current_crafting_output();
+            if (stack_empty(&result) || inventory_transfer(&result, 9, 36, 1, 1) != result.count) break;
+            if (result.id == ITEM_MAP) {
+                if (g_next_map_id < 0 || g_next_map_id > 32767) break;
+                result.damage = g_next_map_id;
+                if (!pex_map_find(result.damage, 1)) break;
+            }
+            /* Reserve the output before returning milk buckets. */
+            ItemStack transfer = result;
+            inventory_transfer(&transfer, 9, 36, 1, 0);
+            inventory_consume_recipe(result);
+        }
+        return;
+    }
+    ItemStack *src = inventory_slot_ptr(slot);
+    if (stack_empty(src)) return;
+    int id = src->id, moved;
+    if (slot >= 100) {
+        moved = inventory_transfer(src, 9, 36, slot == 402 || (slot >= 200 && slot < 254), 0);
+    } else if (g_screen == SCREEN_CHEST) {
+        moved = inventory_transfer(src, 200, chest_open_slot_count(), 0, 0);
+    } else if (g_screen == SCREEN_FURNACE && furnace_smelting_result(id) > 0) {
+        moved = inventory_transfer(src, 400, 1, 0, 0);
+    } else if (g_screen == SCREEN_FURNACE && furnace_item_burn_time(src)) {
+        moved = inventory_transfer(src, 401, 1, 0, 0);
+    } else {
+        moved = slot < 9 ? inventory_transfer(src, 9, 27, 0, 0) : inventory_transfer(src, 0, 9, 0, 0);
+    }
+    if (!moved) return;
+    if (slot == 402) pex_achievement_on_furnace_taken(id, moved);
+    if (armor_slot_is_armor(slot)) armor_sync_player_armor();
+    g_save_dirty = 1;
 }
 
 static void inventory_mouse_click(int mx, int my, int button) {
@@ -6525,6 +6604,10 @@ static void inventory_mouse_click(int mx, int my, int button) {
     }
     if (slot < 0) return;
 
+    if (!g_mp_connected && key_down_vk(VK_SHIFT)) {
+        inventory_shift_click(slot);
+        return;
+    }
     if (slot == 104 || slot == 309) {
         inventory_take_crafting_output();
         return;
@@ -6534,57 +6617,34 @@ static void inventory_mouse_click(int mx, int my, int button) {
     if (!s) return;
     ItemStack pex_slot_before = *s;
 
-    if (button == 0) {
-        if (stack_empty(&g_carried_stack)) {
-            if (!stack_empty(s)) { g_carried_stack = *s; stack_clear(s); }
-        } else if (stack_empty(s)) {
-            if (!inventory_slot_accepts_stack(slot, &g_carried_stack)) return;
-            *s = g_carried_stack; stack_clear(&g_carried_stack);
-        } else if (stack_same_item(s, &g_carried_stack) && s->count < stack_limit_for_id(s->id)) {
-            if (!inventory_slot_allows_place(slot)) {
-                int room = stack_limit_for_id(g_carried_stack.id) - g_carried_stack.count;
-                int move = s->count < room ? s->count : room;
-                if (move <= 0) return;
-                g_carried_stack.count += move;
-                s->count -= move;
-                if (s->count <= 0) stack_clear(s);
-            } else {
-                int room = stack_limit_for_id(s->id) - s->count;
-                int move = g_carried_stack.count < room ? g_carried_stack.count : room;
-                s->count += move;
-                g_carried_stack.count -= move;
-                s->pop_time = 5;
-                if (g_carried_stack.count <= 0) stack_clear(&g_carried_stack);
-            }
-        } else {
-            if (!inventory_slot_accepts_stack(slot, &g_carried_stack)) return;
-            ItemStack tmp = *s; *s = g_carried_stack; g_carried_stack = tmp;
-        }
+    if (stack_empty(&g_carried_stack)) {
+        if (stack_empty(s)) return;
+        int take = button == 0 ? s->count : (s->count + 1) / 2;
+        g_carried_stack = *s;
+        g_carried_stack.count = take;
+        s->count -= take;
+        if (!s->count) stack_clear(s);
+    } else if (!inventory_slot_allows_place(slot)) {
+        /* A matching cursor takes the entire result or leaves it alone. */
+        if (!stack_same_item(s, &g_carried_stack) ||
+            s->count + g_carried_stack.count > stack_limit_for_id(s->id)) return;
+        g_carried_stack.count += s->count;
+        stack_clear(s);
     } else {
-        if (stack_empty(&g_carried_stack)) {
-            if (!stack_empty(s)) {
-                int take = (s->count + 1) / 2;
-                g_carried_stack = *s;
-                g_carried_stack.count = take;
-                s->count -= take;
-                if (s->count <= 0) stack_clear(s);
-            }
-        } else if (stack_empty(s)) {
-            if (!inventory_slot_accepts_stack(slot, &g_carried_stack)) return;
-            *s = g_carried_stack;
-            s->count = 1;
-            if (--g_carried_stack.count <= 0) stack_clear(&g_carried_stack);
-        } else if (stack_same_item(s, &g_carried_stack) && s->count < stack_limit_for_id(s->id)) {
-            if (!inventory_slot_allows_place(slot)) {
-                if (g_carried_stack.count >= stack_limit_for_id(g_carried_stack.id)) return;
-                g_carried_stack.count++;
-                s->count--;
-                if (s->count <= 0) stack_clear(s);
-            } else {
-                s->count++;
-                s->pop_time = 5;
-                if (--g_carried_stack.count <= 0) stack_clear(&g_carried_stack);
-            }
+        if (!inventory_slot_accepts_stack(slot, &g_carried_stack)) return;
+        int limit = armor_slot_touched ? 1 : stack_limit_for_id(g_carried_stack.id);
+        if (stack_empty(s) || stack_same_item(s, &g_carried_stack)) {
+            int used = stack_empty(s) ? 0 : s->count;
+            int move = button == 0 ? g_carried_stack.count : 1;
+            if (move > limit - used) move = limit - used;
+            if (move <= 0) return;
+            if (!used) *s = g_carried_stack;
+            s->count = used + move;
+            g_carried_stack.count -= move;
+            if (!g_carried_stack.count) stack_clear(&g_carried_stack);
+        } else {
+            if (g_carried_stack.count > limit) return;
+            ItemStack tmp = *s; *s = g_carried_stack; g_carried_stack = tmp;
         }
     }
     if (slot == 402 && !stack_empty(&pex_slot_before)) {
@@ -6838,8 +6898,19 @@ static FlatRayHit block_ray(const float origin[3], const float dir[3], float rea
     return trace_blocks(origin, dir, reach, check_players, 0, 0);
 }
 
+/* EntityPlayerSP sets ySize to .2 before moveEntity damps it by .4.
+   The stored player position keeps its standing eye for collision physics. */
+static float player_view_drop(int riding_boat) {
+    return !g_sleep_ticks && !riding_boat && g_screen == SCREEN_INGAME &&
+           key_down_vk(g_opts.keys[5]) ? .2f * .4f : 0.f;
+}
+
+static float player_pick_y(void) {
+    return g_player_y - player_view_drop(g_ridden_boat != NULL);
+}
+
 static FlatRayHit player_block_ray(float reach, int sources) {
-    const float origin[] = {g_player_x, g_player_y, g_player_z};
+    const float origin[] = {g_player_x, player_pick_y(), g_player_z};
     float dir[3];
     pex_touch_aware_look_vector(&dir[0], &dir[1], &dir[2]);
     return trace_blocks(origin, dir, reach, !sources, sources, 0);
@@ -6854,7 +6925,7 @@ static float local_entity_reach(void) {
 static float local_entity_limit(FlatRayHit block) {
     float reach = local_entity_reach();
     if (!block.hit) return reach;
-    float x = block.hx - g_player_x, y = block.hy - g_player_y, z = block.hz - g_player_z;
+    float x = block.hx - g_player_x, y = block.hy - player_pick_y(), z = block.hz - g_player_z;
     return fminf(reach, sqrtf(x*x + y*y + z*z));
 }
 
@@ -12646,7 +12717,7 @@ static DWORD WINAPI stream_async_worker_proc(LPVOID unused) {
         double terrain_ms = 0.0, delta_ms = 0.0, light_ms = 0.0;
         if (r.buf && r.meta && r.sky && r.blocklight) {
             TerrainProvider *reuse = NULL;
-            if (job.type == 1 && job.dimension == PEX_DIM_OVERWORLD) {
+            if (job.type != 0 && job.dimension == PEX_DIM_OVERWORLD) {
                 if (!worker_tp_valid || worker_tp_seed != job.seed) {
                     if (worker_tp_valid && worker_tp) {
                         terrain_provider_free(worker_tp);
@@ -13579,7 +13650,7 @@ static int stream_generate_initial_batch(void) {
 #else
     StreamInitialBetaBatchState *s = &g_stream_initial_beta_batch;
 
-    if (!g_stream_generation_keep_completed || g_current_dimension != PEX_DIM_OVERWORLD || g_world_type != 1 || g_stream_gen_queue_count <= 0) {
+    if (!g_stream_generation_keep_completed || g_current_dimension != PEX_DIM_OVERWORLD || g_world_type == 0 || g_stream_gen_queue_count <= 0) {
         if (s->active) stream_reset_initial_batch();
         return 0;
     }

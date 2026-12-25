@@ -45,14 +45,6 @@ static int dimension_portal_world_top(void) {
     return top;
 }
 
-static int dimension_portal_replaceable(int id) {
-    return id == 0 || id == BLOCK_PORTAL || id == BLOCK_FIRE || block_is_liquid(id) ||
-           id == BLOCK_TALL_GRASS || id == BLOCK_DEAD_BUSH || id == BLOCK_SNOW_LAYER ||
-           id == BLOCK_YELLOW_FLOWER || id == BLOCK_RED_ROSE ||
-           id == BLOCK_BROWN_MUSHROOM || id == BLOCK_RED_MUSHROOM ||
-           id == BLOCK_REDSTONE_WIRE || id == BLOCK_REEDS || id == BLOCK_NETHER_WART;
-}
-
 static int dimension_axis_from_yaw(void) {
     float yaw_rad = g_player_yaw * (float)M_PI / 180.0f;
     float sx = fabsf(sinf(yaw_rad));
@@ -166,177 +158,73 @@ static void dimension_portal_player_pos_for_frame(int base_x, int base_y, int ba
     *py = (float)base_y + PEX_PLAYER_EYE_HEIGHT;
 }
 
-static int dimension_player_space_clear(float px, float feet_y, float pz) {
-    float minx = px - 0.30f, maxx = px + 0.30f;
-    float miny = feet_y + 0.001f, maxy = feet_y + 1.80f - 0.001f;
-    float minz = pz - 0.30f, maxz = pz + 0.30f;
-    int x0 = (int)floorf(minx), x1 = (int)floorf(maxx - 0.001f);
-    int y0 = (int)floorf(miny), y1 = (int)floorf(maxy - 0.001f);
-    int z0 = (int)floorf(minz), z1 = (int)floorf(maxz - 0.001f);
-    for (int y = y0; y <= y1; y++) {
-        for (int z = z0; z <= z1; z++) {
-            for (int x = x0; x <= x1; x++) {
-                if (!flat_in_bounds(x, y, z)) return 0;
-                int id = flat_get_block(x, y, z);
-                if (id == BLOCK_PORTAL || id == BLOCK_END_PORTAL) continue;
-                if (flat_block_is_solid(id) || block_has_custom_collision(id)) return 0;
-            }
-        }
+/* Teleporter.createPortal (ox.c). A failed footprint advances the Y loop.
+   Equal-distance rotations cannot replace the first successful rotation. */
+static int portal_footprint_clear(int x, int y, int z, int dx, int dz, int depth) {
+    for (int side=0; side<depth; ++side) for (int a=-1; a<=2; ++a) {
+        int xx=x+a*dx+side*dz, zz=z+a*dz-side*dx;
+        if (!flat_chunk_generated_at_block(xx,zz) ||
+            !placement_solid_material(flat_get_block(xx,y-1,zz))) return 0;
+        for (int h=0; h<4; ++h) if (flat_get_block(xx,y+h,zz)) return 0;
     }
     return 1;
 }
 
-static int dimension_portal_interior_block(int base_x, int base_y, int base_z, int axis,
-                                           int a, int dy, int *x, int *y, int *z) {
-    *y = base_y + dy;
-    if (axis == 0) {
-        *x = base_x + a;
-        *z = base_z;
-    } else {
-        *x = base_x;
-        *z = base_z + a;
-    }
-    return flat_in_bounds(*x, *y, *z);
-}
-
-static int dimension_portal_spot_ok(int base_x, int base_y, int base_z, int axis) {
-    int top = dimension_portal_world_top();
-    if (base_y < FLAT_WORLD_Y_MIN + 2 || base_y + 3 > top) return 0;
-
-    /* The 2x3 portal interior must be clear/replaceable. */
-    for (int a = 1; a <= 2; a++) {
-        for (int dy = 0; dy < 3; dy++) {
-            int x, y, z;
-            if (!dimension_portal_interior_block(base_x, base_y, base_z, axis, a, dy, &x, &y, &z)) return 0;
-            if (!dimension_portal_replaceable(flat_get_block(x, y, z))) return 0;
-        }
-    }
-
-    /* Make sure the frame itself is in-bounds; the frame may replace blocks. */
-    for (int a = 0; a <= 3; a++) {
-        int x0 = base_x + (axis == 0 ? a : 0);
-        int z0 = base_z + (axis == 1 ? a : 0);
-        if (!flat_in_bounds(x0, base_y - 1, z0) || !flat_in_bounds(x0, base_y + 3, z0)) return 0;
-    }
-    for (int dy = 0; dy < 3; dy++) {
-        int lx = base_x, lz = base_z;
-        int rx = base_x + (axis == 0 ? 3 : 0);
-        int rz = base_z + (axis == 1 ? 3 : 0);
-        if (!flat_in_bounds(lx, base_y + dy, lz) || !flat_in_bounds(rx, base_y + dy, rz)) return 0;
-    }
-
-    float px, py, pz;
-    dimension_portal_player_pos_for_frame(base_x, base_y, base_z, axis, &px, &py, &pz);
-    if (!dimension_player_space_clear(px, py - PEX_PLAYER_EYE_HEIGHT, pz)) return 0;
-
-    /* Leave one easy step-out space on either side of the portal plane when it
-       is naturally available.  This is not strict vanilla logic, but it prevents
-       the common PexCraft failure of creating a frame sealed inside rock. */
-    if (axis == 0) {
-        if (!flat_in_bounds(base_x + 1, base_y, base_z - 1) || !flat_in_bounds(base_x + 2, base_y + 1, base_z + 1)) return 0;
-        for (int sx = base_x + 1; sx <= base_x + 2; sx++) {
-            for (int side = -1; side <= 1; side += 2) {
-                for (int dy = 0; dy < 2; dy++) {
-                    int id = flat_get_block(sx, base_y + dy, base_z + side);
-                    if (flat_block_is_solid(id) || block_has_custom_collision(id)) return 0;
-                }
-            }
-        }
-    } else {
-        if (!flat_in_bounds(base_x - 1, base_y, base_z + 1) || !flat_in_bounds(base_x + 1, base_y + 1, base_z + 2)) return 0;
-        for (int sz = base_z + 1; sz <= base_z + 2; sz++) {
-            for (int side = -1; side <= 1; side += 2) {
-                for (int dy = 0; dy < 2; dy++) {
-                    int id = flat_get_block(base_x + side, base_y + dy, sz);
-                    if (flat_block_is_solid(id) || block_has_custom_collision(id)) return 0;
-                }
+static int dimension_find_portal_creation_spot(float tx, float ty, float tz, int rotation,
+                                               PexPortalPlacement *out) {
+    memset(out, 0, sizeof(*out));
+    int cx=(int)floorf(tx), cz=(int)floorf(tz);
+    int radius=PEX_NETHER_PORTAL_CREATE_RADIUS;
+    double best=-1;
+    for (int pass=0; pass<2 && best<0; ++pass) {
+        int sign=(!pass && rotation>=2) ? -1 : 1;
+        int dx=(rotation&1)*sign, dz=(1-(rotation&1))*sign;
+        for (int x=cx-radius; x<=cx+radius; ++x) for (int z=cz-radius; z<=cz+radius; ++z) {
+            if (!flat_chunk_generated_at_block(x,z)) continue;
+            for (int y=dimension_portal_world_top(); y>FLAT_WORLD_Y_MIN; --y) {
+                if (flat_get_block(x,y,z)) continue;
+                while (y>FLAT_WORLD_Y_MIN && !flat_get_block(x,y-1,z)) --y;
+                if (y<=FLAT_WORLD_Y_MIN || y+3>FLAT_WORLD_Y_MAX) continue;
+                double sx=x+.5-tx, sy=y+.5-ty, sz=z+.5-tz;
+                double d=sx*sx+sy*sy+sz*sz;
+                if (best>=0 && d>=best) continue;
+                if (!portal_footprint_clear(x,y,z,dx,dz,pass ? 1 : 3)) continue;
+                best=d;
+                out->axis=dx ? 0 : 1;
+                out->base_x=x+(dx<0 ? -2 : -dx);
+                out->base_z=z+(dz<0 ? -2 : -dz);
+                out->base_y=y;
             }
         }
     }
-    return 1;
-}
-
-static int dimension_find_portal_creation_spot(float tx, float ty, float tz, PexPortalPlacement *out) {
-    int cx = (int)floorf(tx);
-    int cz = (int)floorf(tz);
-    int target_feet_y = (int)floorf(ty - PEX_PLAYER_EYE_HEIGHT);
-    int top = dimension_portal_world_top() - 3;
-    if (target_feet_y < FLAT_WORLD_Y_MIN + 2) target_feet_y = FLAT_WORLD_Y_MIN + 2;
-    if (target_feet_y > top) target_feet_y = top;
-
-    int preferred_axis = dimension_axis_from_yaw();
-    int found = 0;
-    PexPortalPlacement best;
-    memset(&best, 0, sizeof(best));
-    best.dist2 = 1.0e100;
-
-    for (int dx = -PEX_NETHER_PORTAL_CREATE_RADIUS; dx <= PEX_NETHER_PORTAL_CREATE_RADIUS; dx++) {
-        for (int dz = -PEX_NETHER_PORTAL_CREATE_RADIUS; dz <= PEX_NETHER_PORTAL_CREATE_RADIUS; dz++) {
-            for (int pass = 0; pass < 2; pass++) {
-                int axis = pass == 0 ? preferred_axis : 1 - preferred_axis;
-                int base_x = cx + dx - (axis == 0 ? 2 : 0);
-                int base_z = cz + dz - (axis == 1 ? 2 : 0);
-
-                /* Search near the target height first, then the rest of the old world height. */
-                for (int band = 0; band <= top; band++) {
-                    int ys[2] = { target_feet_y - band, target_feet_y + band };
-                    for (int yi = 0; yi < 2; yi++) {
-                        int y = ys[yi];
-                        if (yi == 1 && band == 0) continue;
-                        if (y < FLAT_WORLD_Y_MIN + 2 || y > top) continue;
-                        if (!dimension_portal_spot_ok(base_x, y, base_z, axis)) continue;
-
-                        PexPortalPlacement cand;
-                        memset(&cand, 0, sizeof(cand));
-                        cand.axis = axis;
-                        cand.base_x = base_x;
-                        cand.base_y = y;
-                        cand.base_z = base_z;
-                        dimension_portal_player_pos_for_frame(base_x, y, base_z, axis,
-                                                              &cand.player_x, &cand.player_y, &cand.player_z);
-                        double ddx = (double)cand.player_x - (double)tx;
-                        double ddy = ((double)cand.player_y - (double)PEX_PLAYER_EYE_HEIGHT) - ((double)ty - (double)PEX_PLAYER_EYE_HEIGHT);
-                        double ddz = (double)cand.player_z - (double)tz;
-                        cand.dist2 = ddx * ddx + ddy * ddy + ddz * ddz;
-                        if (!found || cand.dist2 < best.dist2) {
-                            best = cand;
-                            found = 1;
-                        }
-                    }
-                }
-            }
-        }
+    if (best<0) {
+        /* The fallback direction is zero. Clear only the opening and its
+           two exits, with an obsidian landing on both sides. */
+        out->axis=1;
+        out->base_x=cx;
+        out->base_z=cz-1;
+        out->base_y=(int)floorf(ty);
+        if (out->base_y<70) out->base_y=70;
+        if (out->base_y>118) out->base_y=118;
     }
-
-    if (found && out) *out = best;
-    return found;
+    out->dist2=best;
+    dimension_portal_player_pos_for_frame(out->base_x,out->base_y,out->base_z,out->axis,
+                                          &out->player_x,&out->player_y,&out->player_z);
+    return best>=0;
 }
 
-static void dimension_clear_portal_volume(int base_x, int base_y, int base_z, int axis) {
-    int x0 = base_x - 1, x1 = base_x + (axis == 0 ? 4 : 1);
-    int z0 = base_z - 1, z1 = base_z + (axis == 1 ? 4 : 1);
-    int y0 = base_y, y1 = base_y + 3;
-    for (int y = y0; y <= y1; y++) {
-        for (int z = z0; z <= z1; z++) {
-            for (int x = x0; x <= x1; x++) {
-                if (flat_in_bounds(x, y, z)) flat_set_block_raw(x, y, z, 0);
-            }
-        }
-    }
-}
 
-/* ----------------------------------------------------------------
-   Build a new Nether portal frame.  base_y is the bottom of the 2x3
-   portal interior; the obsidian sill is base_y - 1.
-   ---------------------------------------------------------------- */
-static void dimension_create_nether_portal(int base_x, int base_y, int base_z, int axis) {
-    int top = dimension_portal_world_top();
-    if (base_y < FLAT_WORLD_Y_MIN + 2) base_y = FLAT_WORLD_Y_MIN + 2;
-    if (base_y + 3 > top) base_y = top - 3;
-
+static void dimension_create_nether_portal(const PexPortalPlacement *pl) {
+    int base_x=pl->base_x, base_y=pl->base_y, base_z=pl->base_z, axis=pl->axis;
     flat_begin_persistent_edit();
 
-    dimension_clear_portal_volume(base_x, base_y, base_z, axis);
+    if (pl->dist2 < 0) {
+        for (int side=-1; side<=1; ++side) for (int a=1; a<=2; ++a) {
+            int x=base_x+(axis ? side : a), z=base_z+(axis ? a : side);
+            for (int dy=-1; dy<3; ++dy)
+                flat_set_block_raw(x,base_y+dy,z,dy<0 ? BLOCK_OBSIDIAN : 0);
+        }
+    }
 
     /* Bottom/top sills. */
     for (int a = 0; a < 4; a++) {
@@ -539,6 +427,8 @@ static void dimension_prepare_destination(void) {
         ny = 65.62f;
     }
 
+    if (g_current_dimension == PEX_DIM_END && target_dim == PEX_DIM_OVERWORLD &&
+        g_dimension_loading != TRAVEL_RESPAWN) pex_achievement_on_end_exit();
     /* Switch dimension */
     g_current_dimension = target_dim;
     if (target_dim == PEX_DIM_NETHER) pex_achievement_on_portal();
@@ -587,22 +477,8 @@ static void dimension_finish_destination(void) {
         if (dimension_find_nether_portal(nx, ny, nz, &dest)) {
             dimension_apply_portal_destination(&dest);
         } else {
-            if (!dimension_find_portal_creation_spot(nx, ny, nz, &dest)) {
-                int top = dimension_portal_world_top() - 3;
-                int base_y = (int)floorf(ny - PEX_PLAYER_EYE_HEIGHT);
-                if (base_y < FLAT_WORLD_Y_MIN + 2) base_y = FLAT_WORLD_Y_MIN + 2;
-                if (base_y > top) base_y = top;
-                dest.axis = dimension_axis_from_yaw();
-                dest.base_x = (int)floorf(nx) - (dest.axis == 0 ? 2 : 0);
-                dest.base_y = base_y;
-                dest.base_z = (int)floorf(nz) - (dest.axis == 1 ? 2 : 0);
-                dimension_portal_player_pos_for_frame(dest.base_x, dest.base_y, dest.base_z, dest.axis,
-                                                      &dest.player_x, &dest.player_y, &dest.player_z);
-                dest.dist2 = 0.0;
-            }
-            dimension_create_nether_portal(dest.base_x, dest.base_y, dest.base_z, dest.axis);
-            dimension_portal_player_pos_for_frame(dest.base_x, dest.base_y, dest.base_z, dest.axis,
-                                                  &dest.player_x, &dest.player_y, &dest.player_z);
+            dimension_find_portal_creation_spot(nx, ny, nz, rand() & 3, &dest);
+            dimension_create_nether_portal(&dest);
             dimension_apply_portal_destination(&dest);
         }
     }

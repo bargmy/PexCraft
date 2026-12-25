@@ -1181,9 +1181,18 @@ static int passive_mob_ground_target_ok(int x, int y, int z) {
     return 1;
 }
 
+/* Entity.getBrightness uses the provider table, independent of display gamma. */
+static float passive_brightness_at(int x, int y, int z) {
+    return flat_light_level_brightness(flat_combined_light(x, y, z));
+}
+
+static int mob_light_y(float feet, float height) {
+    return (int)floor((double)feet + .66 * height);
+}
+
 static float passive_mob_path_weight_125(const PassiveMob *m, int x, int y, int z) {
     if (!m) return 0.0f;
-    float light = flat_light_brightness(x, y, z);
+    float light = passive_brightness_at(x, y, z);
     if (passive_mob_category(m->type) == PEX_CAT_MONSTER) return 0.5f - light;
     if (passive_mob_category(m->type) == PEX_CAT_CREATURE) {
         return flat_get_block(x, y - 1, z) == BLOCK_GRASS ? 10.0f : light - 0.5f;
@@ -2429,7 +2438,6 @@ static int pex_mob_attack_entity_from(PassiveMob *m, PexDamageSource source, int
     }
     if (passive_mob_damage_has_player_attacker(&source)) {
         player_add_exhaustion(source.hunger_damage);
-        pex_achievement_on_damage_dealt(applied);
         if (m->health <= 0) {
             int cat = passive_mob_category(m->type);
             int hostile = cat == PEX_CAT_MONSTER || m->type == PASSIVE_MOB_GHAST ||
@@ -2498,7 +2506,7 @@ static int passive_ray_intersect_aabb(const FlatAABB *box, float ox, float oy, f
 static PassiveMob *passive_mob_raycast(float max_dist, float *out_t) {
     float dx, dy, dz;
     pex_touch_aware_look_vector(&dx, &dy, &dz);
-    float ox = g_player_x, oy = g_player_y, oz = g_player_z;
+    float ox = g_player_x, oy = player_pick_y(), oz = g_player_z;
     float best_t = max_dist;
     PassiveMob *best = NULL;
     g_passive_raycast_dragon_part_125 = -1;
@@ -2598,6 +2606,7 @@ static void player_melee_hit_125(PassiveMob *m) {
     PexDamageSource source = pex_damage_source_player();
     source.hunger_damage = 0;
     if (pex_mob_attack_entity_from(m, source, damage)) {
+        pex_achievement_on_damage_dealt(damage);
         player_melee_bonus_impulse(m, item_stack_enchant_level_125(held, PEX_ENCHANT_KNOCKBACK));
         if (critical || enchanted) start_melee_particles(m, critical, enchanted);
     }
@@ -3011,21 +3020,8 @@ static float passive_mob_player_distance2(const PassiveMob *m) {
 }
 
 static int passive_ray_clear_blocks_125(float x0, float y0, float z0, float x1, float y1, float z1) {
-    float dx = x1 - x0, dy = y1 - y0, dz = z1 - z0;
-    float len = sqrtf(dx * dx + dy * dy + dz * dz);
-    if (len < 0.001f) return 1;
-    int steps = (int)(len * 8.0f);
-    if (steps < 1) steps = 1;
-    if (steps > 512) steps = 512;
-    for (int i = 1; i < steps; ++i) {
-        float t = (float)i / (float)steps;
-        int x = (int)floorf(x0 + dx * t);
-        int y = (int)floorf(y0 + dy * t);
-        int z = (int)floorf(z0 + dz * t);
-        int id = flat_get_block(x, y, z);
-        if (id > 0 && flat_block_is_solid(id) && !block_is_liquid(id)) return 0;
-    }
-    return 1;
+    const float origin[] = {x0,y0,z0}, delta[] = {x1-x0,y1-y0,z1-z0};
+    return !block_ray(origin, delta, 1.f, 0).hit;
 }
 
 static int passive_player_looking_at_mob_125(const PassiveMob *m) {
@@ -4934,20 +4930,21 @@ static float local_nonliving_pick(float limit, int attack, FlatVehicle **picked)
     float best = limit;
     FlatProjectile *fireball = NULL;
     PexDragonCrystalRuntime125 *crystal = NULL;
-    FlatVehicle *vehicle = pick_physical_entity(g_player_x,g_player_y,g_player_z,dx,dy,dz,.1f,&best);
+    float eye = player_pick_y();
+    FlatVehicle *vehicle = pick_physical_entity(g_player_x,eye,g_player_z,dx,dy,dz,.1f,&best);
     for (int i=0; i<MAX_PROJECTILE_ENTITIES; ++i) {
         FlatProjectile *p = &g_projectiles[i];
         if (!p->active || p->type!=FLAT_PROJECTILE_LARGE_FIREBALL) continue;
         /* Large fireballs have a full block of extra picking distance. */
         FlatAABB box = {p->x-1.5f,p->y-1.f,p->z-1.5f,p->x+1.5f,p->y+2.f,p->z+1.5f};
-        if (passive_ray_intersect_aabb(&box,g_player_x,g_player_y,g_player_z,dx,dy,dz,best,&t) && t<best) {
+        if (passive_ray_intersect_aabb(&box,g_player_x,eye,g_player_z,dx,dy,dz,best,&t) && t<best) {
             best=t;
             fireball=p;
         }
     }
     if (g_current_dimension==PEX_DIM_END &&
-        passive_dragon_crystal_segment_hit_125(g_player_x,g_player_y,g_player_z,
-            g_player_x+dx,g_player_y+dy,g_player_z+dz,best,.1f,&t,&crystal)) best=t;
+        passive_dragon_crystal_segment_hit_125(g_player_x,eye,g_player_z,
+            g_player_x+dx,eye+dy,g_player_z+dz,best,.1f,&t,&crystal)) best=t;
     if (picked) *picked = crystal || fireball ? NULL : vehicle;
     if (!attack || best>=limit) return best;
     restart_hand_swing();
@@ -5663,7 +5660,7 @@ static void passive_mob_tick_burning(PassiveMob *m) {
     if (!m || m->death_time > 0) return;
     if (passive_is_undead_burner(m->type) && passive_world_is_daytime()) {
         int bx = (int)floorf(m->x), by = (int)floorf(m->y), bz = (int)floorf(m->z);
-        float br = flat_light_brightness(bx, by, bz);
+        float br = passive_brightness_at(bx, mob_light_y(m->y,m->height), bz);
         if (br > 0.5f && passive_can_see_sky(bx, by, bz) && pex_rand_float01() * 30.0f < (br - 0.4f) * 2.0f) {
             if (m->burn_time < 160) m->burn_time = 160; /* Entity.setFire(8) */
         }
@@ -6377,7 +6374,7 @@ static int passive_ai_target_valid(PassiveMob *m, int entity_id, float range, in
 
 static float passive_spider_brightness_125(const PassiveMob *m) {
     if (!m) return 1.0f;
-    return flat_light_brightness((int)floorf(m->x), (int)floorf(m->y + 0.5f), (int)floorf(m->z));
+    return passive_brightness_at((int)floorf(m->x), mob_light_y(m->y,m->height), (int)floorf(m->z));
 }
 
 static int passive_ai_can_target_player(PassiveMob *m) {
@@ -7533,7 +7530,7 @@ static void passive_mob_tick_species_behavior(PassiveMob *m) {
     } else if (m->type == PASSIVE_MOB_ENDERMAN) {
         passive_enderman_tick_carry_block(m);
         if (passive_world_is_daytime()) {
-            float br=flat_light_brightness((int)floorf(m->x),(int)floorf(m->y),(int)floorf(m->z));
+            float br=passive_brightness_at((int)floorf(m->x),mob_light_y(m->y,m->height),(int)floorf(m->z));
             if (br>0.5f && passive_can_see_sky((int)floorf(m->x),(int)floorf(m->y),(int)floorf(m->z)) && pex_rand_float01()*30.0f<(br-0.4f)*2.0f) {
                 m->target_entity_id=-1; m->species.enderman_aggressive=0;
                 (void)passive_mob_teleport_random_125(m,64.0f);
@@ -9509,13 +9506,17 @@ static void draw_passive_mobs(float partial) {
         glPushMatrix();
         glBindTexture(GL_TEXTURE_2D, t->id);
         passive_fast_set_texture_dims(t);
-        float entity_br = flat_light_brightness((int)floorf(e->x), (int)floorf(e->y + 1.0f), (int)floorf(e->z));
-        if (entity_br < 0.18f) entity_br = 0.18f;
-        if (entity_br > 1.0f) entity_br = 1.0f;
-        if (e->type == PASSIVE_MOB_WOLF) entity_br *= pex_clamp_float(e->wolf_shade, 0.75f, 1.0f);
+        float lr, lg, lb;
+        int packed = e->burn_time > 0 ? 0xf000f0 :
+            flat_pack_sky_block_light((int)floorf(e->x), mob_light_y(e->y,e->height), (int)floorf(e->z), 0);
+        flat_lightmap_color(packed, &lr, &lg, &lb);
+        if (e->type == PASSIVE_MOB_WOLF) {
+            float shade = pex_clamp_float(e->wolf_shade, 0.75f, 1.0f);
+            lr *= shade; lg *= shade; lb *= shade;
+        }
         /* RenderLiving draws the normal textured model first. Hurt/death and
            Creeper flashing are separate untextured depth-equal overlays. */
-        passive_fast_set_tint(entity_br, entity_br, entity_br);
+        passive_fast_set_tint(lr, lg, lb);
         glTranslatef(e->x, e->y, e->z);
         if (e->type == PASSIVE_MOB_SQUID) {
             /* RenderSquid.rotateCorpse: pitch and body rotation are independent
@@ -9628,12 +9629,12 @@ static void draw_passive_mobs(float partial) {
                    texture alpha while retaining the pack's own per-pixel alpha. */
                 glEnable(GL_BLEND);
                 glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-                passive_fast_set_tint_alpha(entity_br, entity_br, entity_br, 0.60f);
+                passive_fast_set_tint_alpha(lr, lg, lb, 0.60f);
                 glBegin(GL_QUADS);
                 passive_render_quad_model(e->type, 1, e->detail, e->limb, e->move, e->head_yaw, e->pitch, e->age, e->sitting, e->rideable, e->held_block, e->sheep_eat_amount, e->sheep_head_pitch, e->wolf_head_roll, e->wolf_mane_roll, e->wolf_body_roll, e->wolf_tail_roll, e->wolf_tail_pitch, e->ocelot_sneaking, e->ocelot_sprinting, e->is_child, e->is_riding,
                                           e->golem_attack_timer, e->golem_rose_timer, partial);
                 glEnd();
-                passive_fast_set_tint(entity_br, entity_br, entity_br);
+                passive_fast_set_tint(lr, lg, lb);
             }
             if (e->type == PASSIVE_MOB_ENDERMAN && e->held_block > 0) {
                 passive_render_enderman_held_block(e->held_block);
@@ -9650,7 +9651,7 @@ static void draw_passive_mobs(float partial) {
                 passive_sheep_fleece_color(e->fleece_color, &fr, &fg, &fb);
                 glBindTexture(GL_TEXTURE_2D, tex_mob_sheep_fur.id);
                 passive_fast_set_texture_dims(&tex_mob_sheep_fur);
-                passive_fast_set_tint(fr * entity_br, fg * entity_br, fb * entity_br);
+                passive_fast_set_tint(fr * lr, fg * lg, fb * lb);
                 glBegin(GL_QUADS);
                 passive_render_quad_model(e->type, 1, e->detail, e->limb, e->move, e->head_yaw, e->pitch, e->age, e->sitting, e->rideable, e->held_block, e->sheep_eat_amount, e->sheep_head_pitch, e->wolf_head_roll, e->wolf_mane_roll, e->wolf_body_roll, e->wolf_tail_roll, e->wolf_tail_pitch, e->ocelot_sneaking, e->ocelot_sprinting, e->is_child, e->is_riding,
                                           e->golem_attack_timer, e->golem_rose_timer, partial);
@@ -9666,7 +9667,7 @@ static void draw_passive_mobs(float partial) {
                 glEnd();
             }
         }
-        if (e->hurt) passive_render_entry_overlay_125(e, partial, entity_br, 0.0f, 0.0f, 0.40f);
+        if (e->hurt) passive_render_entry_overlay_125(e, partial, lr, 0.0f, 0.0f, 0.40f);
         if (e->type == PASSIVE_MOB_CREEPER && ((int)(e->creeper_flash * 10.0f) & 1)) {
             float flash_alpha = pex_clamp_float(e->creeper_flash * 0.20f, 0.0f, 1.0f);
             passive_render_entry_overlay_125(e, partial, 1.0f, 1.0f, 1.0f, flash_alpha);
