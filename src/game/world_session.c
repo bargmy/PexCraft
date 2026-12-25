@@ -427,6 +427,23 @@ static void pex_save_snapshot_free(PexSaveSnapshot *ss) {
     free(ss);
 }
 
+static void copy_save_chunk(int cx, int cz, unsigned char *blocks, unsigned char *meta) {
+    int world_x0 = cx * FLAT_RENDER_CHUNK;
+    int world_z0 = cz * FLAT_RENDER_CHUNK;
+    int fx0 = flat_storage_x_world(world_x0);
+    for (int y = FLAT_WORLD_Y_MIN; y <= FLAT_WORLD_Y_MAX; y++) {
+        int yi = pex_save_flat_y_index(y);
+        for (int lz = 0; lz < FLAT_RENDER_CHUNK; lz++) {
+            int bi = pex_save_chunk_buf_index(0, y, lz);
+            int fz = flat_storage_z_world(world_z0 + lz);
+            memcpy(&blocks[bi], &g_flat_blocks[yi][fz][fx0], FLAT_RENDER_CHUNK);
+            memcpy(&meta[bi], &g_flat_meta[yi][fz][fx0], FLAT_RENDER_CHUNK);
+        }
+    }
+
+    snapshot_pistons(cx,cz,blocks,meta);
+}
+
 static int save_snapshot_add_chunk(PexSaveSnapshot *ss, int lcx, int lcz) {
     if (!ss) return 0;
     if (lcx < 0 || lcx >= FLAT_RENDER_CHUNKS || lcz < 0 || lcz >= FLAT_RENDER_CHUNKS) return 1;
@@ -446,20 +463,7 @@ static int save_snapshot_add_chunk(PexSaveSnapshot *ss, int lcx, int lcz) {
         return 0;
     }
 
-    int world_x0 = cs->cx * FLAT_RENDER_CHUNK;
-    int world_z0 = cs->cz * FLAT_RENDER_CHUNK;
-    int fx0 = flat_storage_x_world(world_x0);
-    for (int y = FLAT_WORLD_Y_MIN; y <= FLAT_WORLD_Y_MAX; y++) {
-        int yi = pex_save_flat_y_index(y);
-        for (int lz = 0; lz < FLAT_RENDER_CHUNK; lz++) {
-            int bi = pex_save_chunk_buf_index(0, y, lz);
-            int fz = flat_storage_z_world(world_z0 + lz);
-            memcpy(&cs->blocks[bi], &g_flat_blocks[yi][fz][fx0], FLAT_RENDER_CHUNK);
-            memcpy(&cs->meta[bi], &g_flat_meta[yi][fz][fx0], FLAT_RENDER_CHUNK);
-        }
-    }
-
-    snapshot_pistons(cs->cx,cs->cz,cs->blocks,cs->meta);
+    copy_save_chunk(cs->cx, cs->cz, cs->blocks, cs->meta);
     ss->chunk_count++;
     return 1;
 }
@@ -786,29 +790,29 @@ static int chunk_delta_write_payload(const char *path, int cx, int cz,
     }
 }
 
-static int save_snapshot_one_chunk(PexSaveSnapshot *ss, PexSaveChunkSnapshot *cs) {
-    if (!ss || !cs || !ss->loaded_world_dir[0] || !cs->blocks || !cs->meta) return 0;
+static int save_chunk_if_changed(const char *path, int cx, int cz,
+                                 const unsigned char *blocks, const unsigned char *meta,
+                                 int type, long long seed, int dimension, TerrainProvider *reuse) {
+    /* Any metadata already requires a delta, even when every block ID
+       matches. Avoid regenerating a whole terrain neighborhood in that case. */
+    for (int i = 0; i < FLAT_CHUNK_BLOCK_COUNT; ++i)
+        if (meta[i]) return chunk_delta_write_payload(path, cx, cz, blocks, meta);
 
-    int cx = cs->cx;
-    int cz = cs->cz;
     unsigned char *base = (unsigned char*)malloc(FLAT_CHUNK_BLOCK_COUNT);
     if (!base) return 0;
-
-    flat_generate_chunk_base_with_meta(cx,cz,base,NULL,ss->world_type,ss->world_seed,NULL,ss->dimension);
-
-    char path[MAX_PATHBUF];
-    snapshot_chunk_delta_path(ss, cx, cz, path, sizeof(path));
-    int meta_nonzero = 0;
-    for (int i = 0; i < FLAT_CHUNK_BLOCK_COUNT; i++) { if (cs->meta[i]) { meta_nonzero = 1; break; } }
-    int ok;
-    if (memcmp(base, cs->blocks, FLAT_CHUNK_BLOCK_COUNT) == 0 && !meta_nonzero) {
-        ok = !file_exists(path) || DeleteFileA(path);
-    } else {
-        ok = chunk_delta_write_payload(path, cx, cz, cs->blocks, cs->meta);
-    }
-
+    flat_generate_chunk_base_with_meta(cx, cz, base, NULL, type, seed, reuse, dimension);
+    int unchanged = !memcmp(base, blocks, FLAT_CHUNK_BLOCK_COUNT);
     free(base);
-    return ok;
+    if (unchanged) return !file_exists(path) || DeleteFileA(path);
+    return chunk_delta_write_payload(path, cx, cz, blocks, meta);
+}
+
+static int save_snapshot_one_chunk(PexSaveSnapshot *ss, PexSaveChunkSnapshot *cs) {
+    if (!ss || !cs || !ss->loaded_world_dir[0] || !cs->blocks || !cs->meta) return 0;
+    char path[MAX_PATHBUF];
+    snapshot_chunk_delta_path(ss, cs->cx, cs->cz, path, sizeof(path));
+    return save_chunk_if_changed(path, cs->cx, cs->cz, cs->blocks, cs->meta,
+                                 ss->world_type, ss->world_seed, ss->dimension, NULL);
 }
 
 static int save_snapshot_flat_chunks(PexSaveSnapshot *ss) {

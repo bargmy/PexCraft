@@ -3551,7 +3551,85 @@ static void test_support_and_monsters(void) {
     puts("Rail and plant support, difficulty, ranged AI and contact damage passed");
 }
 
+static void test_chunk_loading(void) {
+    /* Compare the parallel base pass against serial generation, including
+       negative coordinates and a second seed. */
+    for (int seed = -1; seed <= 0; ++seed) {
+        StreamInitialBetaBatchState batch = {0};
+        batch.canvas_chunks = batch.cv.chunks = 5;
+        batch.cv.minCx = -3;
+        batch.cv.minCz = -2;
+        size_t bytes = 25 * 32768;
+        batch.cv.blocks = calloc(bytes, 1);
+        batch.cv.meta = calloc(bytes, 1);
+        batch.tp = malloc(sizeof(*batch.tp));
+        assert(batch.cv.blocks && batch.cv.meta && batch.tp);
+        terrain_provider_init(batch.tp, seed);
+        g_stream_initial_batch_done_units = 0;
+        stream_generate_base_canvas(&batch);
+        assert(batch.gen_index == 25 && g_stream_initial_batch_done_units == 25);
+        GenCanvas serial = batch.cv;
+        serial.blocks = calloc(bytes, 1);
+        serial.meta = calloc(bytes, 1);
+        assert(serial.blocks && serial.meta);
+        for (int z = -2; z <= 2; ++z) for (int x = -3; x <= 1; ++x)
+            generate_canvas_chunk(batch.tp, &serial, x, z);
+        assert(!memcmp(serial.blocks, batch.cv.blocks, bytes));
+        assert(!memcmp(serial.meta, batch.cv.meta, bytes));
+        terrain_provider_free(batch.tp);
+        free(batch.tp);
+        free(batch.cv.blocks);
+        free(batch.cv.meta);
+        free(serial.blocks);
+        free(serial.meta);
+    }
+    static unsigned char ids[FLAT_CHUNK_BLOCK_COUNT], meta[FLAT_CHUNK_BLOCK_COUNT];
+    static unsigned char ref[FLAT_CHUNK_BLOCK_COUNT], data[FLAT_CHUNK_BLOCK_COUNT];
+    DimensionTerrain *cache = calloc(1, sizeof(*cache));
+    assert(cache);
+    for (int k = 0; k < 12; ++k) {
+        int dimension = (k / 4) % 2 ? PEX_DIM_END : PEX_DIM_NETHER;
+        int seed = k / 3;
+        dimension_terrain_chunk(cache, seed, dimension, k-6, 3-k, ids, meta);
+        flat_generate_chunk_base_with_meta(k-6, 3-k, ref, data, 1, seed, NULL, dimension);
+        assert(!memcmp(ids, ref, sizeof(ids)) && !memcmp(meta, data, sizeof(meta)));
+    }
+    dimension_terrain_reset(cache);
+    free(cache);
+    for (int i = 0; i < FLAT_CHUNK_BLOCK_COUNT; ++i) ids[i] = (unsigned char)(i*13+i/256);
+    for (int dim = -1; dim <= 1; ++dim) {
+        flat_compute_chunk_light(ids, ref, data, dim);
+        for (int x = 0; x < 16; ++x) for (int z = 0; z < 16; ++z) {
+            int light = flat_dimension_has_sky(dim) ? 15 : 0;
+            for (int y = FLAT_WORLD_Y_MAX; y >= 0; --y) {
+                int i = flat_chunk_buf_index(x,y,z);
+                light = flat_sky_light_after_block(light, ids[i]);
+                assert(ref[i] == light && data[i] == flat_block_light_value_for_id(ids[i]));
+            }
+        }
+    }
+
+    /* Equal distances, opposite sides of the physical ring wrap. A stale
+       portal byte at the center must not win over either loaded chunk. */
+    for (int sign = -1; sign <= 1; sign += 2) {
+        int x = 17*sign, z = -x;
+        int cx = flat_local_chunk_x(x), cz = flat_local_chunk_z(z);
+        g_flat_world_chunk_generated[cz][cx] = 1;
+        g_flat_chunk_world_cx[cz][cx] = floor_div16(x);
+        g_flat_chunk_world_cz[cz][cx] = floor_div16(z);
+        g_flat_blocks[60][flat_storage_z_index(z)][flat_storage_index(x)] = BLOCK_PORTAL;
+    }
+    g_flat_blocks[60][0][0] = BLOCK_PORTAL;
+    PexPortalPlacement dest;
+    assert(dimension_find_nether_portal(.5f, 62, .5f, &dest));
+    assert(dest.player_x == -16.5f && dest.player_z == 17.5f);
+    assert(!dimension_find_nether_portal(146, 62, .5f, &dest));
+    assert(dimension_find_nether_portal(145, 62, .5f, &dest) && dest.player_x == 17.5f);
+    puts("Chunk loading, dimension generation, light and portal checks passed");
+}
+
 static void test_generation_reference(void) {
+    test_chunk_loading();
     /* xq.a() with the default biome manager, three centers per world. */
     const int centers[][6]={
         {-88,-696,760,424,-776,552},{-72,-728,856,488,-776,632},

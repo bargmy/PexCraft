@@ -123,18 +123,40 @@ static int dimension_find_nether_portal(float ox, float oy, float oz, PexPortalP
     memset(&best, 0, sizeof(best));
     best.dist2 = 1.0e100;
 
-    for (int x = cx - PEX_NETHER_PORTAL_SEARCH_RADIUS; x <= cx + PEX_NETHER_PORTAL_SEARCH_RADIUS; x++) {
-        for (int z = cz - PEX_NETHER_PORTAL_SEARCH_RADIUS; z <= cz + PEX_NETHER_PORTAL_SEARCH_RADIUS; z++) {
-            if (!flat_in_bounds(x, y0, z)) continue;
-            for (int y = y0; y <= y1; y++) {
-                if (!flat_in_bounds(x, y, z) || flat_get_block(x, y, z) != BLOCK_PORTAL) continue;
+    /* Scan contiguous storage rows. Only portal bytes need the logical
+       window and chunk identity checks. Rows may wrap at world X=0. */
+    int best_x = 0;
+    int x0 = cx - PEX_NETHER_PORTAL_SEARCH_RADIUS;
+    int x1 = cx + PEX_NETHER_PORTAL_SEARCH_RADIUS;
+    if (x0 < g_flat_world_origin_x) x0 = g_flat_world_origin_x;
+    if (x1 >= g_flat_world_origin_x + FLAT_WORLD_SIZE) x1 = g_flat_world_origin_x + FLAT_WORLD_SIZE - 1;
+    if (x0 > x1) return 0;
+    for (int z = cz - PEX_NETHER_PORTAL_SEARCH_RADIUS; z <= cz + PEX_NETHER_PORTAL_SEARCH_RADIUS; z++) {
+        if (!flat_in_bounds(x0, y0, z)) continue;
+        int pz = flat_storage_z_index(z);
+        for (int y = y0; y <= y1; y++) {
+            const unsigned char *row = g_flat_blocks[flat_y_index(y)][pz];
+            for (int start = x0; start <= x1;) {
+                int px = flat_storage_index(start);
+                int n = x1 - start + 1;
+                if (n > FLAT_WORLD_SIZE - px) n = FLAT_WORLD_SIZE - px;
+                const unsigned char *hit = (const unsigned char *)memchr(row + px, BLOCK_PORTAL, n);
+                if (!hit) {
+                    start += n;
+                    continue;
+                }
+                int x = start + (int)(hit - (row + px));
+                start = x + 1;
+                if (!flat_chunk_generated_at_block(x, z)) continue;
                 PexPortalPlacement cand;
                 dimension_portal_existing_place_from_block(x, y, z, &cand);
                 double dx = (double)cand.player_x - (double)ox;
                 double dy = ((double)cand.player_y - (double)PEX_PLAYER_EYE_HEIGHT) - ((double)oy - (double)PEX_PLAYER_EYE_HEIGHT);
                 double dz = (double)cand.player_z - (double)oz;
                 cand.dist2 = dx * dx + dy * dy + dz * dz;
-                if (!found || cand.dist2 < best.dist2) {
+                /* Preserve the original X, Z, Y traversal on ties. */
+                if (!found || cand.dist2 < best.dist2 || (cand.dist2 == best.dist2 && x < best_x)) {
+                    best_x = x;
                     best = cand;
                     found = 1;
                 }

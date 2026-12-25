@@ -87,6 +87,19 @@ int main(void) {
     assert(fwrite(metadata,1,FLAT_CHUNK_BLOCK_COUNT,delta)==FLAT_CHUNK_BLOCK_COUNT && !fclose(delta));
     flat_load_chunk_delta_for_dimension_dir("staging",0,0,0,blocks,metadata);
     for (int i=0;i<FLAT_CHUNK_BLOCK_COUNT;i++) assert(blocks[i]==1 && metadata[i]==2);
+    /* An edit to metadata alone still needs a delta. Reverting to the
+       generated base must remove it, including at a negative chunk origin. */
+    flat_generate_chunk_base_with_meta(-1,-1,blocks,metadata,0,42,NULL,PEX_DIM_OVERWORLD);
+    int last = FLAT_CHUNK_BLOCK_COUNT - 1;
+    metadata[last] = 7;
+    const char *path = "staging/chunks/c.-1.-1.dat";
+    assert(save_chunk_if_changed(path,-1,-1,blocks,metadata,0,42,0,NULL));
+    metadata[last] = 0;
+    flat_load_chunk_delta_for_dimension_dir("staging",0,-1,-1,blocks,metadata);
+    assert(metadata[last] == 7);
+    metadata[last] = 0;
+    assert(save_chunk_if_changed(path,-1,-1,blocks,metadata,0,42,0,NULL));
+    assert(!file_exists(path));
     free(blocks); free(metadata);
     check_seed("42", 42);
     check_seed("-9223372036854775808", INT64_MIN);

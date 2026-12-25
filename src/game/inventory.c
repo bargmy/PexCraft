@@ -1515,18 +1515,19 @@ static void flat_relight_fast_surface_chunk(int cx, int cz) {
 
 static void flat_compute_chunk_light(const unsigned char *buf, unsigned char *sky, unsigned char *block, int dimension) {
     if (!buf || !sky || !block) return;
-    int has_sky = flat_dimension_has_sky(dimension);
-    for (int lx = 0; lx < 16; lx++) {
-        for (int lz = 0; lz < 16; lz++) {
-            int light = has_sky ? 15 : 0;
-            for (int y = FLAT_WORLD_Y_MAX; y >= FLAT_WORLD_Y_MIN; --y) {
-                int bi = flat_chunk_buf_index(lx, y, lz);
-                int id = buf[bi];
-                light = flat_sky_light_after_block(light, id);
-                sky[bi] = (unsigned char)(light & 15);
-                block[bi] = (unsigned char)(flat_block_light_value_for_id(id) & 15);
-            }
-        }
+    /* Chunk buffers are Y/Z/X. Walk contiguous planes, carrying skylight
+       from the previous plane. No sky propagation in the Nether or End. */
+    unsigned char emission[256];
+    for (int id = 0; id < 256; ++id) emission[id] = flat_block_light_value_for_id(id);
+    for (int i = 0; i < FLAT_CHUNK_BLOCK_COUNT; ++i) block[i] = emission[buf[i]];
+    if (!flat_dimension_has_sky(dimension)) {
+        memset(sky, 0, FLAT_CHUNK_BLOCK_COUNT);
+        return;
+    }
+    const int plane = FLAT_RENDER_CHUNK * FLAT_RENDER_CHUNK;
+    for (int i = FLAT_CHUNK_BLOCK_COUNT - 1; i >= 0; --i) {
+        int light = i >= FLAT_CHUNK_BLOCK_COUNT - plane ? 15 : sky[i + plane];
+        sky[i] = flat_sky_light_after_block(light, buf[i]);
     }
 }
 
@@ -2401,6 +2402,51 @@ static int psp_safe_height_at(int x, int z, long long seed) {
 }
 #endif
 
+/* Keep octave tables and scratch arrays private to each terrain worker.
+   The per-chunk RNG is reseeded inside each fill routine. Streaming uses
+   neither the export heightmap nor the temporary packed skylight array. */
+typedef struct DimensionTerrain {
+    long long seed;
+    int dimension;
+    union { NetherProvider nether; EndProvider end; } provider;
+    unsigned char blocks[32768];
+} DimensionTerrain;
+
+static void dimension_terrain_reset(DimensionTerrain *terrain) {
+    if (terrain->dimension == PEX_DIM_NETHER) nether_provider_free(&terrain->provider.nether);
+    if (terrain->dimension == PEX_DIM_END) end_provider_free(&terrain->provider.end);
+    terrain->dimension = PEX_DIM_OVERWORLD;
+}
+
+static void dimension_terrain_chunk(DimensionTerrain *terrain, long long seed, int dimension,
+                                    int cx, int cz, unsigned char *out, unsigned char *meta) {
+    if (terrain->dimension != dimension || terrain->seed != seed) {
+        dimension_terrain_reset(terrain);
+        terrain->dimension = dimension;
+        terrain->seed = seed;
+        if (dimension == PEX_DIM_NETHER) nether_provider_init(&terrain->provider.nether, seed);
+        else end_provider_init(&terrain->provider.end, seed);
+    }
+    memset(terrain->blocks, 0, sizeof(terrain->blocks));
+    if (dimension == PEX_DIM_NETHER)
+        nether_fill_blocks(&terrain->provider.nether, seed, cx, cz, terrain->blocks);
+    else end_fill_blocks(&terrain->provider.end, cx, cz, terrain->blocks);
+    memset(out, 0, FLAT_CHUNK_BLOCK_COUNT);
+    memset(meta, 0, FLAT_CHUNK_BLOCK_COUNT);
+    /* Both dimension generators currently emit zero metadata. The stream
+       additionally marks Nether spawners for the local mob system. */
+    for (int x = 0; x < 16; ++x) for (int z = 0; z < 16; ++z) {
+        for (int y = 0; y < 128 && y <= FLAT_WORLD_Y_MAX; ++y) {
+            int id = terrain->blocks[chunk_index(x, y, z)];
+            int bi = flat_chunk_buf_index(x, y, z);
+            out[bi] = id;
+            if (id == BLOCK_MOB_SPAWNER && dimension == PEX_DIM_NETHER) meta[bi] = SPAWN_BLAZE;
+        }
+        int bottom = flat_chunk_buf_index(x, 0, z);
+        if (!out[bottom]) out[bottom] = BLOCK_BEDROCK;
+    }
+}
+
 static void generate_chunk_with_loot(int cx, int cz, unsigned char *out, unsigned char *out_meta, int world_type, long long seed, TerrainProvider *reuse_tp, int dimension,DungeonQuery *query) {
     if (!out) return;
     memset(out, 0, FLAT_CHUNK_BLOCK_COUNT);
@@ -2418,11 +2464,8 @@ static void generate_chunk_with_loot(int cx, int cz, unsigned char *out, unsigne
             worldgen_generate_dimension_chunk_arrays(seed, dimension, cx, cz, beta_blocks, beta_data, heightmap, biome_array);
             for (int lx = 0; lx < 16; lx++) {
                 for (int lz = 0; lz < 16; lz++) {
-                    for (int y = FLAT_WORLD_Y_MIN; y <= FLAT_WORLD_Y_MAX; y++) {
-                        int id = 0;
-                        if (y < 128) {
-                            id = get_block_local(beta_blocks, lx, y, lz);
-                        }
+                    for (int y = FLAT_WORLD_Y_MIN; y <= FLAT_WORLD_Y_MAX && y < 128; y++) {
+                        int id = get_block_local(beta_blocks, lx, y, lz);
                         int bi = flat_chunk_buf_index(lx, y, lz);
                         out[bi] = (unsigned char)id;
                         if (out_meta && id==BLOCK_MOB_SPAWNER && dimension==PEX_DIM_NETHER) out_meta[bi]=SPAWN_BLAZE;
@@ -2555,12 +2598,16 @@ static void flat_generate_chunk_base(int cx, int cz, unsigned char *out, int wor
     flat_generate_chunk_base_with_meta(cx, cz, out, NULL, world_type, seed, reuse_tp, g_current_dimension);
 }
 
-static void flat_generate_chunk_base_to_buffer(int cx, int cz, unsigned char *out) {
+static TerrainProvider *flat_current_terrain_provider(void) {
 #if (defined(PEX_PLATFORM_PSP) && !(defined(PEX_PSP_REAL_BETA_GEN) && PEX_PSP_REAL_BETA_GEN)) || defined(PEX_PLATFORM_WII)
-    TerrainProvider *reuse = NULL;
+    return NULL;
 #else
-    TerrainProvider *reuse = (g_world_type != 0) ? beta_stream_provider() : NULL;
+    return (g_world_type && g_current_dimension == PEX_DIM_OVERWORLD) ? beta_stream_provider() : NULL;
 #endif
+}
+
+static void flat_generate_chunk_base_to_buffer(int cx, int cz, unsigned char *out) {
+    TerrainProvider *reuse = flat_current_terrain_provider();
     flat_generate_chunk_base(cx, cz, out, g_world_type, g_world_seed, reuse);
 }
 
@@ -2819,42 +2866,17 @@ static int save_one_modified_flat_chunk(int lcx, int lcz) {
 
     int cx = floor_div16(g_flat_world_origin_x) + lcx;
     int cz = floor_div16(g_flat_world_origin_z) + lcz;
-    unsigned char *base = (unsigned char*)malloc(FLAT_CHUNK_BLOCK_COUNT);
     unsigned char *cur = (unsigned char*)malloc(FLAT_CHUNK_BLOCK_COUNT);
-    unsigned char *cur_meta = (unsigned char*)calloc(FLAT_CHUNK_BLOCK_COUNT, 1);
-    if (!base || !cur || !cur_meta) { free(base); free(cur); free(cur_meta); return 0; }
+    unsigned char *cur_meta = (unsigned char*)malloc(FLAT_CHUNK_BLOCK_COUNT);
+    if (!cur || !cur_meta) { free(cur); free(cur_meta); return 0; }
 
-    flat_generate_chunk_base_to_buffer(cx, cz, base);
-    memset(cur, 0, FLAT_CHUNK_BLOCK_COUNT);
-    for (int lx = 0; lx < 16; lx++) {
-        int wx = cx * 16 + lx;
-        if (wx < g_flat_world_origin_x || wx >= g_flat_world_origin_x + FLAT_WORLD_SIZE) continue;
-        int fx = flat_storage_index(wx);
-        for (int lz = 0; lz < 16; lz++) {
-            int wz = cz * 16 + lz;
-            if (wz < g_flat_world_origin_z || wz >= g_flat_world_origin_z + FLAT_WORLD_SIZE) continue;
-            int fz = flat_storage_z_index(wz);
-            for (int y = FLAT_WORLD_Y_MIN; y <= FLAT_WORLD_Y_MAX; y++) {
-                int bi = flat_chunk_buf_index(lx, y, lz);
-                cur[bi] = (unsigned char)g_flat_blocks[flat_y_index(y)][fz][fx];
-                cur_meta[bi] = (unsigned char)g_flat_meta[flat_y_index(y)][fz][fx];
-            }
-        }
-    }
-
+    copy_save_chunk(cx, cz, cur, cur_meta);
     char path[MAX_PATHBUF];
     flat_chunk_delta_path(cx, cz, path, sizeof(path));
-    snapshot_pistons(cx,cz,cur,cur_meta);
-    int meta_nonzero = 0;
-    for (int i = 0; i < FLAT_CHUNK_BLOCK_COUNT; i++) { if (cur_meta[i]) { meta_nonzero = 1; break; } }
-    int ok;
-    if (memcmp(base, cur, FLAT_CHUNK_BLOCK_COUNT) == 0 && !meta_nonzero) {
-        ok = !file_exists(path) || DeleteFileA(path);
-    } else {
-        ok = chunk_delta_write_payload(path, cx, cz, cur, cur_meta);
-    }
+    TerrainProvider *reuse = flat_current_terrain_provider();
+    int ok = save_chunk_if_changed(path, cx, cz, cur, cur_meta, g_world_type, g_world_seed,
+                                   g_current_dimension, reuse);
     if (ok) g_flat_world_chunk_modified[lcz][lcx] = 0;
-    free(base);
     free(cur);
     free(cur_meta);
     return ok;
@@ -4009,8 +4031,6 @@ typedef struct StreamInitialBetaBatchState {
     int populate_index;
     int extract_index;
     TerrainProvider *tp;
-    unsigned char *beta_blocks;
-    unsigned char *beta_data;
     unsigned char *buf;
     unsigned char *meta;
     unsigned char *sky;
@@ -4028,8 +4048,6 @@ static void stream_initial_beta_batch_free(void) {
     }
     free(s->cv.blocks);
     free(s->cv.meta);
-    free(s->beta_blocks);
-    free(s->beta_data);
     free(s->buf);
     free(s->meta);
     free(s->sky);
@@ -12852,6 +12870,7 @@ static int stream_async_push_result(StreamAsyncResult *r) {
 
 static DWORD WINAPI stream_async_worker_proc(LPVOID unused) {
     (void)unused;
+    DimensionTerrain *dimension_terrain = NULL;
     TerrainProvider *worker_tp = NULL;
     int worker_tp_valid = 0;
     long long worker_tp_seed = 0;
@@ -12900,7 +12919,13 @@ static DWORD WINAPI stream_async_worker_proc(LPVOID unused) {
                 reuse = worker_tp_valid ? worker_tp : NULL;
             }
             double t0 = now_seconds();
-            flat_generate_chunk_base_with_meta(job.cx, job.cz, r.buf, r.meta, job.type, job.seed, reuse, job.dimension);
+            int other_dimension = job.dimension == PEX_DIM_NETHER || job.dimension == PEX_DIM_END;
+            if (other_dimension && !dimension_terrain)
+                dimension_terrain = (DimensionTerrain *)calloc(1, sizeof(*dimension_terrain));
+            if (other_dimension && dimension_terrain)
+                dimension_terrain_chunk(dimension_terrain, job.seed, job.dimension, job.cx, job.cz, r.buf, r.meta);
+            else
+                flat_generate_chunk_base_with_meta(job.cx, job.cz, r.buf, r.meta, job.type, job.seed, reuse, job.dimension);
             double t1 = now_seconds();
             flat_load_chunk_delta_for_dimension_dir(job.world_dir, job.dimension, job.cx, job.cz, r.buf, r.meta);
             double t2 = now_seconds();
@@ -12932,6 +12957,10 @@ static DWORD WINAPI stream_async_worker_proc(LPVOID unused) {
         g_prof_stream_worker_push_wait_ms = (now_seconds() - push_t0) * 1000.0;
     }
 
+    if (dimension_terrain) {
+        dimension_terrain_reset(dimension_terrain);
+        free(dimension_terrain);
+    }
     if (worker_tp_valid && worker_tp) {
         terrain_provider_free(worker_tp);
         free(worker_tp);
@@ -13808,6 +13837,69 @@ static void stream_queue_missing_chunks(int old_origin_x, int old_origin_z) {
     stream_reprioritize_queue();
 }
 
+#if !defined(PEX_PLATFORM_PSP) && !defined(PEX_PLATFORM_WII) && !defined(PEX_PLATFORM_WASM)
+/* Only the base pass is independent. Decoration writes across chunk borders
+   and must run in the same order after all workers have joined. */
+typedef struct InitialCanvasWork {
+    StreamInitialBetaBatchState *batch;
+    CRITICAL_SECTION lock;
+} InitialCanvasWork;
+
+static void stream_fill_canvas(InitialCanvasWork *work, TerrainProvider *tp) {
+    StreamInitialBetaBatchState *s = work->batch;
+    int width = s->canvas_chunks;
+    for (;;) {
+        EnterCriticalSection(&work->lock);
+        int i = s->gen_index;
+        if (i < width * width) ++s->gen_index;
+        LeaveCriticalSection(&work->lock);
+        if (i >= width * width) break;
+        generate_canvas_chunk(tp, &s->cv, s->cv.minCx + i % width, s->cv.minCz + i / width);
+        EnterCriticalSection(&work->lock);
+        ++g_stream_initial_batch_done_units;
+        LeaveCriticalSection(&work->lock);
+    }
+}
+
+static DWORD WINAPI stream_canvas_worker(LPVOID arg) {
+    InitialCanvasWork *work = (InitialCanvasWork *)arg;
+    TerrainProvider *tp = (TerrainProvider *)malloc(sizeof(*tp));
+    if (tp) {
+        terrain_provider_init(tp, work->batch->tp->worldSeed);
+        stream_fill_canvas(work, tp);
+        terrain_provider_free(tp);
+        free(tp);
+    }
+    return 0;
+}
+
+static void stream_generate_base_canvas(StreamInitialBetaBatchState *s) {
+    InitialCanvasWork work;
+    HANDLE helpers[STREAM_ASYNC_MAX_WORKERS];
+    int count = 0;
+    int workers = stream_async_choose_worker_count();
+    work.batch = s;
+    InitializeCriticalSection(&work.lock);
+    beta_init_sin();
+    world_biomes_init();
+    for (int i = 1; i < workers && i < STREAM_ASYNC_MAX_WORKERS; ++i) {
+        HANDLE h = CreateThread(NULL, 0x400000, stream_canvas_worker, &work, 0, NULL);
+        if (h) {
+            SetThreadPriority(h, THREAD_PRIORITY_BELOW_NORMAL);
+            helpers[count++] = h;
+        }
+    }
+    /* The service thread also drains the queue if helpers cannot start. */
+    stream_fill_canvas(&work, s->tp);
+    for (int i = 0; i < count; ++i) {
+        WaitForSingleObject(helpers[i], INFINITE);
+        CloseHandle(helpers[i]);
+    }
+    DeleteCriticalSection(&work.lock);
+    s->phase = 1;
+}
+#endif
+
 static int stream_generate_initial_batch(void) {
 #if defined(PEX_PLATFORM_PSP) || defined(PEX_PLATFORM_WII)
     return 0;
@@ -13841,8 +13933,6 @@ static int stream_generate_initial_batch(void) {
         s->chunks_x = chunks_x; s->chunks_z = chunks_z;
         s->canvas_chunks = canvas_chunks;
         s->tp = (TerrainProvider*)calloc(1, sizeof(*s->tp));
-        s->beta_blocks = (unsigned char*)calloc(32768u, 1);
-        s->beta_data = (unsigned char*)calloc(16384u, 1);
         s->buf = (unsigned char*)malloc(FLAT_CHUNK_BLOCK_COUNT);
         s->meta = (unsigned char*)calloc(FLAT_CHUNK_BLOCK_COUNT, 1);
         s->sky = (unsigned char*)malloc(FLAT_CHUNK_BLOCK_COUNT);
@@ -13853,7 +13943,7 @@ static int stream_generate_initial_batch(void) {
         s->cv.blocks = (unsigned char*)calloc((size_t)s->cv.chunks * (size_t)s->cv.chunks * 32768u, 1);
         s->cv.meta = s->cv.blocks ? (unsigned char*)calloc((size_t)s->cv.chunks * (size_t)s->cv.chunks * 32768u, 1) : NULL;
 
-        if (!s->tp || !s->beta_blocks || !s->beta_data || !s->buf || !s->meta ||
+        if (!s->tp || !s->buf || !s->meta ||
             !s->sky || !s->blocklight || !s->cv.blocks || !s->cv.meta) {
             stream_reset_initial_batch();
             return 0;
@@ -13871,15 +13961,15 @@ static int stream_generate_initial_batch(void) {
         if (g_stream_initial_batch_total_units <= 0) g_stream_initial_batch_total_units = g_stream_gen_queue_count;
     }
 
-    /* Keep this service thread cooperative.  Java 1.2.5 repaints the loading
-       screen inside preloadWorld(); here the work is off the render thread, but a
-       single unbroken Beta canvas build still made 0/N sit for seconds and heated
-       small laptops.  Do a small time-sliced amount of canvas/populate/extract
-       work per service wake. */
+#if !defined(PEX_PLATFORM_WASM)
+    if (s->phase == 0) stream_generate_base_canvas(s);
+#endif
+    /* Keep browser work bounded and let the service check for shutdown
+       between slices of ordered decoration and publication. */
     const double deadline = now_seconds() + 0.0040;
     int did_work = 0;
 
-    while (now_seconds() < deadline) {
+    while (!did_work || now_seconds() < deadline) {
         if (s->phase == 0) {
             int total = s->canvas_chunks * s->canvas_chunks;
             if (s->gen_index >= total) {
@@ -13935,28 +14025,23 @@ static int stream_generate_initial_batch(void) {
                 continue;
             }
 
-            memset(s->beta_blocks, 0, 32768u);
-            memset(s->beta_data, 0, 16384u);
+            /* Canvas metadata already holds one byte per cell. Transpose
+               directly without packing it into nibbles and unpacking again. */
+            int slot = canvas_chunk_slot(&s->cv, wcx, wcz);
+            const unsigned char *ids = s->cv.blocks + slot * 32768;
+            const unsigned char *data = s->cv.meta + slot * 32768;
             memset(s->buf, 0, FLAT_CHUNK_BLOCK_COUNT);
             memset(s->meta, 0, FLAT_CHUNK_BLOCK_COUNT);
-            memset(s->sky, 0, FLAT_CHUNK_BLOCK_COUNT);
-            memset(s->blocklight, 0, FLAT_CHUNK_BLOCK_COUNT);
-            extract_canvas_chunk(&s->cv, wcx, wcz, s->beta_blocks, s->beta_data);
             for (int lx = 0; lx < 16; ++lx) {
                 for (int lz = 0; lz < 16; ++lz) {
-                    for (int y = FLAT_WORLD_Y_MIN; y <= FLAT_WORLD_Y_MAX; ++y) {
-                        int id = (y < 128) ? get_block_local(s->beta_blocks, lx, y, lz) : 0;
+                    for (int y = 0; y < 128 && y <= FLAT_WORLD_Y_MAX; ++y) {
+                        int idx = chunk_index(lx, y, lz);
                         int bi = flat_chunk_buf_index(lx, y, lz);
-                        s->buf[bi] = (unsigned char)id;
-                        if (y < 128) {
-                            int idx = chunk_index(lx, y, lz);
-                            unsigned char packed = s->beta_data[idx >> 1];
-                            s->meta[bi] = (unsigned char)((idx & 1) ? ((packed >> 4) & 15) : (packed & 15));
-                        }
+                        s->buf[bi] = ids[idx];
+                        s->meta[bi] = data[idx] & 15;
                     }
-                    if (s->buf[flat_chunk_buf_index(lx, 0, lz)] == 0) {
-                        s->buf[flat_chunk_buf_index(lx, 0, lz)] = BLOCK_BEDROCK;
-                    }
+                    int floor = flat_chunk_buf_index(lx, 0, lz);
+                    if (!s->buf[floor]) s->buf[floor] = BLOCK_BEDROCK;
                 }
             }
             flat_load_chunk_delta_for_dir(g_loaded_world_dir, wcx, wcz, s->buf, s->meta);
@@ -13977,10 +14062,6 @@ static int stream_generate_initial_batch(void) {
             return 0;
         }
 
-        /* Generation and population are the hot part.  Limit them to one unit per
-           wake on light CPUs; extraction is cheaper and can continue until the
-           deadline. */
-        if (did_work && (s->phase == 0 || s->phase == 1)) break;
     }
 
     return did_work ? 1 : 0;
@@ -13991,7 +14072,7 @@ static void process_stream_generation_queue(void) {
     if (stream_generate_initial_batch()) return;
 
     stream_async_init();
-    stream_reprioritize_queue();
+    if (!g_stream_generation_keep_completed) stream_reprioritize_queue();
 
     /* If thread creation fails/is disabled, keep the world functional with a
        small synchronous budget rather than leaving missing terrain forever. */
@@ -14088,7 +14169,7 @@ static void flat_run_initial_light_settle(void) {
         for (int lcz = min_lcz; lcz <= max_lcz; ++lcz) {
             for (int lcx = min_lcx; lcx <= max_lcx; ++lcx) {
                 if (!g_flat_world_chunk_generated[lcz][lcx]) continue;
-                flat_refresh_chunk_occupancy(lcx, lcz);
+                /* flat_copy_chunk_buffers already recorded occupancy. */
                 for (int sy = 0; sy < FLAT_RENDER_SECTIONS_Y; ++sy) {
                     flat_mark_generated_section(lcx, lcz, sy);
                 }
@@ -14145,7 +14226,9 @@ static DWORD WINAPI world_stream_service_proc(LPVOID unused) {
             stream_worker_sample = 1;
             if (stream_generation_active()) {
                 process_stream_generation_queue();
-            } else if (g_stream_initial_light_settle_requested && !g_stream_initial_light_settle_done) {
+                if (!stream_generation_active()) flat_begin_initial_light_settle();
+            }
+            if (g_stream_initial_light_settle_requested && !g_stream_initial_light_settle_done) {
                 flat_run_initial_light_settle();
             }
             flat_lighting_worker_wake();
@@ -14176,6 +14259,7 @@ static DWORD WINAPI world_stream_service_proc(LPVOID unused) {
 
         /* Active streaming gets frequent service, idle mode backs off hard so
            uncapped rendering is not fighting a polling thread. */
+        if (g_stream_initial_batch_running && stream_worker_sample) continue;
         Sleep((stream_generation_active() || g_stream_initial_light_settle_requested ||
                g_stream_initial_light_settle_running || flat_lighting_pending_dirty()) ? 1 : 20);
     }

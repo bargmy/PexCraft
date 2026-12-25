@@ -4391,26 +4391,29 @@ static void nether_place_bridge_debug(unsigned char *blocks, long long seed, int
     chunk_set_world_local(blocks,cx,cz,ox-3,y+1,oz-5,BLK_NETHER_WART);
 }
 
-static void worldgen_generate_nether_chunk(long long seed, int cx, int cz, unsigned char *blocks, unsigned char *data, unsigned char *heightmap, unsigned char *biome_array) {
-    memset(blocks, 0, 32768); memset(data, 0, 16384); memset(heightmap, 0, 256);
-    if (biome_array) memset(biome_array, BIOME_HELL, 256);
-    NetherProvider np; nether_provider_init(&np,(int64_t)seed);
-    jr_set_seed(&np.rand, (int64_t)((uint64_t)(int64_t)cx * UINT64_C(341873128712) + (uint64_t)(int64_t)cz * UINT64_C(132897987541)));
-    nether_generate_terrain(&np,cx,cz,blocks);
-    nether_replace_surface(&np,cx,cz,blocks);
+static void nether_fill_blocks(NetherProvider *np, long long seed, int cx, int cz, unsigned char *blocks) {
+    jr_set_seed(&np->rand, (int64_t)((uint64_t)(int64_t)cx * UINT64_C(341873128712) + (uint64_t)(int64_t)cz * UINT64_C(132897987541)));
+    nether_generate_terrain(np,cx,cz,blocks);
+    nether_replace_surface(np,cx,cz,blocks);
     nether_place_bridge_debug(blocks,seed,cx,cz);
 
     /* Chunk-local version of ChunkProviderHell.populate feature order. */
     int baseX=cx*16, baseZ=cz*16;
-    for(int i=0;i<8;i++) nether_place_lava(blocks,cx,cz,&np.rand,baseX+jr_next_int_bound(&np.rand,16)+8,jr_next_int_bound(&np.rand,120)+4,baseZ+jr_next_int_bound(&np.rand,16)+8);
-    int fireCount=jr_next_int_bound(&np.rand,jr_next_int_bound(&np.rand,10)+1)+1;
-    for(int i=0;i<fireCount;i++) nether_place_fire(blocks,cx,cz,&np.rand,baseX+jr_next_int_bound(&np.rand,16)+8,jr_next_int_bound(&np.rand,120)+4,baseZ+jr_next_int_bound(&np.rand,16)+8);
-    int glow1=jr_next_int_bound(&np.rand,jr_next_int_bound(&np.rand,10)+1);
-    for(int i=0;i<glow1;i++) nether_place_glowstone(blocks,cx,cz,&np.rand,baseX+jr_next_int_bound(&np.rand,16)+8,jr_next_int_bound(&np.rand,120)+4,baseZ+jr_next_int_bound(&np.rand,16)+8);
-    for(int i=0;i<10;i++) nether_place_glowstone(blocks,cx,cz,&np.rand,baseX+jr_next_int_bound(&np.rand,16)+8,jr_next_int_bound(&np.rand,128),baseZ+jr_next_int_bound(&np.rand,16)+8);
-    if(jr_next_int_bound(&np.rand,1)==0) nether_place_flower(blocks,cx,cz,&np.rand,BLK_BROWN_MUSHROOM,baseX+jr_next_int_bound(&np.rand,16)+8,jr_next_int_bound(&np.rand,128),baseZ+jr_next_int_bound(&np.rand,16)+8);
-    if(jr_next_int_bound(&np.rand,1)==0) nether_place_flower(blocks,cx,cz,&np.rand,BLK_RED_MUSHROOM,baseX+jr_next_int_bound(&np.rand,16)+8,jr_next_int_bound(&np.rand,128),baseZ+jr_next_int_bound(&np.rand,16)+8);
+    for(int i=0;i<8;i++) nether_place_lava(blocks,cx,cz,&np->rand,baseX+jr_next_int_bound(&np->rand,16)+8,jr_next_int_bound(&np->rand,120)+4,baseZ+jr_next_int_bound(&np->rand,16)+8);
+    int fireCount=jr_next_int_bound(&np->rand,jr_next_int_bound(&np->rand,10)+1)+1;
+    for(int i=0;i<fireCount;i++) nether_place_fire(blocks,cx,cz,&np->rand,baseX+jr_next_int_bound(&np->rand,16)+8,jr_next_int_bound(&np->rand,120)+4,baseZ+jr_next_int_bound(&np->rand,16)+8);
+    int glow1=jr_next_int_bound(&np->rand,jr_next_int_bound(&np->rand,10)+1);
+    for(int i=0;i<glow1;i++) nether_place_glowstone(blocks,cx,cz,&np->rand,baseX+jr_next_int_bound(&np->rand,16)+8,jr_next_int_bound(&np->rand,120)+4,baseZ+jr_next_int_bound(&np->rand,16)+8);
+    for(int i=0;i<10;i++) nether_place_glowstone(blocks,cx,cz,&np->rand,baseX+jr_next_int_bound(&np->rand,16)+8,jr_next_int_bound(&np->rand,128),baseZ+jr_next_int_bound(&np->rand,16)+8);
+    if(jr_next_int_bound(&np->rand,1)==0) nether_place_flower(blocks,cx,cz,&np->rand,BLK_BROWN_MUSHROOM,baseX+jr_next_int_bound(&np->rand,16)+8,jr_next_int_bound(&np->rand,128),baseZ+jr_next_int_bound(&np->rand,16)+8);
+    if(jr_next_int_bound(&np->rand,1)==0) nether_place_flower(blocks,cx,cz,&np->rand,BLK_RED_MUSHROOM,baseX+jr_next_int_bound(&np->rand,16)+8,jr_next_int_bound(&np->rand,128),baseZ+jr_next_int_bound(&np->rand,16)+8);
+}
 
+static void worldgen_generate_nether_chunk(long long seed, int cx, int cz, unsigned char *blocks, unsigned char *data, unsigned char *heightmap, unsigned char *biome_array) {
+    memset(blocks, 0, 32768); memset(data, 0, 16384); memset(heightmap, 0, 256);
+    if (biome_array) memset(biome_array, BIOME_HELL, 256);
+    NetherProvider np; nether_provider_init(&np,(int64_t)seed);
+    nether_fill_blocks(&np, seed, cx, cz, blocks);
     unsigned char *sky=(unsigned char*)calloc(16384,1);
     if(sky) { recalc_light_and_height(blocks, sky, heightmap); free(sky); }
     nether_provider_free(&np);
@@ -4534,23 +4537,27 @@ static void end_place_spike(unsigned char *blocks, int cx, int cz, JavaRandom *r
     chunk_set_world_local(blocks,cx,cz,wx,y+h,wz,BLK_BEDROCK);
 }
 
-static void worldgen_generate_end_chunk(long long seed, int cx, int cz, unsigned char *blocks, unsigned char *data, unsigned char *heightmap, unsigned char *biome_array) {
-    memset(blocks, 0, 32768); memset(data, 0, 16384); memset(heightmap, 0, 256);
-    if (biome_array) memset(biome_array, BIOME_SKY, 256);
-    EndProvider ep; end_provider_init(&ep,(int64_t)seed);
-    jr_set_seed(&ep.rand, (int64_t)((uint64_t)(int64_t)cx * UINT64_C(341873128712) + (uint64_t)(int64_t)cz * UINT64_C(132897987541)));
-    end_generate_terrain(&ep,cx,cz,blocks);
+static void end_fill_blocks(EndProvider *ep, int cx, int cz, unsigned char *blocks) {
+    jr_set_seed(&ep->rand, (int64_t)((uint64_t)(int64_t)cx * UINT64_C(341873128712) + (uint64_t)(int64_t)cz * UINT64_C(132897987541)));
+    end_generate_terrain(ep,cx,cz,blocks);
 
     /* BiomeEndDecorator-style spike chance; dragon/crystal entities are not
        spawned in PexCraft, but the obsidian/bedrock block side effects are. */
     int baseX=cx*16, baseZ=cz*16;
-    if(jr_next_int_bound(&ep.rand,5)==0) {
-        int wx=baseX+jr_next_int_bound(&ep.rand,16)+8;
-        int wz=baseZ+jr_next_int_bound(&ep.rand,16)+8;
+    if(jr_next_int_bound(&ep->rand,5)==0) {
+        int wx=baseX+jr_next_int_bound(&ep->rand,16)+8;
+        int wz=baseZ+jr_next_int_bound(&ep->rand,16)+8;
         int lx=wx-(cx<<4), lz=wz-(cz<<4);
         int y=(lx>=0&&lx<16&&lz>=0&&lz<16) ? end_top_solid(blocks,lx,lz) : 0;
-        if(y>0) end_place_spike(blocks,cx,cz,&ep.rand,wx,y,wz);
+        if(y>0) end_place_spike(blocks,cx,cz,&ep->rand,wx,y,wz);
     }
+}
+
+static void worldgen_generate_end_chunk(long long seed, int cx, int cz, unsigned char *blocks, unsigned char *data, unsigned char *heightmap, unsigned char *biome_array) {
+    memset(blocks, 0, 32768); memset(data, 0, 16384); memset(heightmap, 0, 256);
+    if (biome_array) memset(biome_array, BIOME_SKY, 256);
+    EndProvider ep; end_provider_init(&ep,(int64_t)seed);
+    end_fill_blocks(&ep, cx, cz, blocks);
     unsigned char *sky = (unsigned char*)calloc(16384,1);
     if (sky) { recalc_light_and_height(blocks, sky, heightmap); free(sky); }
     end_provider_free(&ep);
