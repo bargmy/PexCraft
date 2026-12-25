@@ -450,10 +450,12 @@ static int dimension_restore_local(int dim) {
     chest_clear_all_tiles();
     furnace_clear_all_tiles();
     if (f) {
-        int ok=read_dimension_entities(f,38) && read_dimension_ticks(f,0);
+        int ok=read_dimension_entities(f,38) && read_dimension_ticks(f,TICKS_DIMENSION);
         fclose(f);
         return ok;
     }
+    fluid_reset();
+    fire_reset();
     /* First visit, including legacy saves with a single active entity list. */
     passive_mobs_read_from_file(NULL,0);
     g_ridden_boat=NULL;
@@ -480,8 +482,6 @@ static int dimension_switch_local(int dim) {
         if (!dimension_restore_local(g_current_dimension)) InterlockedExchange(&g_save_failed,1);
         return 0;
     }
-    fluid_reset();
-    fire_reset();
     torch_change_count=0;
     memset(g_dig_particles,0,sizeof(g_dig_particles));
     return 1;

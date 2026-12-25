@@ -48,7 +48,7 @@ static int fluid_ready(FluidTickCell *ready,int limit,int x0,int x1,int y0,int y
     fluid_reset();
     for (int i=0;i<count;i++) {
         FluidTickCell t=fluid_pending[i];
-        if (t.x<x0 || t.x>x1 || t.y<y0 || t.y>y1 || t.z<z0 || t.z>z1) continue;
+        if (t.x<x0 || t.x>x1 || t.y<y0 || t.y>y1 || t.z<z0 || t.z>z1) { fluid_enqueue(t); continue; }
         if (t.due<=g_ingame_ticks && n<limit) ready[n++]=t;
         else fluid_enqueue(t);
     }

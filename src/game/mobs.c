@@ -5366,7 +5366,15 @@ static PexMobSpawnerRuntime *passive_spawner_runtime_125(int x, int y, int z) {
     /* New worlds should get this from TileEntityMobSpawner.EntityId.  Existing
        PexCraft chunks did not persist that tag into gameplay state, so this
        context probe is now only a one-time migration/default, not live logic. */
-    sp->type = passive_spawner_type_from_context_125(x, y, z);
+    switch (flat_get_meta(x,y,z)) {
+        case SPAWN_SKELETON: sp->type=PASSIVE_MOB_SKELETON; break;
+        case SPAWN_ZOMBIE: sp->type=PASSIVE_MOB_ZOMBIE; break;
+        case SPAWN_SPIDER: sp->type=PASSIVE_MOB_SPIDER; break;
+        case SPAWN_SILVERFISH: sp->type=PASSIVE_MOB_SILVERFISH; break;
+        case SPAWN_CAVE_SPIDER: sp->type=PASSIVE_MOB_CAVE_SPIDER; break;
+        case SPAWN_BLAZE: sp->type=PASSIVE_MOB_BLAZE; break;
+        default: sp->type=passive_spawner_type_from_context_125(x,y,z);
+    }
     sp->delay = 20; /* TileEntityMobSpawner ctor. */
     sp->spawn_count = 4;
     sp->max_nearby = 6;
@@ -7656,6 +7664,8 @@ static void passive_mob_apply_physics(PassiveMob *m, float forward, int in_liqui
         if (m->on_ground) {
             /* EntityPig.fall: a saddled pig carrying the local player grants
                When Pigs Fly after a fall greater than five blocks. */
+            if (!was_on_ground && !g_mp_connected && m->fall_distance>0)
+                trample_farmland((int)floorf(m->x),(int)floorf(m->y-.2f),(int)floorf(m->z),m->fall_distance);
             if (!was_on_ground && m->type == PASSIVE_MOB_PIG && m->fall_distance > 5.0f &&
                 g_player_riding_passive_mob == passive_mob_index_of(m)) {
                 pex_achievement_on_pig_fall();

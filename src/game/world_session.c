@@ -8,7 +8,7 @@
 #endif
 
 static void pex_spawn_xp_orb(float x, float y, float z, int value);
-static void flat_generate_chunk_base(int cx, int cz, unsigned char *out, int world_type, long long seed, TerrainProvider *reuse_tp);
+static void flat_generate_chunk_base_with_meta(int,int,unsigned char *,unsigned char *,int,long long,TerrainProvider *,int);
 #ifndef FLAT_CHUNK_BLOCK_COUNT
 #define FLAT_CHUNK_BLOCK_COUNT (FLAT_RENDER_CHUNK * FLAT_RENDER_CHUNK * FLAT_WORLD_HEIGHT)
 #endif
@@ -56,6 +56,12 @@ static void pex_write_projectile_125(FILE *f, const FlatProjectile *p) {
     fwrite(&p->tile_x,sizeof(int),1,f); fwrite(&p->tile_y,sizeof(int),1,f); fwrite(&p->tile_z,sizeof(int),1,f);
     fwrite(&p->in_tile,sizeof(int),1,f); fwrite(&p->in_data,sizeof(int),1,f);
     fwrite(&p->ticks_in_ground,sizeof(int),1,f); fwrite(&p->ticks_in_air,sizeof(int),1,f);
+    if (p->type==FLAT_PROJECTILE_EYE) {
+        fwrite(&p->eye_x,sizeof(float),1,f);
+        fwrite(&p->eye_y,sizeof(float),1,f);
+        fwrite(&p->eye_z,sizeof(float),1,f);
+        fwrite(&p->eye_drops,sizeof(int),1,f);
+    }
     fwrite(&p->arrow_shake,sizeof(int),1,f); fwrite(&p->player_arrow,sizeof(int),1,f); fwrite(&p->arrow_knockback,sizeof(int),1,f);
 }
 
@@ -72,9 +78,13 @@ static int pex_read_projectile_125(FILE *f, FlatProjectile *p) {
     PEX_RD_PROJ(age,int); PEX_RD_PROJ(fire_ticks,int); PEX_RD_PROJ(in_ground,int);
     PEX_RD_PROJ(tile_x,int); PEX_RD_PROJ(tile_y,int); PEX_RD_PROJ(tile_z,int);
     PEX_RD_PROJ(in_tile,int); PEX_RD_PROJ(in_data,int); PEX_RD_PROJ(ticks_in_ground,int); PEX_RD_PROJ(ticks_in_air,int);
+    if (p->type==FLAT_PROJECTILE_EYE) {
+        PEX_RD_PROJ(eye_x,float); PEX_RD_PROJ(eye_y,float); PEX_RD_PROJ(eye_z,float); PEX_RD_PROJ(eye_drops,int);
+        if (!isfinite(p->eye_x) || !isfinite(p->eye_y) || !isfinite(p->eye_z)) return 0;
+    }
     PEX_RD_PROJ(arrow_shake,int); PEX_RD_PROJ(player_arrow,int); PEX_RD_PROJ(arrow_knockback,int);
 #undef PEX_RD_PROJ
-    if(p->type<FLAT_PROJECTILE_POTION||p->type>FLAT_PROJECTILE_PEARL)return 1;
+    if(p->type<FLAT_PROJECTILE_POTION||p->type>FLAT_PROJECTILE_EYE)return 1;
     p->active=1;
     if(!isfinite(p->prev_x)||!isfinite(p->prev_y)||!isfinite(p->prev_z)){p->prev_x=p->x;p->prev_y=p->y;p->prev_z=p->z;}
     if(!isfinite(p->prev_yaw)||!isfinite(p->prev_pitch)){p->prev_yaw=p->yaw;p->prev_pitch=p->pitch;}
@@ -410,6 +420,8 @@ static void pex_save_snapshot_free(PexSaveSnapshot *ss) {
         free(ss->chunks[i].blocks);
         free(ss->chunks[i].meta);
     }
+    free(ss->moving);
+    free(ss->scheduled);
     free(ss->gravity);
     free(ss->pending_drops);
     free(ss);
@@ -452,6 +464,8 @@ static int save_snapshot_add_chunk(PexSaveSnapshot *ss, int lcx, int lcz) {
     return 1;
 }
 
+static int snapshot_environment(PexSaveSnapshot *ss);
+static int restore_environment(FILE *f, int present, int include_weather);
 static PexSaveSnapshot *pex_save_snapshot_metadata(int write_world_state) {
     player_capabilities_apply_game_mode();
     PexSaveSnapshot *ss = (PexSaveSnapshot*)calloc(1, sizeof(PexSaveSnapshot));
@@ -472,6 +486,10 @@ static PexSaveSnapshot *pex_save_snapshot_metadata(int write_world_state) {
             if (fb->active && fb->block_id==BLOCK_TNT) ss->tnt[ss->tnt_count++]=*fb;
             if (fb->active && (fb->block_id==BLOCK_SAND || fb->block_id==BLOCK_GRAVEL))
                 ss->falling[ss->falling_count++]=*fb;
+        }
+        if (!snapshot_environment(ss)) {
+            pex_save_snapshot_free(ss);
+            return NULL;
         }
         if (gravity_count) {
             if (gravity_count>FLAT_WORLD_HEIGHT*FLAT_WORLD_SIZE*FLAT_WORLD_SIZE ||
@@ -776,7 +794,7 @@ static int save_snapshot_one_chunk(PexSaveSnapshot *ss, PexSaveChunkSnapshot *cs
     unsigned char *base = (unsigned char*)malloc(FLAT_CHUNK_BLOCK_COUNT);
     if (!base) return 0;
 
-    flat_generate_chunk_base(cx, cz, base, ss->world_type, ss->world_seed, NULL);
+    flat_generate_chunk_base_with_meta(cx,cz,base,NULL,ss->world_type,ss->world_seed,NULL,ss->dimension);
 
     char path[MAX_PATHBUF];
     snapshot_chunk_delta_path(ss, cx, cz, path, sizeof(path));
@@ -950,6 +968,13 @@ static void write_dimension_ticks(FILE *f, PexSaveSnapshot *ss, int include_bed)
         fwrite(&ss->gravity_count,sizeof(int),1,f);
         if (ss->gravity_count) fwrite(ss->gravity,sizeof(GravityTick),ss->gravity_count,f);
     }
+    fwrite("ENV1",1,4,f);
+    if (include_bed) fwrite(&ss->weather,sizeof(ss->weather),1,f);
+    fwrite(&ss->scheduled_count,sizeof(int),1,f);
+    if (ss->scheduled_count) fwrite(ss->scheduled,sizeof(CircuitTick),ss->scheduled_count,f);
+    fwrite(&ss->moving_count,sizeof(int),1,f);
+    if (ss->moving_count) fwrite(ss->moving,sizeof(PistonMotion),ss->moving_count,f);
+    if (include_bed) fwrite("DONE",1,4,f);
 }
 
 static int save_snapshot_world_state(PexSaveSnapshot *ss) {
@@ -968,7 +993,7 @@ static int save_snapshot_world_state(PexSaveSnapshot *ss) {
     if (!f) { pex_logf("save world-state failed open path=%s", tmp); return 0; }
 
     char magic[8] = {'L','E','V','E','L','S','T','1'};
-    int version = ss->pending_drop_count ? 38 : 37;
+    int version = 39;
     int w = FLAT_WORLD_SIZE;
     int h = FLAT_WORLD_HEIGHT;
     int y_min = FLAT_WORLD_Y_MIN;
@@ -1344,8 +1369,8 @@ static int read_dimension_entities(FILE *f, int version) {
     memset(g_jukebox_tiles, 0, sizeof(g_jukebox_tiles));
     if (version >= 21) {
         int vehicle_count = 0;
-        if (fread(&vehicle_count, sizeof(vehicle_count), 1, f) == 1) {
-            if (vehicle_count < 0) vehicle_count = 0;
+        if (fread(&vehicle_count,sizeof(int),1,f)!=1 || vehicle_count<0) return 0;
+        {
             if (vehicle_count > MAX_VEHICLE_ENTITIES) return 0;
             for (int i = 0; i < vehicle_count; ++i) {
                 FlatVehicle *v = &g_vehicles[i];
@@ -1355,8 +1380,7 @@ static int read_dimension_entities(FILE *f, int version) {
                     fread(&v->mx, sizeof(float), 1, f) != 1 || fread(&v->my, sizeof(float), 1, f) != 1 || fread(&v->mz, sizeof(float), 1, f) != 1 ||
                     fread(&v->yaw, sizeof(float), 1, f) != 1 ||
                     fread(&v->age, sizeof(int), 1, f) != 1) {
-                    memset(v, 0, sizeof(*v));
-                    break;
+                    return 0;
                 }
                 if (v->type > 0) {
                     v->active = 1;
@@ -1365,16 +1389,15 @@ static int read_dimension_entities(FILE *f, int version) {
             }
         }
         int jukebox_count = 0;
-        if (fread(&jukebox_count, sizeof(jukebox_count), 1, f) == 1) {
-            if (jukebox_count < 0) jukebox_count = 0;
+        if (fread(&jukebox_count,sizeof(int),1,f)!=1 || jukebox_count<0) return 0;
+        {
             if (jukebox_count > MAX_JUKEBOX_TILES) return 0;
             for (int i = 0; i < jukebox_count; ++i) {
                 JukeboxTile *jt = &g_jukebox_tiles[i];
                 memset(jt, 0, sizeof(*jt));
                 if (fread(&jt->x, sizeof(int), 1, f) != 1 || fread(&jt->y, sizeof(int), 1, f) != 1 ||
                     fread(&jt->z, sizeof(int), 1, f) != 1 || fread(&jt->record_item, sizeof(int), 1, f) != 1) {
-                    memset(jt, 0, sizeof(*jt));
-                    break;
+                    return 0;
                 }
                 if (jt->record_item > 0) jt->active = 1;
             }
@@ -1385,7 +1408,9 @@ static int read_dimension_entities(FILE *f, int version) {
     return !ferror(f);
 }
 
-static int read_dimension_ticks(FILE *f, int include_bed) {
+enum { TICKS_DIMENSION, TICKS_LEGACY_WORLD, TICKS_WORLD };
+static int read_dimension_ticks(FILE *f,int format) {
+    int include_bed=format!=TICKS_DIMENSION;
     g_note_count = 0;
     char tag[4];
     int notes;
@@ -1498,9 +1523,13 @@ static int read_dimension_ticks(FILE *f, int include_bed) {
                 llabs((long long)t.x)<=30000000 && llabs((long long)t.z)<=30000000 &&
                 (t.id==BLOCK_SAND || t.id==BLOCK_GRAVEL)) gravity_ticks[gravity_count++]=t;
         }
-        if (!include_bed) have_tag=fread(tag,1,4,f)==4;
+        have_tag=fread(tag,1,4,f)==4;
     }
-    return include_bed || (have_tag && !memcmp(tag,"DONE",4));
+    int env=have_tag && !memcmp(tag,"ENV1",4);
+    if (!restore_environment(f,env,include_bed)) return 0;
+    if (env) have_tag=fread(tag,1,4,f)==4;
+    if (format==TICKS_LEGACY_WORLD && !env) return !have_tag && !ferror(f);
+    return have_tag && !memcmp(tag,"DONE",4) && (format!=TICKS_WORLD || env);
 }
 
 /* A recognized state file that fails validation must never enter the
@@ -1530,7 +1559,7 @@ static int load_current_world_state(void) {
     }
 
     int ok_magic =
-        (memcmp(magic, "LEVELST1", 8) == 0 && version >= 13 && version <= 38) ||
+        (memcmp(magic, "LEVELST1", 8) == 0 && version >= 13 && version <= 39) ||
         (memcmp(magic, "PXCFLAT4", 8) == 0 && version == 4) ||
         (memcmp(magic, "PXCFLAT6", 8) == 0 && version == 6) ||
         (memcmp(magic, "PXCFLAT7", 8) == 0 && version == 7) ||
@@ -1709,23 +1738,21 @@ static int load_current_world_state(void) {
     g_next_map_id = 0;
     if (version >= 22) {
         int potion_count = 0;
-        if (fread(&potion_count, sizeof(potion_count), 1, f) == 1) {
-            if (potion_count < 0) potion_count = 0;
-            if (potion_count > PEX_POTION_MAX) potion_count = PEX_POTION_MAX;
+        if (fread(&potion_count,sizeof(int),1,f)!=1 || potion_count<0 || potion_count>PEX_POTION_MAX) { fclose(f); return 0; }
+        {
             for (int i = 0; i < potion_count; ++i) {
                 int id = 0, dur = 0, amp = 0;
-                if (fread(&id, sizeof(int), 1, f) != 1 || fread(&dur, sizeof(int), 1, f) != 1 || fread(&amp, sizeof(int), 1, f) != 1) break;
+                if (fread(&id, sizeof(int), 1, f) != 1 || fread(&dur, sizeof(int), 1, f) != 1 || fread(&amp, sizeof(int), 1, f) != 1) { fclose(f); return 0; }
                 if (id > 0 && id < PEX_POTION_MAX && dur > 0) {
                     g_player_potion_effects[id].duration = dur;
                     g_player_potion_effects[id].amplifier = amp < 0 ? 0 : amp;
                 }
             }
         }
-        if (fread(&g_next_map_id, sizeof(g_next_map_id), 1, f) != 1) g_next_map_id = 0;
+        if (fread(&g_next_map_id, sizeof(g_next_map_id), 1, f) != 1) { fclose(f); return 0; }
         int map_count = 0;
-        if (fread(&map_count, sizeof(map_count), 1, f) == 1) {
-            if (map_count < 0) map_count = 0;
-            if (map_count > MAX_MAP_DATA) { fclose(f); return 0; }
+        if (fread(&map_count,sizeof(int),1,f)!=1 || map_count<0 || map_count>MAX_MAP_DATA) { fclose(f); return 0; }
+        {
             for (int i = 0; i < map_count; ++i) {
                 PexMapData *m = &g_map_data[i];
                 memset(m, 0, sizeof(*m));
@@ -1733,8 +1760,7 @@ static int load_current_world_state(void) {
                     fread(&m->z_center, sizeof(int), 1, f) != 1 || fread(&m->dimension, sizeof(int), 1, f) != 1 ||
                     fread(&m->scale, sizeof(int), 1, f) != 1 || fread(&m->tick, sizeof(int), 1, f) != 1 ||
                     fread(m->colors, 1, sizeof(m->colors), f) != sizeof(m->colors)) {
-                    memset(m, 0, sizeof(*m));
-                    break;
+                    fclose(f); return 0;
                 }
                 if (m->scale < 0) m->scale = 0;
                 if (m->scale > 4) m->scale = 4;
@@ -1743,7 +1769,7 @@ static int load_current_world_state(void) {
             }
         }
     }
-    if (!read_dimension_ticks(f,1)) { fclose(f); return 0; }
+    if (!read_dimension_ticks(f,version>=39 ? TICKS_WORLD : TICKS_LEGACY_WORLD)) { fclose(f); return 0; }
     g_passive_mobs_need_initial_spawn = (version < 16) ? 1 : 0;
     fclose(f);
 
@@ -1988,6 +2014,7 @@ static void world_quit_clear_session_state(void) {
     g_portal_timer = g_portal_cooldown = 0;
     g_time_in_portal = g_prev_time_in_portal = 0;
     memset(&g_worldgen, 0, sizeof(g_worldgen));
+    local_weather=(LocalWeather){0};
     g_local_autosave_paused = g_local_downfall = 0;
     g_loaded_world_dir[0] = 0;
     g_loaded_world_name[0] = 0;

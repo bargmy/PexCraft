@@ -76,6 +76,18 @@ int main(void) {
     char dir[] = "/tmp/pexcraft-test-XXXXXX";
     assert(mkdtemp(dir) && chdir(dir) == 0);
     printf("Test directory %s\n", dir);
+    /* A short raw delta must not partially replace a generated chunk. */
+    unsigned char *blocks=malloc(FLAT_CHUNK_BLOCK_COUNT), *metadata=malloc(FLAT_CHUNK_BLOCK_COUNT);
+    assert(blocks && metadata && mkdir("staging",0700)==0 && mkdir("staging/chunks",0700)==0);
+    memset(blocks,1,FLAT_CHUNK_BLOCK_COUNT);
+    memset(metadata,2,FLAT_CHUNK_BLOCK_COUNT);
+    FILE *delta=fopen("staging/chunks/c.0.0.dat","wb");
+    int header[]={0,0,FLAT_CHUNK_BLOCK_COUNT};
+    assert(delta && fwrite("CHNKDLT2",1,8,delta)==8 && fwrite(header,sizeof(int),3,delta)==3);
+    assert(fwrite(metadata,1,FLAT_CHUNK_BLOCK_COUNT,delta)==FLAT_CHUNK_BLOCK_COUNT && !fclose(delta));
+    flat_load_chunk_delta_for_dimension_dir("staging",0,0,0,blocks,metadata);
+    for (int i=0;i<FLAT_CHUNK_BLOCK_COUNT;i++) assert(blocks[i]==1 && metadata[i]==2);
+    free(blocks); free(metadata);
     check_seed("42", 42);
     check_seed("-9223372036854775808", INT64_MIN);
     check_seed("9223372036854775807", INT64_MAX);
@@ -115,6 +127,10 @@ int main(void) {
         flat_set_meta_raw(x,71,6,1);
     }
     flat_end_persistent_edit();
+    flat_begin_persistent_edit();
+    piston_move(6,72,6,BLOCK_STONE,0,5,1,0);
+    piston_moves[0].age=1;
+    flat_end_persistent_edit();
     /* The stone plate has no timer, as in an orphaned legacy chunk. */
     g_pressure_plate_timers[1]=(PressurePlateTimer){1,5,71,6,7};
     g_player_potion_effects[1].duration = 1234;
@@ -145,6 +161,15 @@ int main(void) {
     g_chest_tiles[11]=(ChestTile){.active=1,.x=9,.y=65,.z=9};
     dispenser_due[7]=g_ingame_ticks+2;
     dispenser_powered[11]=1;
+    fluid_schedule_at(4,70,6,BLOCK_WATER,g_ingame_ticks+3);
+    fire_schedule(5,70,6);
+    int delay=fire_updates[0].due-g_ingame_ticks;
+    local_weather=(LocalWeather){0,1,0,1};
+    tick_local_weather();
+    assert(g_local_downfall && local_weather.thunder);
+    tick_local_weather();
+    assert(local_weather.rain_time>=12000 && local_weather.rain_time<24000);
+    assert(local_weather.thunder_time>=3600 && local_weather.thunder_time<15600);
     save_world_state_sync();
     g_note_count = 0;
     g_home_bed.valid = 0;
@@ -154,6 +179,14 @@ int main(void) {
     g_button_timers[0].active=g_pressure_plate_timers[0].active=0;
     g_ingame_ticks+=100;
     assert(load_current_world_state());
+    assert(piston_count==1 && piston_moves[0].age==1 && flat_get_block(6,72,6)==BLOCK_PISTON_MOVING);
+    piston_advance();
+    assert(piston_count && piston_moves[0].age==2);
+    piston_advance();
+    assert(!piston_count && flat_get_block(6,72,6)==BLOCK_STONE);
+    assert(fluid_count && fluid_pending[0].due==g_ingame_ticks+3);
+    assert(fire_count && fire_updates[0].due==g_ingame_ticks+delay);
+    assert(local_weather.thunder && g_local_downfall);
     assert(g_vehicles[0].active && g_vehicles[0].type==FLAT_VEHICLE_BOAT && g_vehicles[0].x==-5.5f);
     assert(g_vehicles[0].prev_y==65.25f && g_vehicles[0].mx==.125f && g_vehicles[0].prev_yaw==83);
     assert(!g_vehicles[0].hit_ticks && !g_vehicles[0].damage_taken && !g_ridden_boat);
@@ -184,6 +217,7 @@ int main(void) {
     g_chest_tiles[pending].slots[0]=make_stack(ITEM_DIAMOND,11,0);
     assert(dimension_switch_local(PEX_DIM_NETHER));
     g_current_dimension=PEX_DIM_NETHER;
+    assert(!fire_count && !fluid_count);
     assert(chest_find_tile(8,65,9)<0 && !g_vehicles[0].active && !gravity_count);
     assert(g_next_map_id==13 && g_home_bed.valid && g_player_potion_effects[1].duration==1234);
     int nether=chest_alloc_tile(8,65,9);
@@ -191,6 +225,7 @@ int main(void) {
     g_chest_tiles[nether].slots[0]=make_stack(ITEM_ARROW,3,0);
     assert(dimension_switch_local(PEX_DIM_OVERWORLD));
     g_current_dimension=PEX_DIM_OVERWORLD;
+    assert(fire_count && fluid_count && local_weather.thunder);
     int overworld=chest_find_tile(8,65,9);
     assert(overworld>=0 && g_chest_tiles[overworld].slots[0].count==11 && g_vehicles[0].active);
     assert(gravity_count==1 && g_falling_blocks[1].age==8);
@@ -218,6 +253,34 @@ int main(void) {
     g_player_health = 3;
     save_world_state_sync();
     assert(g_save_failed && g_save_dirty && load_current_world_state() && g_player_health == 17);
+    /* Truncate a disposable copy halfway through the map pixels. */
+    FILE *source=open_world_state_file();
+    assert(source && !fseek(source,0,SEEK_END));
+    long length=ftell(source);
+    rewind(source);
+    unsigned char *data=malloc(length);
+    assert(data && fread(data,1,length,source)==(size_t)length);
+    fclose(source);
+    unsigned char *pixels=memmem(data,length,g_map_data[0].colors,sizeof(g_map_data[0].colors));
+    assert(pixels && mkdir("partial",0700)==0);
+    FILE *partial=fopen("partial/level.dat","wb");
+    size_t cut=(pixels-data)+sizeof(g_map_data[0].colors)/2;
+    assert(partial && fwrite(data,1,cut,partial)==cut && !fclose(partial));
+    /* A complete older world ends before ENV1. A version 39 copy must
+       have both the environment and the completion marker. */
+    unsigned char *env=memmem(data+cut,length-cut,"ENV1",4);
+    assert(env && mkdir("legacy",0700)==0);
+    FILE *legacy=fopen("legacy/level.dat","wb");
+    int old_version=38;
+    memcpy(data+8,&old_version,sizeof(int));
+    assert(legacy && fwrite(data,1,env-data,legacy)==(size_t)(env-data) && !fclose(legacy));
+    strcpy(g_loaded_world_dir,"legacy");
+    g_load_state_skip_terrain_rebuild=1;
+    assert(load_current_world_state() && !world_state_read_failed);
+    g_load_state_skip_terrain_rebuild=0;
+    free(data);
+    strcpy(g_loaded_world_dir,"partial");
+    assert(!load_current_world_state() && world_state_read_failed);
     assert(mkdir("broken",0700)==0);
     FILE *bad=fopen("broken/level.dat","wb");
     assert(bad && fwrite("LEVELST1",1,8,bad)==8 && !fclose(bad));

@@ -2218,6 +2218,7 @@ typedef struct PexMapData {
 #define FLAT_PROJECTILE_SNOWBALL 6
 #define FLAT_PROJECTILE_EGG 7
 #define FLAT_PROJECTILE_PEARL 8
+#define FLAT_PROJECTILE_EYE 9
 
 typedef struct FlatProjectile {
     int active;
@@ -2243,6 +2244,8 @@ typedef struct FlatProjectile {
     int arrow_shake;
     int player_arrow;
     int arrow_knockback;
+    float eye_x,eye_y,eye_z;
+    int eye_drops;
 } FlatProjectile;
 
 typedef struct FlatXPOrb {
@@ -2481,6 +2484,11 @@ static int g_psp_spawn_surface_ground_y = 0;
 #define SAVE_MESSAGE_TICKS 40
 static int g_save_dirty = 0;
 static int g_local_autosave_paused, g_local_downfall;
+typedef struct {
+    int rain, rain_time, thunder, thunder_time;
+    float rain_strength, thunder_strength;
+} LocalWeather;
+static LocalWeather local_weather;
 static volatile LONG g_save_failed = 0;
 static int g_last_autosave_tick = 0;
 static int g_save_message_ticks = 0;
@@ -2588,6 +2596,11 @@ typedef struct PexSaveSnapshot {
     int dimension;
     BedPosition home_bed;
     int falling_count, gravity_count;
+    CircuitTick *scheduled;
+    int scheduled_count;
+    PistonMotion *moving;
+    int moving_count;
+    LocalWeather weather;
     GravityTick *gravity;
     FlatFallingBlock falling[MAX_FALLING_BLOCK_ENTITIES];
     int tnt_count, circuit_count, contact_count;

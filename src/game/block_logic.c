@@ -71,6 +71,12 @@ static int check_end_portal_complete(int fx, int fy, int fz) {
     /* Try all possible NW corners where (fx, fz) could be one of the 12 ring slots */
     for (int ox = fx - 4; ox <= fx; ox++) {
         for (int oz = fz - 4; oz <= fz; oz++) {
+            /* The last inserted eye defines the inward search direction.
+               Java tests the other eleven frames only for presence and eyes. */
+            int facing=flat_get_meta(fx,fy,fz)&3;
+            int dx=fx-ox,dz=fz-oz;
+            if (!((dx>=1 && dx<=3 && ((dz==0 && facing==0) || (dz==4 && facing==2))) ||
+                  (dz>=1 && dz<=3 && ((dx==0 && facing==3) || (dx==4 && facing==1))))) continue;
             int all_ok = 1;
             for (int i = 0; i < 12; i++) {
                 int tx = ox + ring[i][0];

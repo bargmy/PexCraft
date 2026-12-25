@@ -1131,6 +1131,7 @@ static void ingame_tick(void) {
     int input_active = (g_screen == SCREEN_INGAME && !g_player_dead);
 
     g_ingame_ticks++;
+    tick_local_weather();
     chest_tick_lids();
     if (!(g_mp_connected && pex_java47_is_playing() && !pex_java47_daylight_cycle_enabled())) g_world_time++;
     pex_stats_tick();
@@ -1596,6 +1597,9 @@ static void ingame_tick(void) {
        multiplayer, only the server's health/status packets may apply damage. */
     if (g_player_on_ground) {
         if (!g_mp_connected) {
+            if (!was_on_ground && !g_creative_flying && g_player_fall_distance>0)
+                trample_farmland((int)floorf(g_player_x),(int)floorf(g_player_y-1.62f-.2f),
+                                 (int)floorf(g_player_z),g_player_fall_distance);
             if (!was_on_ground && !g_creative_flying && g_player_fall_distance >= 2.0f) {
                 pex_stats_add_general(PEX_STAT_FALL_CM, (long long)floorf(g_player_fall_distance * 100.0f + 0.5f));
             }

@@ -28,7 +28,7 @@ static void fire_unschedule(int i) {
     fire_next[i]=fire_next[fire_count];
 }
 static unsigned fire_lcg;
-static JavaRandom fire_clock;
+
 static const int fire_dirs[6][3] = {
     {1,0,0},{-1,0,0},{0,-1,0},{0,1,0},{0,0,-1},{0,0,1}
 };
@@ -51,7 +51,8 @@ static void fire_schedule(int x, int y, int z) {
 }
 
 static int fire_rain_at(int x, int y, int z) {
-    if (!g_local_downfall || g_current_dimension != 0) return 0;
+    if (g_current_dimension!=0 || (local_weather.rain==g_local_downfall ?
+            local_weather.rain_strength<=.2 : !g_local_downfall)) return 0;
     world_biomes_init();
     WorldBiome *b = &world_biome_list[g_world_type==0 ? BIOME_PLAINS : passive_current_biome_id_at(x,z)];
     if (b->enableSnow || b->rainfall <= 0) return 0;
@@ -223,7 +224,8 @@ static void fire_random_ticks(void) {
                 int x=a*16+(int)(bits&15), z=b*16+(int)((bits>>8)&15);
                 int y=sy*16+(int)((bits>>16)&15);
                 int id=flat_get_block(x,y,z);
-                if (id==BLOCK_FARMLAND || id==BLOCK_CROPS || id==BLOCK_PUMPKIN_STEM ||
+                if (id==BLOCK_SAPLING || id==BLOCK_BROWN_MUSHROOM || id==BLOCK_RED_MUSHROOM ||
+                    id==BLOCK_FARMLAND || id==BLOCK_CROPS || id==BLOCK_PUMPKIN_STEM ||
                     id==BLOCK_MELON_STEM || id==BLOCK_REEDS || id==BLOCK_CACTUS ||
                     id==BLOCK_NETHER_WART || id==BLOCK_GRASS || id==BLOCK_MYCELIUM) {
                     if (!plant_edit) { flat_begin_persistent_edit(); plant_edit=1; }
@@ -260,7 +262,8 @@ static void update_fire(void) {
     int editing=0;
     for (int i=fire_count-1; i>=0; --i) {
         FireUpdate u=fire_updates[i];
-        if (!flat_chunk_generated_at_block(u.x,u.z) || flat_get_block(u.x,u.y,u.z)!=BLOCK_FIRE) {
+        if (!flat_chunk_generated_at_block(u.x,u.z)) continue;
+        if (flat_get_block(u.x,u.y,u.z)!=BLOCK_FIRE) {
             fire_unschedule(i);
             continue;
         }
@@ -372,4 +375,88 @@ static void update_dispensers(void) {
         dispenser_powered[i]=redstone_receives_power(tile->x,tile->y,tile->z,2);
         if (dispenser_powered[i]) dispense_item(tile);
     }
+}
+
+/* Only copy remaining delays into the save worker's immutable snapshot. */
+static int snapshot_environment(PexSaveSnapshot *ss) {
+    if (piston_count) {
+        ss->moving=malloc(sizeof(PistonMotion)*piston_count);
+        if (!ss->moving) return 0;
+        memcpy(ss->moving,piston_moves,sizeof(PistonMotion)*piston_count);
+        ss->moving_count=piston_count;
+    }
+    ss->weather=local_weather;
+    ss->weather.rain=g_local_downfall;
+    ss->scheduled_count=fluid_count+fire_count;
+    if (!ss->scheduled_count) return 1;
+    ss->scheduled=malloc(sizeof(CircuitTick)*ss->scheduled_count);
+    if (!ss->scheduled) return 0;
+    for (int i=0;i<fluid_count;i++) {
+        FluidTickCell t=fluid_pending[i];
+        ss->scheduled[i]=(CircuitTick){t.x,t.y,t.z,t.id,t.due>g_ingame_ticks ? t.due-g_ingame_ticks : 0};
+    }
+    for (int i=0;i<fire_count;i++) {
+        FireUpdate t=fire_updates[i];
+        ss->scheduled[fluid_count+i]=(CircuitTick){t.x,t.y,t.z,BLOCK_FIRE,t.due>g_ingame_ticks ? t.due-g_ingame_ticks : 0};
+    }
+    return 1;
+}
+
+static int restore_environment(FILE *f,int present,int include_weather) {
+    fluid_reset();
+    fire_reset();
+    if (include_weather) {
+        LocalWeather w={0};
+        if (present && fread(&w,sizeof(w),1,f)!=1) return 0;
+        if ((unsigned)w.rain>1 || (unsigned)w.thunder>1 ||
+            (unsigned)w.rain_time>=180000 || (unsigned)w.thunder_time>=180000) return 0;
+        if (!(w.rain_strength>=0 && w.rain_strength<=1 && w.thunder_strength>=0 && w.thunder_strength<=1)) return 0;
+        local_weather=w;
+        g_local_downfall=w.rain;
+    }
+    if (!present) return 1;
+    int count;
+    if (fread(&count,sizeof(int),1,f)!=1 || count<0 || count>FLUID_TICK_MAX+4096) return 0;
+    for (int i=0;i<count;i++) {
+        CircuitTick t;
+        if (fread(&t,sizeof(t),1,f)!=1 || (unsigned)t.remaining>1000 ||
+            llabs((long long)t.x)>30000000 || llabs((long long)t.z)>30000000 ||
+            t.y<FLAT_WORLD_Y_MIN || t.y>FLAT_WORLD_Y_MAX) return 0;
+        int due=g_ingame_ticks+t.remaining;
+        if (t.id==BLOCK_FIRE) {
+            unsigned short *link=fire_link(t.x,t.y,t.z);
+            if (*link || fire_count>=4096) return 0;
+            *link=(unsigned short)(fire_count+1);
+            fire_updates[fire_count++]=(FireUpdate){t.x,t.y,t.z,due};
+        } else {
+            if ((t.id!=BLOCK_WATER && t.id!=BLOCK_LAVA) || fluid_count>=FLUID_TICK_MAX) return 0;
+            fluid_enqueue((FluidTickCell){t.x,t.y,t.z,due,t.id});
+        }
+    }
+    if (fread(&count,sizeof(int),1,f)!=1 || count<0 || count>MAX_CIRCUIT_TICKS) return 0;
+    for (int i=0;i<count;i++) {
+        PistonMotion m;
+        if (fread(&m,sizeof(m),1,f)!=1 || (unsigned)m.age>2 || (unsigned)m.dir>5 ||
+            (unsigned)m.extending>1 || (unsigned)m.base>1 || m.id<=0 || m.id>124 ||
+            m.id==BLOCK_PISTON_MOVING || (unsigned)m.meta>15 ||
+            m.y<FLAT_WORLD_Y_MIN || m.y>FLAT_WORLD_Y_MAX ||
+            llabs((long long)m.x)>30000000 || llabs((long long)m.z)>30000000) return 0;
+        piston_moves[piston_count++]=m;
+    }
+    return 1;
+}
+
+static void tick_local_weather(void) {
+    if (g_mp_connected || g_current_dimension!=PEX_DIM_OVERWORLD) return;
+    LocalWeather *w=&local_weather;
+    if (w->rain!=g_local_downfall) { w->rain=g_local_downfall; w->rain_time=0; }
+    if (!w->thunder_time)
+        w->thunder_time=w->thunder ? 3600+jr_next_int_bound(&fire_clock,12000) : 12000+jr_next_int_bound(&fire_clock,168000);
+    else if (!--w->thunder_time) w->thunder^=1;
+    if (!w->rain_time)
+        w->rain_time=12000+jr_next_int_bound(&fire_clock,w->rain ? 12000 : 168000);
+    else if (!--w->rain_time) w->rain^=1;
+    w->rain_strength=fminf(1,fmaxf(0,(float)(w->rain_strength+(w->rain ? .01 : -.01))));
+    w->thunder_strength=fminf(1,fmaxf(0,(float)(w->thunder_strength+(w->thunder ? .01 : -.01))));
+    g_local_downfall=w->rain;
 }

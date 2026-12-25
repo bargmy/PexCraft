@@ -878,12 +878,16 @@ static float flat_light_sun_angle(void) {
 }
 
 static int flat_skylight_subtracted(void) {
-    /* Java 1.2.5 World.calculateSkylightSubtracted(), with rain/thunder = 0. */
+    /* World.calculateSkylightSubtracted uses separate rain and thunder factors. */
     float a = flat_light_sun_angle();
     float v = 1.0f - (cosf(a * (float)M_PI * 2.0f) * 2.0f + 0.5f);
     if (v < 0.0f) v = 0.0f;
     if (v > 1.0f) v = 1.0f;
     v = 1.0f - v;
+    if (!g_current_dimension) {
+        float rain=local_weather.rain_strength;
+        v*=(1-rain*5/16)*(1-rain*local_weather.thunder_strength*5/16);
+    }
     v = 1.0f - v;
     return (int)(v * 11.0f);
 }
@@ -989,15 +993,17 @@ static int flat_combined_light(int x, int y, int z) {
 }
 
 static float flat_light_sun_brightness(float partial) {
-    /* World.func_35464_b(float), with rain/thunder/lightning omitted because this
-       port does not yet implement those weather systems. */
+    /* World.func_35464_b(float) */
     float a = flat_light_sun_angle();
     (void)partial;
     float v = 1.0f - (cosf(a * (float)M_PI * 2.0f) * 2.0f + 0.2f);
     if (v < 0.0f) v = 0.0f;
     if (v > 1.0f) v = 1.0f;
     v = 1.0f - v;
-    if (g_local_downfall && g_current_dimension == 0) v *= 11.f/16;
+    if (!g_current_dimension) {
+        float rain=local_weather.rain_strength;
+        v*=(1-rain*5/16)*(1-rain*local_weather.thunder_strength*5/16);
+    }
     return v * 0.8f + 0.2f;
 }
 
@@ -2375,7 +2381,7 @@ static int psp_safe_height_at(int x, int z, long long seed) {
 }
 #endif
 
-static void flat_generate_chunk_base_with_meta(int cx, int cz, unsigned char *out, unsigned char *out_meta, int world_type, long long seed, TerrainProvider *reuse_tp, int dimension) {
+static void generate_chunk_with_loot(int cx, int cz, unsigned char *out, unsigned char *out_meta, int world_type, long long seed, TerrainProvider *reuse_tp, int dimension,DungeonQuery *query) {
     if (!out) return;
     memset(out, 0, FLAT_CHUNK_BLOCK_COUNT);
     if (out_meta) memset(out_meta, 0, FLAT_CHUNK_BLOCK_COUNT);
@@ -2399,7 +2405,8 @@ static void flat_generate_chunk_base_with_meta(int cx, int cz, unsigned char *ou
                         }
                         int bi = flat_chunk_buf_index(lx, y, lz);
                         out[bi] = (unsigned char)id;
-                        if (out_meta && y < 128) {
+                        if (out_meta && id==BLOCK_MOB_SPAWNER && dimension==PEX_DIM_NETHER) out_meta[bi]=SPAWN_BLAZE;
+                        else if (out_meta && y < 128) {
                             int idx = chunk_index(lx, y, lz);
                             unsigned char packed = beta_data[idx >> 1];
                             out_meta[bi] = (unsigned char)((idx & 1) ? ((packed >> 4) & 15) : (packed & 15));
@@ -2476,7 +2483,7 @@ static void flat_generate_chunk_base_with_meta(int cx, int cz, unsigned char *ou
             worldgen_place_structure_blocks(tp, &cv, cx, cz);
             for (int pz = cz - 1; pz <= cz; pz++) {
                 for (int px = cx - 1; px <= cx; px++) {
-                    qm_populate_canvas(tp, &cv, px, pz);
+                    populate_with_loot(tp, &cv, px, pz,query);
                 }
             }
             extract_canvas_chunk(&cv, cx, cz, beta_blocks, beta_data);
@@ -2518,6 +2525,10 @@ static void flat_generate_chunk_base_with_meta(int cx, int cz, unsigned char *ou
             }
         }
     }
+}
+
+static void flat_generate_chunk_base_with_meta(int cx,int cz,unsigned char *out,unsigned char *meta,int type,long long seed,TerrainProvider *tp,int dimension) {
+    generate_chunk_with_loot(cx,cz,out,meta,type,seed,tp,dimension,NULL);
 }
 
 static void flat_generate_chunk_base(int cx, int cz, unsigned char *out, int world_type, long long seed, TerrainProvider *reuse_tp) {
@@ -2584,7 +2595,7 @@ static void flat_load_chunk_delta(int cx, int cz) {
     char path[MAX_PATHBUF];
     flat_build_chunk_delta_path(cx, cz, path, sizeof(path), 0);
     FILE *f = fopen(path, "rb");
-    if (!f) {
+    if (!f && g_current_dimension==PEX_DIM_OVERWORLD) {
         flat_legacy_chunk_delta_path(cx, cz, path, sizeof(path));
         f = fopen(path, "rb");
     }
@@ -2675,7 +2686,7 @@ static void flat_load_chunk_delta_for_dimension_dir(const char *world_dir, int d
     char path[MAX_PATHBUF];
     flat_chunk_delta_path_for_dimension_dir(world_dir, dimension, cx, cz, path, sizeof(path), 0);
     FILE *f = fopen(path, "rb");
-    if (!f) {
+    if (!f && dimension==PEX_DIM_OVERWORLD) {
         flat_legacy_chunk_delta_path_for_dir(world_dir, cx, cz, path, sizeof(path));
         f = fopen(path, "rb");
     }
@@ -2689,9 +2700,16 @@ static void flat_load_chunk_delta_for_dimension_dir(const char *world_dir, int d
         fclose(f);
         return;
     }
-    if (!chunk_delta_read_payload(f, magic, rcx, rcz, count, cx, cz, buf, meta)) {
-        memset(meta, 0, FLAT_CHUNK_BLOCK_COUNT);
+    /* A failed second read must not leave the generated chunk half replaced. */
+    unsigned char *staging=malloc(2u*FLAT_CHUNK_BLOCK_COUNT);
+    if (staging && chunk_delta_read_payload(f,magic,rcx,rcz,count,cx,cz,
+                                            staging,staging+FLAT_CHUNK_BLOCK_COUNT)) {
+        memcpy(buf,staging,FLAT_CHUNK_BLOCK_COUNT);
+        memcpy(meta,staging+FLAT_CHUNK_BLOCK_COUNT,FLAT_CHUNK_BLOCK_COUNT);
+    } else {
+        pex_logf("Rejected incomplete chunk delta at %d,%d in dimension %d",cx,cz,dimension);
     }
+    free(staging);
     fclose(f);
 }
 
@@ -3290,6 +3308,14 @@ static void stream_mark_chunk_generated(int lcx, int lcz) {
     g_flat_world_chunk_generated[lcz][lcx] = 1;
     g_flat_chunk_world_cx[lcz][lcx] = wcx;
     g_flat_chunk_world_cz[lcz][lcx] = wcz;
+    /* Disk chunks hold a safe final block. Only resume a matching motion,
+       so a newer chunk edit wins over a stale world snapshot. */
+    for (int i=0;i<piston_count;i++) {
+        PistonMotion p=piston_moves[i];
+        if (floor_div16(p.x)!=wcx || floor_div16(p.z)!=wcz) continue;
+        if (flat_get_block(p.x,p.y,p.z)==p.id && flat_get_meta(p.x,p.y,p.z)==p.meta)
+            g_flat_blocks[flat_y_index(p.y)][flat_storage_z_index(p.z)][flat_storage_index(p.x)]=BLOCK_PISTON_MOVING;
+    }
     g_flat_chunk_initial_preload[lcz][lcx] = g_stream_generation_keep_completed ? 1 : 0;
 
     if (g_stream_generation_keep_completed) {
@@ -3853,33 +3879,6 @@ static int normal_ore_at(int x, int y, int z) {
     if (y < 45 && (h % 180) < 5) return BLOCK_IRON_ORE;
     if (y < 58 && (h % 115) < 6) return BLOCK_COAL_ORE;
     return 0;
-}
-
-static void normal_place_tree(int x, int z, int ground_y) {
-    int trunk_h = 4 + (int)(normal_world_hash(x, z, 99) % 3);
-    if (ground_y + trunk_h + 2 > FLAT_WORLD_Y_MAX) return;
-    for (int y = ground_y + 1; y <= ground_y + trunk_h; y++) {
-        if (flat_get_block(x, y, z) != 0) return;
-    }
-
-    for (int y = ground_y + 1; y <= ground_y + trunk_h; y++) {
-        g_flat_blocks[flat_y_index(y)][flat_storage_z_index(z)][flat_storage_index(x)] = BLOCK_LOG;
-    }
-
-    int top = ground_y + trunk_h;
-    for (int yy = top - 2; yy <= top + 2; yy++) {
-        int r = (yy >= top + 1) ? 1 : 2;
-        for (int dz = -r; dz <= r; dz++) {
-            for (int dx = -r; dx <= r; dx++) {
-                if (abs(dx) == r && abs(dz) == r && normal_world_hash(x + dx, z + dz, yy) % 3 == 0) continue;
-                int lx = x + dx, lz = z + dz;
-                if (!flat_in_bounds(lx, yy, lz)) continue;
-                if (flat_get_block(lx, yy, lz) == 0) {
-                    g_flat_blocks[flat_y_index(yy)][flat_storage_z_index(lz)][flat_storage_index(lx)] = BLOCK_LEAVES;
-                }
-            }
-        }
-    }
 }
 
 static int normal_world_height_at(int x, int z) {
@@ -5755,6 +5754,30 @@ static int chest_slots_have_items(const ItemStack *slots, int n) {
     return 0;
 }
 
+static int generated_chest_fill(ChestTile *ct,int kind) {
+    int x=ct->x,y=ct->y,z=ct->z,cx=wg_floor_div16(x),cz=wg_floor_div16(z);
+    if (kind==LOOT_DUNGEON) {
+        /* Replay population once on first use to recover the exact loot RNG
+           without sharing mutable tile arrays with generation workers. */
+        DungeonQuery q={.x=x,.y=y,.z=z};
+        unsigned char *blocks=malloc(FLAT_CHUNK_BLOCK_COUNT);
+        if (!blocks) return 0;
+        generate_chunk_with_loot(cx,cz,blocks,NULL,1,g_world_seed,NULL,PEX_DIM_OVERWORLD,&q);
+        free(blocks);
+        if (!q.found) return 0;
+        for (int i=0;i<27;i++) if (q.slots[i].id)
+            ct->slots[i]=make_stack(q.slots[i].id,q.slots[i].count,q.slots[i].damage);
+    } else {
+#if !(defined(PEX_PLATFORM_PSP) && defined(PEX_PSP_MULTIPLAYER_ONLY) && PEX_PSP_MULTIPLAYER_ONLY)
+        WorldgenLootItem loot[16];
+        int n=worldgen_make_loot(kind==LOOT_SMITH ? 4 : kind==LOOT_MINE ? 2 : 1,g_world_seed,cx,cz,x,y,z,loot);
+        for (int i=0;i<n;i++) ct->slots[loot[i].slot]=make_stack(loot[i].id,loot[i].count,loot[i].damage);
+#endif
+    }
+    g_save_dirty=1;
+    return 1;
+}
+
 static int chest_alloc_tile(int x, int y, int z) {
     int existing = chest_find_tile(x, y, z);
     if (existing >= 0) return existing;
@@ -5780,6 +5803,13 @@ static int chest_alloc_tile(int x, int y, int z) {
         memset(g_chest_slots, 0, sizeof(g_chest_slots));
         g_legacy_global_chest_pending = 0;
         g_save_dirty = 1;
+    }
+    else if (!g_mp_connected && flat_get_block(x,y,z)==BLOCK_CHEST) {
+        int kind=flat_get_meta(x,y,z);
+        if (kind>=LOOT_DUNGEON && kind<=LOOT_SMITH && !generated_chest_fill(ct,kind)) {
+            ct->active=0;
+            return -1;
+        }
     }
     return free_i;
 }
@@ -5952,6 +5982,8 @@ static void chest_spawn_stack_like_java(int x, int y, int z, ItemStack st) {
 
 static void chest_drop_contents(int x, int y, int z) {
     int idx = chest_find_tile(x, y, z);
+    if (idx<0 && flat_get_block(x,y,z)==BLOCK_CHEST && flat_get_meta(x,y,z)>=LOOT_DUNGEON)
+        idx=chest_alloc_tile(x,y,z);
     if (idx >= 0) {
         ChestTile *ct = &g_chest_tiles[idx];
         for (int i = 0; i < 27; i++) {
@@ -6959,6 +6991,7 @@ static void chest_on_block_placed(int x, int y, int z) {
             if (neg_wall != pos_wall) facing = pos_wall ? negative : positive;
             else facing = flat_get_meta(nx,y,nz) == negative ? negative : positive;
         }
+        if (flat_get_meta(nx,y,nz)>=LOOT_DUNGEON && chest_alloc_tile(nx,y,nz)<0) continue;
         flat_set_meta_raw(nx,y,nz,facing);
         break;
     }
@@ -9575,6 +9608,58 @@ static void pex_projectile_update_rotation_125(FlatProjectile *p) {
     p->yaw = p->prev_yaw + (target_yaw - p->prev_yaw) * 0.2f;
 }
 
+static JavaRandom fire_clock;
+static void eye_set_course(FlatProjectile *p,float x,float y,float z) {
+    float dx=x-p->x, dz=z-p->z, distance=hypotf(dx,dz);
+    p->eye_x=distance>12 ? p->x+12*dx/distance : x;
+    p->eye_z=distance>12 ? p->z+12*dz/distance : z;
+    p->eye_y=distance>12 ? p->y+8 : y;
+}
+
+static int launch_eye(void) {
+    if (g_current_dimension!=PEX_DIM_OVERWORLD || !g_world_type || !g_world_map_features) return 0;
+    int slot=0;
+    while (slot<MAX_PROJECTILE_ENTITIES && g_projectiles[slot].active) slot++;
+    if (slot==MAX_PROJECTILE_ENTITIES) return 0;
+    int sx[3],sz[3],target=0;
+    worldgen_get_stronghold_coords(g_world_seed,sx,sz);
+    double best=HUGE_VAL;
+    for (int i=0;i<3;i++) {
+        double dx=sx[i]*16+8-(int)g_player_x, dz=sz[i]*16+8-(int)g_player_z;
+        if (dx*dx+dz*dz<best) { best=dx*dx+dz*dz; target=i; }
+    }
+    FlatProjectile *p=&g_projectiles[slot];
+    *p=(FlatProjectile){.active=1,.type=FLAT_PROJECTILE_EYE,
+        .x=g_player_x,.y=g_player_y,.z=g_player_z,
+        .prev_x=g_player_x,.prev_y=g_player_y,.prev_z=g_player_z,
+        .eye_drops=jr_next_int_bound(&fire_clock,5)>0};
+    eye_set_course(p,sx[target]*16+8,64,sz[target]*16+8);
+    return 1;
+}
+
+static void tick_eye(FlatProjectile *p) {
+    p->x+=p->mx; p->y+=p->my; p->z+=p->mz;
+    float dx=p->eye_x-p->x, dz=p->eye_z-p->z;
+    float d=hypotf(dx,dz), speed=hypotf(p->mx,p->mz);
+    speed+=(d-speed)*.0025f;
+    if (d<1) { speed*=.8f; p->my*=.8f; }
+    float angle=atan2f(dz,dx);
+    p->mx=cosf(angle)*speed;
+    p->mz=sinf(angle)*speed;
+    p->my+=((p->y<p->eye_y ? 1.f : -1.f)-p->my)*.015f;
+    float x=p->x-.25f*p->mx,y=p->y-.25f*p->my,z=p->z-.25f*p->mz;
+    if (block_is_water(flat_get_block((int)floorf(p->x),(int)floorf(p->y),(int)floorf(p->z)))) {
+        for (int i=0;i<4;i++) add_bubble_particle(x,y,z,p->mx,p->my,p->mz);
+    } else add_portal_particle(x+.6f*pex_rand_float01()-.3f,y-.5f,z+.6f*pex_rand_float01()-.3f,p->mx,p->my,p->mz);
+    if (p->age<=80) return;
+    p->active=0;
+    if (p->eye_drops) spawn_item_stack(p->x,p->y,p->z,make_stack(ITEM_EYE_OF_ENDER,1,0),1);
+    else for (int i=0;i<8;i++) {
+        DigParticle *chip=alloc_effect_particle(PARTICLE_FOOD,p->x,p->y,p->z);
+        if (chip) { chip->tile=item_icon_tile(ITEM_EYE_OF_ENDER); chip->gravity=1; chip->scale=1; chip->max_age=8+rand()%12; }
+    }
+}
+
 static void update_projectiles(void) {
     for (int i = 0; i < MAX_PROJECTILE_ENTITIES; ++i) {
         FlatProjectile *p = &g_projectiles[i];
@@ -9588,6 +9673,7 @@ static void update_projectiles(void) {
            tick; never let 1.2.5 local impact/damage logic delete or explode
            them before the server sends Destroy Entities. */
         if (g_mp_connected && p->owner_type == 2) continue;
+        if (p->type==FLAT_PROJECTILE_EYE) { tick_eye(p); continue; }
         /* Base entity water contact is sampled before the flight step. */
         float radius = projectile_half_width(p->type);
         float extent = radius-.001f;
@@ -9986,23 +10072,13 @@ static int try_use_potion_item(ItemStack *held) {
     return 1;
 }
 
-static int bone_meal_grow_tree_at(int x, int y, int z) {
-    int below = flat_get_block(x, y - 1, z);
-    if (below != BLOCK_GRASS && below != BLOCK_DIRT) return 0;
-    if (flat_get_block(x, y, z) != BLOCK_SAPLING) return 0;
-    int meta = flat_get_meta(x, y, z) & 3;
+
+static int grow_large_plant(int x,int y,int z,JavaRandom *r);
+static int bone_meal_grow_tree_at(int x,int y,int z) {
     flat_begin_persistent_edit();
-    flat_set_block(x, y, z, 0);
-    normal_place_tree(x, z, y - 1);
-    if (flat_get_block(x, y, z) == 0) {
-        flat_set_block(x, y, z, BLOCK_SAPLING);
-        flat_set_meta_raw(x, y, z, meta);
-        flat_end_persistent_edit();
-        return 0;
-    }
+    int ok=grow_large_plant(x,y,z,&fire_clock);
     flat_end_persistent_edit();
-    unsupported_block_neighbor_cleanup(x, y, z);
-    return 1;
+    return ok;
 }
 
 static int bone_meal_on_grass_at(int x, int y, int z) {
@@ -10040,7 +10116,7 @@ static int try_use_dye_item(ItemStack *held, const FlatRayHit *hit, int target_i
     }
 
     if (dmg != 15) return 0;
-    if (target_id == BLOCK_SAPLING) {
+    if (target_id == BLOCK_SAPLING || target_id == BLOCK_RED_MUSHROOM || target_id == BLOCK_BROWN_MUSHROOM) {
         if (!bone_meal_grow_tree_at(hit->bx, hit->by, hit->bz)) return 0;
     } else if (target_id == BLOCK_CROPS || target_id == BLOCK_PUMPKIN_STEM || target_id == BLOCK_MELON_STEM) {
         flat_begin_persistent_edit();
@@ -10607,6 +10683,7 @@ static int try_throw_item(ItemStack *held, int clicked_block) {
     int id = held->id, type;
     if (id == ITEM_SNOWBALL) type = FLAT_PROJECTILE_SNOWBALL;
     else if (id == ITEM_EGG) type = FLAT_PROJECTILE_EGG;
+    else if (id == ITEM_EYE_OF_ENDER) type = FLAT_PROJECTILE_EYE;
     else if (id == ITEM_ENDER_PEARL) type = FLAT_PROJECTILE_PEARL;
     else return 0;
     if (g_mp_connected) {
@@ -10614,7 +10691,7 @@ static int try_throw_item(ItemStack *held, int clicked_block) {
         return 1;
     }
     if (id == ITEM_ENDER_PEARL && (player_is_creative() || g_ridden_boat || g_player_riding_passive_mob >= 0)) return 0;
-    if (!pex_spawn_projectile_with_speed(type,0,1.5f,0,0)) return 0;
+    if (type==FLAT_PROJECTILE_EYE ? !launch_eye() : !pex_spawn_projectile_with_speed(type,0,1.5f,0,0)) return 0;
     pex_sound_play("random.bow",0.5f,0.4f / (pex_rand_float01()*0.4f+0.8f));
     consume_held_stack_one(held,0);
     pex_stats_add_used(id,1);
@@ -10888,6 +10965,7 @@ static void bed_wake(int rested) {
     if (!rested || !bed_is_intact(g_sleep_bed)) return;
     g_home_bed = g_sleep_bed;
     g_world_time += 24000 - g_world_time % 24000;
+    local_weather=(LocalWeather){0};
     g_local_downfall = 0;
     if (bed_exit(g_home_bed,&g_player_x,&g_player_y,&g_player_z)) {
         g_player_prev_x=g_player_x; g_player_prev_y=g_player_y; g_player_prev_z=g_player_z;
@@ -11059,7 +11137,8 @@ static void ingame_right_click_impl(int *clicked_block) {
         if (g_mp_connected) pex_net_send_block_interact(hit.bx, hit.by, hit.bz, hit.face);
         return;
     }
-    if (try_throw_item(held,1) || fill_water_bottle(held)) return;
+    if ((target_id!=BLOCK_END_PORTAL_FRAME || held->id!=ITEM_EYE_OF_ENDER) && try_throw_item(held,1)) return;
+    if (fill_water_bottle(held)) return;
     if (item_food_heal_amount(held->id) > 0 || held->id == ITEM_BUCKET_MILK ||
         (held->id == ITEM_POTION && !(held->damage & 16384))) {
         if (g_mp_connected) {

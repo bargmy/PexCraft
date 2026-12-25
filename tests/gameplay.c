@@ -947,7 +947,47 @@ static void test_neighbor_faces(void) {
     puts("Terrain face matrix and covered lava slope passed");
 }
 
+static void test_generated_loot(void) {
+    uint64_t digest=0;
+    for (int seed=0;seed<256;seed++) {
+        WorldgenLootItem slots[27]={0};
+        JavaRandom r;
+        jr_set_seed(&r,seed);
+        dungeon_rolls(&r,slots);
+        for (int i=0;i<27;i++)
+            digest=digest*31+slots[i].id*1024+slots[i].count*16+slots[i].damage;
+    }
+    /* Java 1.2.5 dq.a(Random), eight rolls with replacement per chest. */
+    assert(digest==UINT64_C(0x78d58871acf37226));
+    long long seed=g_world_seed;
+    g_world_seed=24;
+    int x=0,y=23,z=5;
+    unsigned char *blocks=malloc(FLAT_CHUNK_BLOCK_COUNT), *meta=malloc(FLAT_CHUNK_BLOCK_COUNT);
+    assert(blocks && meta);
+    flat_generate_chunk_base_with_meta(0,0,blocks,meta,1,g_world_seed,NULL,0);
+    int k=flat_chunk_buf_index(x,y,z);
+    assert(blocks[k]==BLOCK_CHEST && meta[k]==LOOT_DUNGEON);
+    int old=flat_get_block(x,y,z), old_meta=flat_get_meta(x,y,z);
+    flat_set_block_raw(x,y,z,blocks[k]);
+    flat_set_meta_raw(x,y,z,meta[k]);
+    int idx=chest_alloc_tile(x,y,z);
+    assert(idx>=0 && g_chest_tiles[idx].slots[20].id==351 && g_chest_tiles[idx].slots[23].id==2257);
+    stack_clear(&g_chest_tiles[idx].slots[20]);
+    assert(chest_alloc_tile(x,y,z)==idx && !g_chest_tiles[idx].slots[20].id);
+    chest_remove_tile_index(idx);
+    flat_set_block_raw(x,y,z,BLOCK_MOB_SPAWNER);
+    flat_set_meta_raw(x,y,z,SPAWN_SILVERFISH);
+    assert(passive_spawner_runtime_125(x,y,z)->type==PASSIVE_MOB_SILVERFISH);
+    passive_mob_spawner_remove_tile_125(x,y,z);
+    flat_set_block_raw(x,y,z,old);
+    flat_set_meta_raw(x,y,z,old_meta);
+    g_world_seed=seed;
+    free(blocks); free(meta);
+    puts("Java dungeon rolls, generated loot, reopen and spawner identity passed");
+}
+
 static void test_chest_placement(void) {
+    test_generated_loot();
     /* Java 1.2.5 results indexed by first yaw, then second yaw.
        The second chest is placed at (8,80,8) in every case. */
     const char *pairs[2][4] = {
@@ -1330,6 +1370,27 @@ static void test_growth(void) {
     JavaRandom r;
     jr_set_seed(&r,42);
     flat_begin_persistent_edit();
+    for (int i=0;i<6;i++) {
+        int y=145;
+        int id=i<4 ? BLOCK_SAPLING : i==4 ? BLOCK_BROWN_MUSHROOM : BLOCK_RED_MUSHROOM;
+        flat_set_block_raw(8,y-1,8,i<4 ? BLOCK_DIRT : BLOCK_MYCELIUM);
+        flat_set_block_raw(8,y,8,id);
+        flat_set_meta_raw(8,y,8,i<4 ? i : 0);
+        flat_set_block_raw(8,y+1,8,BLOCK_STONE);
+        assert(!grow_large_plant(8,y,8,&r) && flat_get_block(8,y,8)==id);
+        flat_set_block_raw(8,y+1,8,0);
+        assert(grow_large_plant(8,y,8,&r));
+        assert(flat_get_block(8,y,8)==(i<4 ? BLOCK_LOG : i==4 ? BLOCK_BROWN_MUSHROOM_CAP : BLOCK_RED_MUSHROOM_CAP));
+        assert(flat_get_meta(8,y,8)==(i<4 ? i : 10));
+        for (int x=1;x<16;x++) for (int z=1;z<16;z++) for (int h=y;h<y+20;h++)
+            if (flat_get_block(x,h,z)) flat_set_block_raw(x,h,z,0);
+    }
+    flat_set_block_raw(8,145,8,BLOCK_FARMLAND);
+    flat_set_block_raw(8,144,8,0);
+    trample_farmland(8,145,8,.5f);
+    assert(flat_get_block(8,145,8)==BLOCK_FARMLAND);
+    trample_farmland(8,145,8,1.5f);
+    assert(flat_get_block(8,145,8)==BLOCK_DIRT);
     flat_set_block_raw(8,145,8,BLOCK_FARMLAND);
     flat_set_block_raw(12,146,12,BLOCK_STILL_WATER);
     plant_random_tick(8,145,8,BLOCK_FARMLAND,&r);
@@ -2500,6 +2561,29 @@ static void test_sleep_and_portals(void) {
     g_player_health=20;
     g_player_x=8.5f; g_player_y=81.62f; g_player_z=7.5f;
     g_player_yaw=0; g_player_pitch=40;
+    ItemStack eyes=make_stack(ITEM_EYE_OF_ENDER,2,0);
+    g_world_map_features=0;
+    assert(!try_throw_item(&eyes,0) && eyes.count==2);
+    g_world_map_features=1;
+    assert(try_throw_item(&eyes,0) && eyes.count==1);
+    FlatProjectile *eye=&g_projectiles[0];
+    assert(eye->type==FLAT_PROJECTILE_EYE && fabsf(hypotf(eye->eye_x-eye->x,eye->eye_z-eye->z)-12)<.0001f);
+    assert(eye->eye_y==eye->y+8);
+    eye->eye_drops=0;
+    update_projectiles();
+    assert(fabsf(hypotf(eye->mx,eye->mz)-.03f)<.00001f && eye->my==.015f);
+    for (int i=1;i<80;i++) update_projectiles();
+    assert(eye->active);
+    update_projectiles();
+    assert(!eye->active);
+    for (int x=1;x<=5;x++) for (int z=1;z<=5;z++) {
+        if ((x==1 || x==5)==(z==1 || z==5)) continue;
+        flat_set_block_raw(x,65,z,BLOCK_END_PORTAL_FRAME);
+        flat_set_meta_raw(x,65,z,6);
+    }
+    assert(!check_end_portal_complete(3,65,1));
+    flat_set_meta_raw(3,65,1,4);
+    assert(check_end_portal_complete(3,65,1) && flat_get_block(3,65,3)==BLOCK_END_PORTAL);
     for(int z=6;z<=10;z++) for(int x=7;x<=9;x++) flat_set_block_raw(x,79,z,BLOCK_STONE);
     flat_set_block_raw(8,80,8,BLOCK_BED);
     flat_set_block_raw(8,80,9,BLOCK_BED);
@@ -3291,10 +3375,75 @@ static void test_support_and_monsters(void) {
     puts("Rail and plant support, difficulty, ranged AI and contact damage passed");
 }
 
+static void test_generation_reference(void) {
+    /* xq.a() with the default biome manager, three centers per world. */
+    const int centers[][6]={
+        {-88,-696,760,424,-776,552},{-72,-728,856,488,-776,632},
+        {-168,-968,824,360,-456,536},{24,-552,840,440,-792,808},
+        {-120,-1096,1016,552,-760,584},{-88,-568,712,312,-632,600},
+        {-168,-808,1000,552,-712,728},{-72,-904,1048,536,-648,568}
+    };
+    for (int seed=0;seed<8;seed++) {
+        int x[3],z[3];
+        worldgen_get_stronghold_coords(seed,x,z);
+        for (int j=0;j<3;j++)
+            assert(x[j]*16+8==centers[seed][2*j] && z[j]*16+8==centers[seed][2*j+1]);
+    }
+    const double flight[][3]={
+        {3.11256616,82.60909550,4.15008812},{7.23171107,87.66261574,9.64228370},
+        {7.19959719,88.00624318,9.59946288},{7.19999517,88.00695248,9.59999356}
+    };
+    FlatProjectile eye={.y=80};
+    eye_set_course(&eye,48,70,64);
+    for (int i=0;i<4;i++) {
+        for (int j=0;j<20;j++) { ++eye.age; tick_eye(&eye); }
+        assert(fabs(eye.x-flight[i][0])<.00003 && fabs(eye.y-flight[i][1])<.00003 &&
+               fabs(eye.z-flight[i][2])<.00003);
+    }
+    for (int x=0;x<2;x++) for (int z=0;z<2;z++) {
+        int cx=flat_local_chunk_x(16*x),cz=flat_local_chunk_z(16*z);
+        g_flat_world_chunk_generated[cz][cx]=1;
+        g_flat_chunk_world_cx[cz][cx]=x;
+        g_flat_chunk_world_cz[cz][cx]=z;
+    }
+    /* Java zc and ahx, full block and metadata volumes over 32 seeds.
+       Oak, spruce, birch, jungle, brown, red, then 2x2 jungle. */
+    const uint64_t expected[]={
+        UINT64_C(0x7b642dd384170090),UINT64_C(0x4cb8aba03a42c897),
+        UINT64_C(0x99f0b80f1586fccb),UINT64_C(0xedbe0029696eda4d),
+        UINT64_C(0x6884cb4e1503f0a0),UINT64_C(0x3db1c5b7b4b1ea60),UINT64_C(0xacb8c9b3d9785a9e)
+    };
+    for (int k=0;k<7;k++) {
+        uint64_t hash=0;
+        for (int seed=0;seed<32;seed++) {
+            int mushroom=k==4 || k==5;
+            int id=mushroom ? (k==4 ? BLOCK_BROWN_MUSHROOM : BLOCK_RED_MUSHROOM) : BLOCK_SAPLING;
+            for (int x=0;x<32;x++) for (int z=0;z<32;z++)
+                flat_set_block_raw(x,9,z,mushroom ? BLOCK_MYCELIUM : BLOCK_DIRT);
+            int end=k==6 ? 17 : 16;
+            for (int x=16;x<=end;x++) for (int z=16;z<=end;z++) {
+                flat_set_block_raw(x,10,z,id);
+                flat_set_meta_raw(x,10,z,k==6 ? 3 : k<4 ? k : 0);
+            }
+            JavaRandom r;
+            jr_set_seed(&r,seed);
+            assert(grow_large_plant(16,10,16,&r));
+            for (int x=0;x<32;x++) for (int y=9;y<52;y++) for (int z=0;z<32;z++) {
+                int block=flat_get_block(x,y,z);
+                hash=hash*31+block+(flat_get_meta(x,y,z)<<8);
+                if (block) flat_set_block_raw(x,y,z,0);
+            }
+        }
+        assert(hash==expected[k]);
+    }
+    puts("24 Java stronghold centers, Eye trajectory and 224 plant layouts passed");
+}
+
 int main(int argc, char **argv) {
     char dir[] = "/tmp/pex-gameplay-XXXXXX";
     assert(mkdtemp(dir) && !chdir(dir));
     g_opts.sound = 0;
+    if (argc == 2 && !strcmp(argv[1], "--generation")) { test_generation_reference(); return 0; }
     if (argc == 2 && !strcmp(argv[1], "--updates")) { test_support_and_monsters(); return 0; }
     if (argc == 2 && !strcmp(argv[1], "--place")) { test_block_placement(); return 0; }
     if (argc == 2 && !strcmp(argv[1], "--swim")) { test_swimming_and_chests(); return 0; }

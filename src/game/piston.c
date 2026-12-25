@@ -128,6 +128,7 @@ static void piston_advance(void) {
     int count=0;
     for (int i=0;i<piston_count;) {
         PistonMotion *p=&piston_moves[i];
+        if (!flat_chunk_generated_at_block(p->x,p->z)) { ++i; continue; }
         if (flat_get_block(p->x,p->y,p->z)!=BLOCK_PISTON_MOVING) {
             *p=piston_moves[--piston_count];
         } else if (p->age<2) {

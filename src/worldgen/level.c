@@ -1552,11 +1552,24 @@ static int canvas_block_index(GenCanvas *cv, int wx, int y, int wz) {
     int lz = wz - cz * 16; if(lz < 0) lz += 16;
     return canvas_chunk_slot(cv, cx, cz) * 32768 + chunk_index(lx, y, lz);
 }
+/* World population writes to a staging buffer. Saplings use the same
+   generators on the simulation thread with tracked block edits. */
+#ifndef PEXCRAFT_WORLDGEN_ARRAYS_ONLY
+static int flat_get_block(int,int,int);
+static void flat_set_block(int,int,int,int);
+static void flat_set_meta_raw(int,int,int,int);
+#endif
 static unsigned char canvas_get(GenCanvas *cv, int wx, int y, int wz) {
+#ifndef PEXCRAFT_WORLDGEN_ARRAYS_ONLY
+    if (!cv) return flat_get_block(wx,y,wz);
+#endif
     int idx = canvas_block_index(cv, wx, y, wz);
     return idx >= 0 ? cv->blocks[idx] : 0;
 }
 static void canvas_set_with_meta(GenCanvas *cv, int wx, int y, int wz, unsigned char id, unsigned char meta) {
+#ifndef PEXCRAFT_WORLDGEN_ARRAYS_ONLY
+    if (!cv) { flat_set_block(wx,y,wz,id); flat_set_meta_raw(wx,y,wz,meta); return; }
+#endif
     int idx = canvas_block_index(cv, wx, y, wz);
     if(idx >= 0) {
         cv->blocks[idx] = id;
@@ -1788,17 +1801,17 @@ static void canvas_place_vine_column(GenCanvas *cv, int x, int y, int z, int met
 static int canvas_place_tree_custom(GenCanvas *cv, JavaRandom *r, int x, int y, int z, int baseHeight, int woodMeta, int leavesMeta, int vines) {
     int h = jr_next_int_bound(r,3) + baseHeight;
     int ok = 1;
-    if(y < 1 || y + h + 1 > 128) ok = 0;
+    if(y < 1 || y + h + 1 > (cv ? 128 : 256)) ok = 0;
     for(int yy=y; ok && yy<=y+1+h; yy++) {
         int rad = (yy == y) ? 0 : (yy >= y+1+h-2 ? 2 : 1);
         for(int xx=x-rad; ok && xx<=x+rad; xx++) for(int zz=z-rad; ok && zz<=z+rad; zz++) {
-            if(yy < 0 || yy >= 128) { ok=0; break; }
+            if(yy < 0 || yy >= (cv ? 128 : 256)) { ok=0; break; }
             int id = canvas_get(cv,xx,yy,zz);
             if(id != 0 && id != BLK_LEAVES && id != BLK_GRASS && id != BLK_DIRT && id != BLK_LOG) ok = 0;
         }
     }
     int soil = canvas_get(cv,x,y-1,z);
-    if(!ok || (soil != BLK_GRASS && soil != BLK_DIRT) || y >= 128 - h - 1) return 0;
+    if(!ok || (soil != BLK_GRASS && soil != BLK_DIRT) || y >= (cv ? 128 : 256) - h - 1) return 0;
     canvas_set(cv,x,y-1,z,BLK_DIRT);
     for(int yy=y-3+h; yy<=y+h; yy++) {
         int layer = yy - (y+h);
@@ -1911,17 +1924,17 @@ static void canvas_place_swamp_tree(GenCanvas *cv, JavaRandom *r, int x, int y, 
 static int canvas_place_forest_tree(GenCanvas *cv, JavaRandom *r, int x, int y, int z) {
     int h = jr_next_int_bound(r,3) + 5;
     int ok = 1;
-    if(y < 1 || y + h + 1 > 128) ok = 0;
+    if(y < 1 || y + h + 1 > (cv ? 128 : 256)) ok = 0;
     for(int yy=y; ok && yy<=y+1+h; yy++) {
         int rad = (yy == y) ? 0 : (yy >= y+1+h-2 ? 2 : 1);
         for(int xx=x-rad; ok && xx<=x+rad; xx++) for(int zz=z-rad; ok && zz<=z+rad; zz++) {
-            if(yy < 0 || yy >= 128) { ok=0; break; }
+            if(yy < 0 || yy >= (cv ? 128 : 256)) { ok=0; break; }
             int id = canvas_get(cv,xx,yy,zz);
             if(id != 0 && id != BLK_LEAVES) ok = 0;
         }
     }
     int soil = canvas_get(cv,x,y-1,z);
-    if(!ok || (soil != BLK_GRASS && soil != BLK_DIRT) || y >= 128 - h - 1) return 0;
+    if(!ok || (soil != BLK_GRASS && soil != BLK_DIRT) || y >= (cv ? 128 : 256) - h - 1) return 0;
     canvas_set(cv,x,y-1,z,BLK_DIRT);
     for(int yy=y-3+h; yy<=y+h; yy++) {
         int layer = yy - (y+h);
@@ -1946,17 +1959,17 @@ static int canvas_place_taiga1(GenCanvas *cv, JavaRandom *r, int x, int y, int z
     int leafHeight = h - trunkClear;
     int maxRadius = 1 + jr_next_int_bound(r, leafHeight + 1);
     int ok = 1;
-    if(y < 1 || y + h + 1 > 128) ok = 0;
+    if(y < 1 || y + h + 1 > (cv ? 128 : 256)) ok = 0;
     for(int yy=y; ok && yy<=y+1+h; yy++) {
         int rad = (yy - y < trunkClear) ? 0 : maxRadius;
         for(int xx=x-rad; ok && xx<=x+rad; xx++) for(int zz=z-rad; ok && zz<=z+rad; zz++) {
-            if(yy < 0 || yy >= 128) { ok=0; break; }
+            if(yy < 0 || yy >= (cv ? 128 : 256)) { ok=0; break; }
             int id = canvas_get(cv,xx,yy,zz);
             if(id != 0 && id != BLK_LEAVES) ok = 0;
         }
     }
     int soil = canvas_get(cv,x,y-1,z);
-    if(!ok || (soil != BLK_GRASS && soil != BLK_DIRT) || y >= 128 - h - 1) return 0;
+    if(!ok || (soil != BLK_GRASS && soil != BLK_DIRT) || y >= (cv ? 128 : 256) - h - 1) return 0;
     canvas_set(cv,x,y-1,z,BLK_DIRT);
     int radius = 0;
     for(int yy=y+h; yy>=y+trunkClear; --yy) {
@@ -1980,17 +1993,17 @@ static int canvas_place_taiga2(GenCanvas *cv, JavaRandom *r, int x, int y, int z
     int coneHeight = h - trunkBare;
     int maxRadius = 2 + jr_next_int_bound(r,2);
     int ok = 1;
-    if(y < 1 || y + h + 1 > 128) ok = 0;
+    if(y < 1 || y + h + 1 > (cv ? 128 : 256)) ok = 0;
     for(int yy=y; ok && yy<=y+1+h; yy++) {
         int rad = (yy - y < trunkBare) ? 0 : maxRadius;
         for(int xx=x-rad; ok && xx<=x+rad; xx++) for(int zz=z-rad; ok && zz<=z+rad; zz++) {
-            if(yy < 0 || yy >= 128) { ok=0; break; }
+            if(yy < 0 || yy >= (cv ? 128 : 256)) { ok=0; break; }
             int id = canvas_get(cv,xx,yy,zz);
             if(id != 0 && id != BLK_LEAVES) ok = 0;
         }
     }
     int soil = canvas_get(cv,x,y-1,z);
-    if(!ok || (soil != BLK_GRASS && soil != BLK_DIRT) || y >= 128 - h - 1) return 0;
+    if(!ok || (soil != BLK_GRASS && soil != BLK_DIRT) || y >= (cv ? 128 : 256) - h - 1) return 0;
     canvas_set(cv,x,y-1,z,BLK_DIRT);
     int radius = jr_next_int_bound(r,2);
     int nextRadiusAt = 1;
@@ -2061,14 +2074,14 @@ static void canvas_place_huge_tree_leaf_blob(GenCanvas *cv, JavaRandom *r, int x
 static int canvas_place_huge_jungle_tree(GenCanvas *cv, JavaRandom *r, int x, int y, int z, int heightBase) {
     int h = jr_next_int_bound(r, 3) + heightBase;
     int ok = 1;
-    if (y < 1 || y + h + 1 > 128) ok = 0;
+    if (y < 1 || y + h + 1 > (cv ? 128 : 256)) ok = 0;
     for (int yy = y; ok && yy <= y + 1 + h; ++yy) {
         int rad = 2;
         if (yy == y) rad = 1;
         if (yy >= y + 1 + h - 2) rad = 2;
         for (int xx = x - rad; ok && xx <= x + rad; ++xx) {
             for (int zz = z - rad; ok && zz <= z + rad; ++zz) {
-                if (yy >= 0 && yy < 128) {
+                if (yy >= 0 && yy < (cv ? 128 : 256)) {
                     int id = canvas_get(cv, xx, yy, zz);
                     if (id != 0 && id != BLK_LEAVES && id != BLK_GRASS && id != BLK_DIRT && id != BLK_LOG) ok = 0;
                 } else ok = 0;
@@ -2078,7 +2091,7 @@ static int canvas_place_huge_jungle_tree(GenCanvas *cv, JavaRandom *r, int x, in
     if (!ok) return 0;
 
     int soil = canvas_get(cv, x, y - 1, z);
-    if ((soil != BLK_GRASS && soil != BLK_DIRT) || y >= 128 - h - 1) return 0;
+    if ((soil != BLK_GRASS && soil != BLK_DIRT) || y >= (cv ? 128 : 256) - h - 1) return 0;
 
     canvas_set(cv, x, y - 1, z, BLK_DIRT);
     canvas_set(cv, x + 1, y - 1, z, BLK_DIRT);
@@ -2234,10 +2247,9 @@ static void canvas_place_cactus(GenCanvas *cv, JavaRandom *r, int x, int y, int 
     }
 }
 
-static int canvas_place_big_mushroom(GenCanvas *cv, JavaRandom *r, int x, int y, int z) {
-    int type = jr_next_int_bound(r,2);
+static int canvas_place_big_mushroom(GenCanvas *cv, JavaRandom *r, int x, int y, int z, int type) {
     int h = jr_next_int_bound(r,3) + 4;
-    if(y < 1 || y + h + 1 >= 128) return 0;
+    if(y < 1 || y + h + 1 >= (cv ? 128 : 256)) return 0;
     for(int yy=y; yy<=y+1+h; ++yy) {
         int rad = (yy == y) ? 0 : 3;
         for(int xx=x-rad; xx<=x+rad; ++xx) for(int zz=z-rad; zz<=z+rad; ++zz) {
@@ -2378,14 +2390,28 @@ static int canvas_lake(TerrainProvider *tp, GenCanvas *cv, JavaRandom *r, int li
     }
     return 1;
 }
-static void canvas_consume_dungeon_loot(JavaRandom *r) {
-    int k = jr_next_int_bound(r, 11);
-    if(k == 1 || k == 3 || k == 4 || k == 5) jr_next_int_bound(r,4);
-    else if(k == 7) jr_next_int_bound(r,100);
-    else if(k == 8) { if(jr_next_int_bound(r,2)==0) jr_next_int_bound(r,4); }
-    else if(k == 9) { if(jr_next_int_bound(r,10)==0) jr_next_int_bound(r,2); }
+typedef struct WorldgenLootItem { int slot, id, count, damage; } WorldgenLootItem;
+typedef struct { int x,y,z,found; WorldgenLootItem slots[27]; } DungeonQuery;
+
+/* Reserved local metadata distinguishes untouched generated chests from
+   player placements. A saved inventory always takes precedence. */
+enum { LOOT_DUNGEON=8, LOOT_LIBRARY, LOOT_MINE, LOOT_SMITH };
+enum { SPAWN_SKELETON=1, SPAWN_ZOMBIE, SPAWN_SPIDER, SPAWN_SILVERFISH, SPAWN_CAVE_SPIDER, SPAWN_BLAZE };
+
+static void dungeon_rolls(JavaRandom *r,WorldgenLootItem *slots) {
+    static const int ids[]={329,265,297,296,289,287,325,322,331,2256,351};
+    for (int i=0;i<8;i++) {
+        int k=jr_next_int_bound(r,11), id=ids[k], count=1;
+        if ((k==7 && jr_next_int_bound(r,100)) || (k==8 && jr_next_int_bound(r,2)) ||
+            (k==9 && jr_next_int_bound(r,10))) continue;
+        if (k==1 || k==3 || k==4 || k==5 || k==8) count+=jr_next_int_bound(r,4);
+        if (k==9) id+=jr_next_int_bound(r,2);
+        int slot=jr_next_int_bound(r,27);
+        if (slots) slots[slot]=(WorldgenLootItem){slot,id,count,k==10 ? 3 : 0};
+    }
 }
-static int canvas_dungeon(GenCanvas *cv, JavaRandom *r, int x, int y, int z) {
+
+static int canvas_dungeon(GenCanvas *cv, JavaRandom *r, int x, int y, int z,DungeonQuery *query) {
     int h=3, rx=jr_next_int_bound(r,2)+2, rz=jr_next_int_bound(r,2)+2, openings=0;
     for(int xx=x-rx-1;xx<=x+rx+1;xx++) for(int yy=y-1;yy<=y+h+1;yy++) for(int zz=z-rz-1;zz<=z+rz+1;zz++) {
         int mat=canvas_get(cv,xx,yy,zz);
@@ -2404,12 +2430,18 @@ static int canvas_dungeon(GenCanvas *cv, JavaRandom *r, int x, int y, int z) {
             int xx=x+jr_next_int_bound(r,rx*2+1)-rx, zz=z+jr_next_int_bound(r,rz*2+1)-rz;
             if(canvas_get(cv,xx,y,zz)==0) {
                 int solid=0; if(cv_is_solid_id(canvas_get(cv,xx-1,y,zz)))solid++; if(cv_is_solid_id(canvas_get(cv,xx+1,y,zz)))solid++; if(cv_is_solid_id(canvas_get(cv,xx,y,zz-1)))solid++; if(cv_is_solid_id(canvas_get(cv,xx,y,zz+1)))solid++;
-                if(solid==1) { canvas_set(cv,xx,y,zz,54); for(int k=0;k<8;k++) canvas_consume_dungeon_loot(r); break; }
+                if (solid==1) {
+                    canvas_set_with_meta(cv,xx,y,zz,BLK_CHEST,LOOT_DUNGEON);
+                    int match=query && query->x==xx && query->y==y && query->z==zz;
+                    if (match) { query->found=1; memset(query->slots,0,sizeof(query->slots)); }
+                    dungeon_rolls(r,match ? query->slots : NULL);
+                    break;
+                }
             }
         }
     }
-    canvas_set(cv,x,y,z,52);
-    jr_next_int_bound(r,4);
+    int mob=jr_next_int_bound(r,4);
+    canvas_set_with_meta(cv,x,y,z,BLK_MOB_SPAWNER,mob==0 ? SPAWN_SKELETON : mob==3 ? SPAWN_SPIDER : SPAWN_ZOMBIE);
     return 1;
 }
 
@@ -2727,7 +2759,7 @@ static void struct_place_stronghold_portal_room(GenCanvas *cv, JavaRandom *r, in
         struct_set(cv,x0+3,y0+3,z0+zz,BLK_END_PORTAL_FRAME,metaWest + (jr_next_float(r) > 0.9f ? 4 : 0));
         struct_set(cv,x0+7,y0+3,z0+zz,BLK_END_PORTAL_FRAME,metaEast + (jr_next_float(r) > 0.9f ? 4 : 0));
     }
-    struct_set(cv,x0+5,y0+3,z0+6,BLK_MOB_SPAWNER,0);
+    struct_set(cv,x0+5,y0+3,z0+6,BLK_MOB_SPAWNER,SPAWN_SILVERFISH);
     struct_set(cv,x0+4,y0+4,z0+0,BLK_IRON_BARS,0);
     struct_set(cv,x0+5,y0+4,z0+0,BLK_IRON_BARS,0);
     struct_set(cv,x0+6,y0+4,z0+0,BLK_IRON_BARS,0);
@@ -2740,7 +2772,7 @@ static void struct_place_stronghold_library(GenCanvas *cv, JavaRandom *r, int x0
         struct_line_x(cv,x0+2,x0+11,y0+1,z,BLK_BOOKSHELF,0);
         struct_line_x(cv,x0+2,x0+11,y0+2,z,BLK_BOOKSHELF,0);
     }
-    struct_set(cv,x0+7,y0+1,z0+5,BLK_CHEST,2);
+    struct_set(cv,x0+7,y0+1,z0+5,BLK_CHEST,LOOT_LIBRARY);
     for(int x=x0+2; x<=x0+11; ++x) if((x-x0)%3==0) struct_set(cv,x,y0+4,z0+5,BLK_TORCH,5);
 }
 
@@ -3666,7 +3698,7 @@ v125_fill(cv, p, 0, 1, 0, 9, 4, 6, 0, 0, 0);
 		v125_set_local(cv, p, BLK_WOOD_STAIRS, v125_meta(p, BLK_WOOD_STAIRS, 1), 1, 1, 4);
 		int var4;
 		int var5;
-		if(!p->aux2) { p->aux2=1; v125_set_local(cv,p,BLK_CHEST,0,5,1,5); (void)jr_next_int_bound(r,6); }
+		if(!p->aux2) { p->aux2=1; v125_set_local(cv,p,BLK_CHEST,LOOT_SMITH,5,1,5); (void)jr_next_int_bound(r,6); }
 
 		for(var4 = 6; var4 <= 8; ++var4) {
 			if(v125_get_local(cv, p, var4, 0, -1) == 0 && v125_get_local(cv, p, var4, -1, -1) != 0) {
@@ -4005,7 +4037,7 @@ static void struct_place_mineshaft_crossing(GenCanvas *cv, JavaRandom *r, int cx
         struct_fill_box(cv,cx+dx,y+1,cz+dz,cx+dx,y+3,cz+dz,BLK_FENCE,0);
         struct_set(cv,cx+dx,y+4,cz+dz,BLK_WOOD_PLANKS,0);
     }
-    if(jr_next_int_bound(r,3)==0) struct_set(cv,cx+1,y+1,cz+1,BLK_CHEST,2);
+    if(jr_next_int_bound(r,3)==0) struct_set(cv,cx+1,y+1,cz+1,BLK_CHEST,LOOT_MINE);
 }
 
 static void struct_place_mineshaft_side_room(GenCanvas *cv, JavaRandom *r, int x0, int y, int z0) {
@@ -4016,7 +4048,7 @@ static void struct_place_mineshaft_side_room(GenCanvas *cv, JavaRandom *r, int x
         int x=x0+jr_next_int_bound(r,7), z=z0+jr_next_int_bound(r,7), yy=y+1+jr_next_int_bound(r,3);
         if(jr_next_int_bound(r,4)==0) struct_set(cv,x,yy,z,BLK_WEB,0);
     }
-    struct_set(cv,x0+3,y+1,z0+3,BLK_MOB_SPAWNER,0);
+    struct_set(cv,x0+3,y+1,z0+3,BLK_MOB_SPAWNER,SPAWN_CAVE_SPIDER);
 }
 
 static void struct_place_simplified_mineshaft(GenCanvas *cv, long long seed, int mcx, int mcz) {
@@ -4032,8 +4064,8 @@ static void struct_place_simplified_mineshaft(GenCanvas *cv, long long seed, int
     struct_place_mineshaft_corridor_x(cv,&r,cx-20,cx+8,y+1,cz+18);
     struct_place_mineshaft_corridor_z(cv,&r,cx+18,y+1,cz-20,cz+8);
     struct_place_mineshaft_side_room(cv,&r,cx-12,y+1,cz+12);
-    struct_set(cv,cx+2,y+1,cz+2,BLK_CHEST,2);
-    if(jr_next_int_bound(&r,4)==0) struct_set(cv,cx-2,y+1,cz-2,BLK_MOB_SPAWNER,0);
+    struct_set(cv,cx+2,y+1,cz+2,BLK_CHEST,LOOT_MINE);
+    if(jr_next_int_bound(&r,4)==0) struct_set(cv,cx-2,y+1,cz-2,BLK_MOB_SPAWNER,SPAWN_CAVE_SPIDER);
 }
 
 static int structure_chunk_in_canvas_reach(GenCanvas *cv, int chunkX, int chunkZ, int reachChunks) {
@@ -4069,7 +4101,7 @@ static void generate_canvas_chunk(TerrainProvider *tp, GenCanvas *cv, int cx, in
     }
     free(tmp);
 }
-static void qm_populate_canvas(TerrainProvider *tp, GenCanvas *cv, int cx, int cz) {
+static void populate_with_loot(TerrainProvider *tp, GenCanvas *cv, int cx, int cz,DungeonQuery *query) {
     int baseX=cx*16, baseZ=cz*16;
     WorldBiome centerBiome = biome_manager_get(&tp->biomeManager, baseX+16, baseZ+16, 1, 1)[0];
     JavaRandom *r=&tp->rand;
@@ -4086,7 +4118,12 @@ static void qm_populate_canvas(TerrainProvider *tp, GenCanvas *cv, int cx, int c
     }
     if(!villageGenerated && jr_next_int_bound(r,4)==0) canvas_lake(tp,cv,r,BLK_STILL_WATER,baseX+jr_next_int_bound(r,16)+8,jr_next_int_bound(r,128),baseZ+jr_next_int_bound(r,16)+8);
     if(!villageGenerated && jr_next_int_bound(r,8)==0) { int x=baseX+jr_next_int_bound(r,16)+8, y=jr_next_int_bound(r,jr_next_int_bound(r,120)+8), z=baseZ+jr_next_int_bound(r,16)+8; if(y<63 || jr_next_int_bound(r,10)==0) canvas_lake(tp,cv,r,BLK_STILL_LAVA,x,y,z); }
-    for(int i=0;i<8;i++) canvas_dungeon(cv,r,baseX+jr_next_int_bound(r,16)+8,jr_next_int_bound(r,128),baseZ+jr_next_int_bound(r,16)+8);
+    for (int i=0;i<8;i++) {
+        int x=baseX+jr_next_int_bound(r,16)+8;
+        int y=jr_next_int_bound(r,128);
+        int z=baseZ+jr_next_int_bound(r,16)+8;
+        canvas_dungeon(cv,r,x,y,z,query);
+    }
 
     /* BiomeDecorator.generateOres(), in exact Java order. */
     for(int i=0;i<20;i++) canvas_place_minable(cv,r,BLK_DIRT,32,baseX+jr_next_int_bound(r,16),jr_next_int_bound(r,128),baseZ+jr_next_int_bound(r,16),0);
@@ -4110,7 +4147,7 @@ static void qm_populate_canvas(TerrainProvider *tp, GenCanvas *cv, int cx, int c
         canvas_place_biome_tree(cv,r,centerBiome,x,y,z);
     }
 
-    for(int i=0;i<centerBiome.bigMushroomsPerChunk;i++) { int x=baseX+jr_next_int_bound(r,16)+8, z=baseZ+jr_next_int_bound(r,16)+8; canvas_place_big_mushroom(cv,r,x,canvas_top_solid(cv,x,z),z); }
+    for(int i=0;i<centerBiome.bigMushroomsPerChunk;i++) { int x=baseX+jr_next_int_bound(r,16)+8, z=baseZ+jr_next_int_bound(r,16)+8; canvas_place_big_mushroom(cv,r,x,canvas_top_solid(cv,x,z),z,jr_next_int_bound(r,2)); }
 
     for(int i=0;i<centerBiome.flowersPerChunk;i++) {
         canvas_place_flowers(cv,r,BLK_YELLOW_FLOWER,baseX+jr_next_int_bound(r,16)+8,jr_next_int_bound(r,128),baseZ+jr_next_int_bound(r,16)+8);
@@ -4167,6 +4204,10 @@ static void pack_chunk_metadata_nibbles(const unsigned char *meta_bytes, unsigne
     for(int idx=0; idx<32768; idx++) {
         set_nibble(data_nibbles, idx, meta_bytes[idx] & 15);
     }
+}
+
+static void qm_populate_canvas(TerrainProvider *tp,GenCanvas *cv,int cx,int cz) {
+    populate_with_loot(tp,cv,cx,cz,NULL);
 }
 
 static void extract_canvas_chunk(GenCanvas *cv, int cx, int cz, unsigned char *out, unsigned char *data) {
@@ -4731,7 +4772,7 @@ int worldgen_trace_target(long long seed, const char *kind, int fromBlockX, int 
 static void nbt_byte_value(BinBuf *b, const char *name, int v) { nbt_tag(b, 1, name); bb_u8(b, (unsigned int)(v & 0xff)); }
 static void nbt_short_value(BinBuf *b, const char *name, int v) { nbt_tag(b, 2, name); bb_u16be(b, (unsigned int)(v & 0xffff)); }
 
-typedef struct WorldgenLootItem { int slot, id, count, damage; } WorldgenLootItem;
+
 
 static unsigned int worldgen_pos_hash(int wx, int y, int wz, unsigned int salt) {
     unsigned int h = (unsigned int)wx * 73428767u ^ (unsigned int)wz * 91227153u ^ (unsigned int)y * 42317861u ^ salt;

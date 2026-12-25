@@ -435,7 +435,7 @@ static void draw_sky_only(void) {
     glBlendFunc(GL_SRC_ALPHA, GL_ONE);
     glPushMatrix();
     {
-        float rain_alpha = g_local_downfall ? 0.2f : 1.0f;
+        float rain_alpha = 1.f-local_weather.rain_strength;
         glColor4f(1.0f, 1.0f, 1.0f, rain_alpha);
         glTranslatef(0.0f, 0.0f, 0.0f);
         glRotatef(-90.0f, 0.0f, 1.0f, 0.0f);
@@ -910,7 +910,7 @@ static void draw_local_downfall(void);
 
 static void draw_source_clouds(void) {
     if (g_current_dimension != 0) return;
-    if (g_local_downfall) draw_local_downfall();
+    if (!g_current_dimension && local_weather.rain_strength>0) draw_local_downfall();
     int mode = stivufine_cloud_mode();
     if (mode == SF_OFF) return;
     if (mode == SF_FANCY) draw_source_fancy_clouds(g_frame_partial);
@@ -2049,7 +2049,7 @@ static void draw_local_downfall(void) {
             float t = ((g_ingame_ticks & 511)+g_frame_partial)*(snow ? -0.015625f : -0.125f)
                       + ((x*13u+z*37u)&31)/32.f;
             float br = flat_light_brightness(x,hi,z);
-            glColor4f(br,br,br,0.8f*(1-dist/6.5f));
+            glColor4f(br,br,br,local_weather.rain_strength*0.8f*(1-dist/6.5f));
             glTexCoord2f(0,t); glVertex3f(x+0.5f-u,hi,z+0.5f-v);
             glTexCoord2f(1,t); glVertex3f(x+0.5f+u,hi,z+0.5f+v);
             glTexCoord2f(1,t+(hi-lo)*0.25f); glVertex3f(x+0.5f+u,lo,z+0.5f+v);
@@ -4781,6 +4781,7 @@ static void draw_projectiles(float partial) {
             if(p->type==FLAT_PROJECTILE_XP_BOTTLE)item=ITEM_EXP_BOTTLE;
             else if(p->type==FLAT_PROJECTILE_SNOWBALL)item=ITEM_SNOWBALL;
             else if(p->type==FLAT_PROJECTILE_EGG)item=ITEM_EGG;
+            else if(p->type==FLAT_PROJECTILE_EYE)item=ITEM_EYE_OF_ENDER;
             else if(p->type==FLAT_PROJECTILE_PEARL)item=ITEM_ENDER_PEARL;
             else if(p->type==FLAT_PROJECTILE_SMALL_FIREBALL){item=ITEM_FIREBALL_CHARGE;scale=0.5f;}
             else if(p->type==FLAT_PROJECTILE_LARGE_FIREBALL){item=ITEM_FIREBALL_CHARGE;scale=2.0f;}
