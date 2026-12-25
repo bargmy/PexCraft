@@ -3683,7 +3683,7 @@ static int g_beta_stream_tp_valid = 0;
 static long long g_beta_stream_tp_seed = 0;
 
 static TerrainProvider *beta_stream_provider(void) {
-    if (!g_beta_stream_tp_valid || g_beta_stream_tp_seed != g_world_seed) {
+    if (!g_beta_stream_tp_valid || g_beta_stream_tp_seed != g_world_seed || g_beta_stream_tp.javaTerrain != g_java_terrain) {
         if (g_beta_stream_tp_valid) terrain_provider_free(&g_beta_stream_tp);
         terrain_provider_init(&g_beta_stream_tp, (int64_t)g_world_seed);
         g_beta_stream_tp_seed = g_world_seed;
@@ -3835,6 +3835,7 @@ static void beta_preview_generate_world(void) {
             }
         }
 
+        worldgen_place_batch_structures(tp, &cv);
         for (int cz = min_cz - 1; cz <= max_cz; cz++) {
             for (int cx = min_cx - 1; cx <= max_cx; cx++) {
                 qm_populate_canvas(tp, &cv, cx, cz);
@@ -12893,7 +12894,7 @@ static DWORD WINAPI stream_async_worker_proc(LPVOID unused) {
         if (r.buf && r.meta && r.sky && r.blocklight) {
             TerrainProvider *reuse = NULL;
             if (job.type != 0 && job.dimension == PEX_DIM_OVERWORLD) {
-                if (!worker_tp_valid || worker_tp_seed != job.seed) {
+                if (!worker_tp_valid || worker_tp_seed != job.seed || worker_tp->javaTerrain != g_java_terrain) {
                     if (worker_tp_valid && worker_tp) {
                         terrain_provider_free(worker_tp);
                         free(worker_tp);
@@ -13968,6 +13969,7 @@ static int stream_generate_initial_batch(void) {
             g_stream_initial_batch_done_units++;
             did_work = 1;
         } else if (s->phase == 1) {
+            if (s->populate_index == 0) worldgen_place_batch_structures(s->tp, &s->cv);
             int pop_w = s->chunks_x + 1;
             int pop_h = s->chunks_z + 1;
             int total = pop_w * pop_h;

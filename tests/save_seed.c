@@ -129,6 +129,25 @@ int main(void) {
     strcpy(g_save_dir, ".");
     strcpy(g_loaded_world_dir, "world");
     assert(mkdir("world", 0700) == 0);
+    assert(mkdir("staging/terrain",0700)==0);
+    strcpy(g_loaded_world_dir,"staging/terrain");
+    g_world_type=1;
+    g_load_state_skip_terrain_rebuild=1;
+    for (int mode=1; mode>=0; --mode) {
+        g_java_terrain=mode;
+        g_world_map_features=0;
+        assert(write_level_dat("staging/terrain","staging/terrain",42,0,70,0,0));
+        assert(read_java_terrain_for_dir("staging/terrain")==mode);
+        PexSaveSnapshot *ss=pex_save_snapshot_metadata(1);
+        assert(ss && save_snapshot_world_state(ss));
+        pex_save_snapshot_free(ss);
+        g_java_terrain=!mode;
+        g_world_map_features=1;
+        assert(load_current_world_state() && g_java_terrain==mode);
+        if (mode) assert(!g_world_map_features);
+    }
+    g_load_state_skip_terrain_rebuild=0;
+    strcpy(g_loaded_world_dir,"world");
     g_world_type=0;
     int cx=flat_local_chunk_x(0), cz=flat_local_chunk_z(0);
     g_flat_world_chunk_generated[cz][cx]=1;

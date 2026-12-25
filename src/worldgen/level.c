@@ -1,6 +1,7 @@
 /* Split from original monolithic main.c. Included by src/main.c unity build. */
 #if defined(PEXCRAFT_WORLDGEN_ARRAYS_ONLY)
 static int g_world_map_features = 1;
+static int g_java_terrain = 1;
 #endif
 
 #define BLK_AIR       0
@@ -1069,7 +1070,14 @@ int worldgen_mineshaft_can_spawn(long long seed, int chunkX, int chunkZ) {
     return jr_next_int_bound(&r, 100) == 0 && jr_next_int_bound(&r, 80) < dist;
 }
 
+typedef struct VillageBox125 {
+    int minX, minY, minZ, maxX, maxY, maxZ;
+} VillageBox125;
+
 typedef struct TerrainProvider {
+    VillageBox125 *villageBounds;
+    int villageCount, villageCapacity;
+    int javaTerrain;
     int64_t worldSeed;
     JavaRandom rand;
     OctaveNoise k,l,m,n,o,a,b,c;
@@ -1083,11 +1091,13 @@ typedef struct TerrainProvider {
 static void terrain_provider_init(TerrainProvider *tp, int64_t seed) {
     memset(tp, 0, sizeof(*tp));
     tp->worldSeed = seed;
+    tp->javaTerrain = g_java_terrain;
     jr_set_seed(&tp->rand, seed);
     octave_init(&tp->k, &tp->rand, 16);
     octave_init(&tp->l, &tp->rand, 16);
     octave_init(&tp->m, &tp->rand, 8);
-    octave_init(&tp->n, &tp->rand, 4);
+    /* Legacy worlds consumed an extra octave set before surface noise. */
+    if (!tp->javaTerrain) octave_init(&tp->n, &tp->rand, 4);
     octave_init(&tp->o, &tp->rand, 4);
     octave_init(&tp->a, &tp->rand, 10);
     octave_init(&tp->b, &tp->rand, 16);
@@ -1097,6 +1107,7 @@ static void terrain_provider_init(TerrainProvider *tp, int64_t seed) {
 }
 static void terrain_provider_free(TerrainProvider *tp) {
     free(tp->q); free(tp->r); free(tp->s); free(tp->t); free(tp->d); free(tp->e); free(tp->f); free(tp->g); free(tp->h); free(tp->snow);
+    free(tp->villageBounds);
     free(tp->biomeManager.temp);
 }
 static double *qm_density(TerrainProvider *tp, int x, int y, int z, int xs, int ys, int zs) {
@@ -1205,10 +1216,13 @@ static void qm_generate_base(TerrainProvider *tp, int cx, int cz, unsigned char 
 static void qm_replace_surface(TerrainProvider *tp, int cx, int cz, unsigned char *blocks, WorldBiome *biomes) {
     int sea=63;
     tp->t = octave_fill3(&tp->o, tp->t, &tp->tCap, cx*16, cz*16, 0.0, 16,16,1,0.0625,0.0625,0.0625);
-    for(int x=0;x<16;x++) for(int z=0;z<16;z++) {
-        WorldBiome *bio = &biomes[z + x*16];
+    /* Java walks X fastest. Biome and noise arrays have opposite strides. */
+    for(int outer=0;outer<16;outer++) for(int inner=0;inner<16;inner++) {
+        int x = tp->javaTerrain ? inner : outer;
+        int z = tp->javaTerrain ? outer : inner;
+        WorldBiome *bio = &biomes[inner + outer*16];
         float temp = bio->temperature;
-        int depth = (int)(tp->t[x+z*16] / 3.0 + 3.0 + jr_next_double(&tp->rand) * 0.25);
+        int depth = (int)(tp->t[outer+inner*16] / 3.0 + 3.0 + jr_next_double(&tp->rand) * 0.25);
         int run = -1;
         unsigned char top = bio->top, filler = bio->filler;
         for(int y=127;y>=0;y--) {
@@ -1331,7 +1345,12 @@ static void caves_for_source(TerrainProvider *tp, JavaRandom *rand, int srcX, in
         for(int j=0;j<tunnels;j++) {
             float yaw = jr_next_float(rand) * (float)M_PI * 2.0f;
             float pitch = (jr_next_float(rand) - 0.5f) * 2.0f / 8.0f;
-            float rad = jr_next_float(rand) * 2.0f + jr_next_float(rand);
+            float rad = jr_next_float(rand) * 2.0f;
+            rad += jr_next_float(rand);
+            if (tp->javaTerrain && jr_next_int_bound(rand, 10) == 0) {
+                float width = jr_next_float(rand);
+                rad *= width * jr_next_float(rand) * 3.0f + 1.0f;
+            }
             cave_carve_node(tp, jr_next_long(rand), chunkX, chunkZ, blocks, x,y,z,rad,yaw,pitch,0,0,1.0);
         }
     }
@@ -2321,7 +2340,78 @@ static int canvas_place_desert_well(GenCanvas *cv, int x, int y, int z) {
     }
     return 1;
 }
-static void canvas_place_liquid_spring(GenCanvas *cv, int id, int x, int y, int z) {
+/* WorldGenLiquids runs immediate updates before population continues.
+   Work only in the generation canvas, never in the player's active world. */
+static const int spring_dx[4] = {-1,1,0,0}, spring_dz[4] = {0,0,-1,1};
+
+static int spring_cost(GenCanvas *cv, int x, int y, int z, int depth, int from) {
+    if (canvas_get(cv,x,y-1,z)==0) return depth;
+    int best = 1000;
+    if (depth < 4) for (int d=0; d<4; ++d) {
+        if (d == (from^1)) continue;
+        int nx=x+spring_dx[d], nz=z+spring_dz[d];
+        if (canvas_get(cv,nx,y,nz)) continue;
+        int cost=spring_cost(cv,nx,y,nz,depth+1,d);
+        if (cost<best) best=cost;
+    }
+    return best;
+}
+
+typedef struct { int x,y,z,level; } SpringCell;
+
+static void canvas_flow_spring(GenCanvas *cv, int id, int x, int y, int z) {
+    int water = id==BLK_WATER;
+    int still = water ? BLK_STILL_WATER : BLK_STILL_LAVA;
+    size_t count=1, capacity=64;
+    SpringCell *queue=malloc(capacity*sizeof(*queue));
+    if (!queue) { canvas_set(cv,x,y,z,id); return; }
+    queue[0]=(SpringCell){x,y,z,0};
+    for (size_t i=0; i<count; ++i) {
+        SpringCell cell=queue[i];
+        x=cell.x; y=cell.y; z=cell.z;
+        if (canvas_block_index(cv,x,y,z)<0 || (i && canvas_get(cv,x,y,z)!=0)) continue;
+        int below=canvas_get(cv,x,y-1,z);
+        canvas_set_with_meta(cv,x,y,z,still,cell.level);
+        /* Lava hardens from water above or beside it. */
+        for (int d=0; d<5; ++d) {
+            int nx=x+(d<4?spring_dx[d]:0), nz=z+(d<4?spring_dz[d]:0);
+            int ny=y+(d==4 ? (water ? -1 : 1) : 0);
+            int other=canvas_get(cv,nx,ny,nz);
+            if (water && (other==BLK_LAVA || other==BLK_STILL_LAVA)) {
+                int level=canvas_get_meta(cv,nx,ny,nz);
+                if (level<=4) canvas_set(cv,nx,ny,nz,level ? BLK_COBBLESTONE : BLK_OBSIDIAN);
+            } else if (!water && cv_is_water_id(other) && cell.level<=4) {
+                canvas_set(cv,x,y,z,cell.level ? BLK_COBBLESTONE : BLK_OBSIDIAN);
+                break;
+            }
+        }
+        if (canvas_get(cv,x,y,z)!=still) continue;
+        if (count+4>capacity) {
+            SpringCell *next=realloc(queue,capacity*2*sizeof(*queue));
+            if (!next) break;
+            queue=next;
+            capacity*=2;
+        }
+        if (!below) {
+            queue[count++]=(SpringCell){x,y-1,z,cell.level|8};
+            continue;
+        }
+        if (!water && cv_is_water_id(below)) canvas_set(cv,x,y-1,z,BLK_STONE);
+        int level=cell.level>=8 ? 1 : cell.level+(water?1:2);
+        if (level>=8 || cv_is_liquid_id(below)) continue;
+        int costs[4], best=1000;
+        for (int d=0; d<4; ++d) {
+            int nx=x+spring_dx[d], nz=z+spring_dz[d];
+            costs[d]=canvas_get(cv,nx,y,nz) ? 1001 : spring_cost(cv,nx,y,nz,0,d);
+            if (costs[d]<best) best=costs[d];
+        }
+        for (int d=0; d<4; ++d) if (costs[d]==best)
+            queue[count++]=(SpringCell){x+spring_dx[d],y,z+spring_dz[d],level};
+    }
+    free(queue);
+}
+
+static void canvas_place_liquid_spring(GenCanvas *cv, int id, int x, int y, int z, int immediate) {
     if(canvas_get(cv,x,y+1,z)!=BLK_STONE || canvas_get(cv,x,y-1,z)!=BLK_STONE) return;
     int cur=canvas_get(cv,x,y,z); if(cur!=0 && cur!=BLK_STONE) return;
     int stone=0, air=0;
@@ -2333,7 +2423,9 @@ static void canvas_place_liquid_spring(GenCanvas *cv, int id, int x, int y, int 
     if(canvas_get(cv,x+1,y,z)==0) air++;
     if(canvas_get(cv,x,y,z-1)==0) air++;
     if(canvas_get(cv,x,y,z+1)==0) air++;
-    if(stone==3 && air==1) canvas_set(cv,x,y,z,(unsigned char)id);
+    if (stone!=3 || air!=1) return;
+    if (immediate) canvas_flow_spring(cv,id,x,y,z);
+    else canvas_set(cv,x,y,z,(unsigned char)id);
 }
 static int canvas_lake_has_sky_light(GenCanvas *cv, int x, int y, int z) {
     for(int yy=y+1; yy<128; ++yy) {
@@ -2736,9 +2828,7 @@ static void struct_line_z(GenCanvas *cv, int x, int y, int z1, int z2, int id, i
 #define BLK_WOOD_PRESSURE_PLATE 72
 #endif
 
-typedef struct VillageBox125 {
-    int minX, minY, minZ, maxX, maxY, maxZ;
-} VillageBox125;
+
 
 typedef enum VillagePieceKind125 {
     V125_WELL = 0,
@@ -3184,9 +3274,18 @@ static void v125_place_door(GenCanvas *cv, VillagePiece125 *p, JavaRandom *r, in
     struct_set(cv,x,y+1,z,BLK_WOOD_DOOR,8|(hinge?1:0));
 }
 
-static int v125_average_ground(GenCanvas *cv, const VillagePiece125 *p) {
+static int v125_average_ground(GenCanvas *cv, const VillagePiece125 *p, int javaTerrain) {
+    /* Java caches the ground sample from the first population rectangle
+       touching this piece. Population regions start at chunk origin + 8. */
+    int maxX=p->box.maxX, maxZ=p->box.maxZ;
+    if (javaTerrain) {
+        int edgeX=wg_floor_div16(p->box.minX-8)*16+23;
+        int edgeZ=wg_floor_div16(p->box.minZ-8)*16+23;
+        if (edgeX<maxX) maxX=edgeX;
+        if (edgeZ<maxZ) maxZ=edgeZ;
+    }
     long sum=0; int count=0;
-    for(int z=p->box.minZ;z<=p->box.maxZ;z++) for(int x=p->box.minX;x<=p->box.maxX;x++) {
+    for(int z=p->box.minZ;z<=maxZ;z++) for(int x=p->box.minX;x<=maxX;x++) {
         if(canvas_block_index(cv,x,64,z)<0) continue;
         int top=canvas_top_solid_or_liquid(cv,x,z);
         if(top<64) top=64;
@@ -3208,9 +3307,9 @@ static int v125_ground_height_for_kind(int kind) {
         default:return 0;
     }
 }
-static int v125_prepare_ground(GenCanvas *cv, VillagePiece125 *p) {
+static int v125_prepare_ground(GenCanvas *cv, VillagePiece125 *p, int javaTerrain) {
     if(p->kind==V125_PATH) return 1;
-    int avg=v125_average_ground(cv,p); if(avg<0)return 0;
+    int avg=v125_average_ground(cv,p,javaTerrain); if(avg<0)return 0;
     int dy=avg-p->box.maxY+v125_ground_height_for_kind(p->kind);
     p->box.minY+=dy;p->box.maxY+=dy;p->average_ground=avg;
     return 1;
@@ -3842,9 +3941,9 @@ v125_fill(cv, p, 0, 0, 0, 2, 3, 1, 0, 0, 0);
 }
 
 
-static void v125_place_piece(GenCanvas *cv, VillagePiece125 *p, JavaRandom *r) {
+static void v125_place_piece(GenCanvas *cv, VillagePiece125 *p, JavaRandom *r, int javaTerrain) {
     if(p->kind==V125_PATH){v125_place_path(cv,p,r);return;}
-    if(!v125_prepare_ground(cv,p))return;
+    if(!v125_prepare_ground(cv,p,javaTerrain))return;
     switch(p->kind){
         case V125_WELL:v125_place_well(cv,p,r);break;
         case V125_TORCH:v125_place_torch(cv,p,r);break;
@@ -3865,7 +3964,25 @@ static void struct_place_village_125(GenCanvas *cv, TerrainProvider *tp, long lo
     VillageGen125 *g=(VillageGen125*)calloc(1,sizeof(*g));
     if(!g)return;
     if(v125_generate_layout(g,&r,&tp->biomeManager,vcx,vcz)) {
-        for(int i=0;i<g->piece_count;i++) v125_place_piece(cv,&g->pieces[i],&r);
+        /* Java suppresses lakes only in population rectangles intersecting
+           the bounding box of a sizeable village, even between houses. */
+        if (tp->javaTerrain) {
+            VillageBox125 box = g->pieces[0].box;
+            for (int i=1; i<g->piece_count; ++i) {
+                VillageBox125 b = g->pieces[i].box;
+                if (b.minX<box.minX) box.minX=b.minX;
+                if (b.minZ<box.minZ) box.minZ=b.minZ;
+                if (b.maxX>box.maxX) box.maxX=b.maxX;
+                if (b.maxZ>box.maxZ) box.maxZ=b.maxZ;
+            }
+            if (tp->villageCount == tp->villageCapacity) {
+                int cap = tp->villageCapacity ? tp->villageCapacity*2 : 4;
+                VillageBox125 *boxes = realloc(tp->villageBounds,cap*sizeof(*boxes));
+                if (boxes) { tp->villageBounds=boxes; tp->villageCapacity=cap; }
+            }
+            if (tp->villageCount < tp->villageCapacity) tp->villageBounds[tp->villageCount++]=box;
+        }
+        for(int i=0;i<g->piece_count;i++) v125_place_piece(cv,&g->pieces[i],&r,tp->javaTerrain);
     }
     free(g);
 }
@@ -3945,16 +4062,30 @@ static int structure_chunk_in_canvas_reach(GenCanvas *cv, int chunkX, int chunkZ
     return chunkX >= min && chunkX <= max && chunkZ >= minz && chunkZ <= maxz;
 }
 
-static void worldgen_place_structure_blocks(TerrainProvider *tp, GenCanvas *cv, int centerCx, int centerCz) {
+static void worldgen_place_structure_range(TerrainProvider *tp, GenCanvas *cv, int minCx, int minCz, int maxCx, int maxCz) {
+    tp->villageCount = 0;
     if (!g_world_map_features) return;
     int sx[3], sz[3];
     worldgen_get_stronghold_coords((long long)tp->worldSeed, sx, sz);
     for(int i=0;i<3;i++) if(structure_chunk_in_canvas_reach(cv,sx[i],sz[i],8)) struct_place_stronghold(cv,(long long)tp->worldSeed,sx[i],sz[i]);
     /* MapGenStructure.generate scans source chunks within range 8 for starts. */
-    for(int x=centerCx-8; x<=centerCx+8; ++x) for(int z=centerCz-8; z<=centerCz+8; ++z) {
+    for(int x=minCx-8; x<=maxCx+8; ++x) for(int z=minCz-8; z<=maxCz+8; ++z) {
         if(worldgen_mineshaft_can_spawn((long long)tp->worldSeed,x,z) && structure_chunk_in_canvas_reach(cv,x,z,4)) struct_place_simplified_mineshaft(cv,(long long)tp->worldSeed,x,z);
         if(worldgen_village_can_spawn((long long)tp->worldSeed,x,z) && structure_chunk_in_canvas_reach(cv,x,z,8)) struct_place_village_125(cv,tp,(long long)tp->worldSeed,x,z);
     }
+}
+
+static void worldgen_place_structure_blocks(TerrainProvider *tp, GenCanvas *cv, int cx, int cz) {
+    worldgen_place_structure_range(tp, cv, cx, cz, cx, cz);
+}
+
+/* Both batch loaders have a one-chunk terrain halo. Scan the union of
+   structure starts once so a building shared by several chunks is not
+   placed repeatedly on top of itself. */
+static void worldgen_place_batch_structures(TerrainProvider *tp, GenCanvas *cv) {
+    if (!tp->javaTerrain) return;
+    worldgen_place_structure_range(tp, cv, cv->minCx+1, cv->minCz+1,
+        cv->minCx+cv->chunks-2, cv->minCz+cv->chunks-2);
 }
 
 static void generate_canvas_chunk(TerrainProvider *tp, GenCanvas *cv, int cx, int cz) {
@@ -3972,6 +4103,32 @@ static void generate_canvas_chunk(TerrainProvider *tp, GenCanvas *cv, int cx, in
     }
     free(tmp);
 }
+typedef struct { int x, y, z; } FeaturePos;
+
+static FeaturePos feature_coords(int x, int y, int z) {
+    FeaturePos pos = { x, y, z };
+    return pos;
+}
+
+static int feature_height(JavaRandom *r, int height, int triangular) {
+    int y = jr_next_int_bound(r, height);
+    if (triangular) y += jr_next_int_bound(r, height);
+    return y;
+}
+
+static FeaturePos feature_position(TerrainProvider *tp, int x, int z, int height, int triangular) {
+    JavaRandom *r = &tp->rand;
+    /* Old worlds used the platform's argument evaluation order. Only retain
+       that behavior for legacy saves. Java consumes X, then Y, then Z. */
+    if (!tp->javaTerrain)
+        return feature_coords(x + jr_next_int_bound(r,16), feature_height(r,height,triangular),
+                              z + jr_next_int_bound(r,16));
+    x += jr_next_int_bound(r,16);
+    int y = feature_height(r,height,triangular);
+    z += jr_next_int_bound(r,16);
+    return feature_coords(x,y,z);
+}
+
 static void populate_with_loot(TerrainProvider *tp, GenCanvas *cv, int cx, int cz,DungeonQuery *query) {
     int baseX=cx*16, baseZ=cz*16;
     WorldBiome centerBiome = biome_manager_get(&tp->biomeManager, baseX+16, baseZ+16, 1, 1)[0];
@@ -3981,13 +4138,21 @@ static void populate_with_loot(TerrainProvider *tp, GenCanvas *cv, int cx, int c
     jr_set_seed(r, ((int64_t)((uint64_t)(int64_t)cx*(uint64_t)s1 + (uint64_t)(int64_t)cz*(uint64_t)s2)) ^ tp->worldSeed);
 
     int villageGenerated = 0;
-    for(int vx=cx-8; vx<=cx+8 && !villageGenerated; ++vx) for(int vz=cz-8; vz<=cz+8 && !villageGenerated; ++vz) {
+    if (tp->javaTerrain) {
+        for (int i=0; i<tp->villageCount; ++i) {
+            VillageBox125 b = tp->villageBounds[i];
+            if (b.maxX>=baseX+8 && b.minX<=baseX+23 && b.maxZ>=baseZ+8 && b.minZ<=baseZ+23) {
+                villageGenerated=1;
+                break;
+            }
+        }
+    } else for(int vx=cx-8; vx<=cx+8 && !villageGenerated; ++vx) for(int vz=cz-8; vz<=cz+8 && !villageGenerated; ++vz) {
         if(worldgen_village_can_spawn((long long)tp->worldSeed, vx, vz)) {
             int vwx=(vx<<4)+8, vwz=(vz<<4)+8;
             if(vwx >= baseX-48 && vwx <= baseX+64 && vwz >= baseZ-48 && vwz <= baseZ+64) villageGenerated = 1;
         }
     }
-    if(!villageGenerated && jr_next_int_bound(r,4)==0) canvas_lake(tp,cv,r,BLK_STILL_WATER,baseX+jr_next_int_bound(r,16)+8,jr_next_int_bound(r,128),baseZ+jr_next_int_bound(r,16)+8);
+    if(!villageGenerated && jr_next_int_bound(r,4)==0) { FeaturePos pos = feature_position(tp,baseX+8,baseZ+8,128,0); canvas_lake(tp,cv,r,BLK_STILL_WATER,pos.x,pos.y,pos.z); }
     if(!villageGenerated && jr_next_int_bound(r,8)==0) { int x=baseX+jr_next_int_bound(r,16)+8, y=jr_next_int_bound(r,jr_next_int_bound(r,120)+8), z=baseZ+jr_next_int_bound(r,16)+8; if(y<63 || jr_next_int_bound(r,10)==0) canvas_lake(tp,cv,r,BLK_STILL_LAVA,x,y,z); }
     for (int i=0;i<8;i++) {
         int x=baseX+jr_next_int_bound(r,16)+8;
@@ -3996,15 +4161,19 @@ static void populate_with_loot(TerrainProvider *tp, GenCanvas *cv, int cx, int c
         canvas_dungeon(cv,r,x,y,z,query);
     }
 
-    /* BiomeDecorator.generateOres(), in exact Java order. */
-    for(int i=0;i<20;i++) canvas_place_minable(cv,r,BLK_DIRT,32,baseX+jr_next_int_bound(r,16),jr_next_int_bound(r,128),baseZ+jr_next_int_bound(r,16),0);
-    for(int i=0;i<10;i++) canvas_place_minable(cv,r,BLK_GRAVEL,32,baseX+jr_next_int_bound(r,16),jr_next_int_bound(r,128),baseZ+jr_next_int_bound(r,16),0);
-    for(int i=0;i<20;i++) canvas_place_minable(cv,r,BLK_COAL_ORE,16,baseX+jr_next_int_bound(r,16),jr_next_int_bound(r,128),baseZ+jr_next_int_bound(r,16),0);
-    for(int i=0;i<20;i++) canvas_place_minable(cv,r,BLK_IRON_ORE,8,baseX+jr_next_int_bound(r,16),jr_next_int_bound(r,64),baseZ+jr_next_int_bound(r,16),0);
-    for(int i=0;i<2;i++) canvas_place_minable(cv,r,BLK_GOLD_ORE,8,baseX+jr_next_int_bound(r,16),jr_next_int_bound(r,32),baseZ+jr_next_int_bound(r,16),0);
-    for(int i=0;i<8;i++) canvas_place_minable(cv,r,BLK_REDSTONE_ORE,7,baseX+jr_next_int_bound(r,16),jr_next_int_bound(r,16),baseZ+jr_next_int_bound(r,16),0);
-    for(int i=0;i<1;i++) canvas_place_minable(cv,r,BLK_DIAMOND_ORE,7,baseX+jr_next_int_bound(r,16),jr_next_int_bound(r,16),baseZ+jr_next_int_bound(r,16),0);
-    for(int i=0;i<1;i++) canvas_place_minable(cv,r,BLK_LAPIS_ORE,6,baseX+jr_next_int_bound(r,16),jr_next_int_bound(r,16)+jr_next_int_bound(r,16),baseZ+jr_next_int_bound(r,16),0);
+    /* BiomeDecorator.generateOres. Lapis has a triangular height distribution. */
+    static const struct { int id, size, attempts, height; } ores[] = {
+        { BLK_DIRT, 32, 20, 128 }, { BLK_GRAVEL, 32, 10, 128 },
+        { BLK_COAL_ORE, 16, 20, 128 }, { BLK_IRON_ORE, 8, 20, 64 },
+        { BLK_GOLD_ORE, 8, 2, 32 }, { BLK_REDSTONE_ORE, 7, 8, 16 },
+        { BLK_DIAMOND_ORE, 7, 1, 16 }, { BLK_LAPIS_ORE, 6, 1, 16 }
+    };
+    for (size_t i = 0; i < sizeof(ores)/sizeof(ores[0]); ++i) {
+        for (int j = 0; j < ores[i].attempts; ++j) {
+            FeaturePos pos = feature_position(tp, baseX, baseZ, ores[i].height, ores[i].id == BLK_LAPIS_ORE);
+            canvas_place_minable(cv, r, ores[i].id, ores[i].size, pos.x, pos.y, pos.z, 0);
+        }
+    }
 
     for(int i=0;i<centerBiome.sandPerChunk2;i++) { int x=baseX+jr_next_int_bound(r,16)+8, z=baseZ+jr_next_int_bound(r,16)+8; canvas_place_sand_or_gravel_patch(cv,r,BLK_SAND,7,x,canvas_top_solid_or_liquid(cv,x,z),z); }
     for(int i=0;i<centerBiome.clayPerChunk;i++) { int x=baseX+jr_next_int_bound(r,16)+8, z=baseZ+jr_next_int_bound(r,16)+8; canvas_place_clay_patch(cv,r,4,x,canvas_top_solid_or_liquid(cv,x,z),z); }
@@ -4021,14 +4190,15 @@ static void populate_with_loot(TerrainProvider *tp, GenCanvas *cv, int cx, int c
     for(int i=0;i<centerBiome.bigMushroomsPerChunk;i++) { int x=baseX+jr_next_int_bound(r,16)+8, z=baseZ+jr_next_int_bound(r,16)+8; canvas_place_big_mushroom(cv,r,x,canvas_top_solid(cv,x,z),z,jr_next_int_bound(r,2)); }
 
     for(int i=0;i<centerBiome.flowersPerChunk;i++) {
-        canvas_place_flowers(cv,r,BLK_YELLOW_FLOWER,baseX+jr_next_int_bound(r,16)+8,jr_next_int_bound(r,128),baseZ+jr_next_int_bound(r,16)+8);
-        if(jr_next_int_bound(r,4)==0) canvas_place_flowers(cv,r,BLK_RED_ROSE,baseX+jr_next_int_bound(r,16)+8,jr_next_int_bound(r,128),baseZ+jr_next_int_bound(r,16)+8);
+        { FeaturePos pos = feature_position(tp,baseX+8,baseZ+8,128,0); canvas_place_flowers(cv,r,BLK_YELLOW_FLOWER,pos.x,pos.y,pos.z); }
+        if(jr_next_int_bound(r,4)==0) { FeaturePos pos = feature_position(tp,baseX+8,baseZ+8,128,0); canvas_place_flowers(cv,r,BLK_RED_ROSE,pos.x,pos.y,pos.z); }
     }
     for(int i=0;i<centerBiome.grassPerChunk;i++) {
         int meta = ((centerBiome.id==BIOME_JUNGLE || centerBiome.id==BIOME_JUNGLE_HILLS) && jr_next_int_bound(r,4)==0) ? 2 : 1;
-        canvas_place_tall_grass(cv,r,meta,baseX+jr_next_int_bound(r,16)+8,jr_next_int_bound(r,128),baseZ+jr_next_int_bound(r,16)+8);
+        FeaturePos pos = feature_position(tp,baseX+8,baseZ+8,128,0);
+        canvas_place_tall_grass(cv,r,meta,pos.x,pos.y,pos.z);
     }
-    for(int i=0;i<centerBiome.deadBushPerChunk;i++) canvas_place_dead_bush(cv,r,baseX+jr_next_int_bound(r,16)+8,jr_next_int_bound(r,128),baseZ+jr_next_int_bound(r,16)+8);
+    for(int i=0;i<centerBiome.deadBushPerChunk;i++) { FeaturePos pos = feature_position(tp,baseX+8,baseZ+8,128,0); canvas_place_dead_bush(cv,r,pos.x,pos.y,pos.z); }
     for(int i=0;i<centerBiome.waterlilyPerChunk;i++) {
         int x=baseX+jr_next_int_bound(r,16)+8, z=baseZ+jr_next_int_bound(r,16)+8;
         int y=jr_next_int_bound(r,128);
@@ -4037,18 +4207,29 @@ static void populate_with_loot(TerrainProvider *tp, GenCanvas *cv, int cx, int c
     }
     for(int i=0;i<centerBiome.mushroomsPerChunk;i++) {
         if(jr_next_int_bound(r,4)==0) { int x=baseX+jr_next_int_bound(r,16)+8, z=baseZ+jr_next_int_bound(r,16)+8; canvas_place_flowers(cv,r,BLK_BROWN_MUSHROOM,x,canvas_top_solid(cv,x,z),z); }
-        if(jr_next_int_bound(r,8)==0) canvas_place_flowers(cv,r,BLK_RED_MUSHROOM,baseX+jr_next_int_bound(r,16)+8,jr_next_int_bound(r,128),baseZ+jr_next_int_bound(r,16)+8);
+        if(jr_next_int_bound(r,8)==0) { FeaturePos pos = feature_position(tp,baseX+8,baseZ+8,128,0); canvas_place_flowers(cv,r,BLK_RED_MUSHROOM,pos.x,pos.y,pos.z); }
     }
-    if(jr_next_int_bound(r,4)==0) canvas_place_flowers(cv,r,BLK_BROWN_MUSHROOM,baseX+jr_next_int_bound(r,16)+8,jr_next_int_bound(r,128),baseZ+jr_next_int_bound(r,16)+8);
-    if(jr_next_int_bound(r,8)==0) canvas_place_flowers(cv,r,BLK_RED_MUSHROOM,baseX+jr_next_int_bound(r,16)+8,jr_next_int_bound(r,128),baseZ+jr_next_int_bound(r,16)+8);
+    if(jr_next_int_bound(r,4)==0) { FeaturePos pos = feature_position(tp,baseX+8,baseZ+8,128,0); canvas_place_flowers(cv,r,BLK_BROWN_MUSHROOM,pos.x,pos.y,pos.z); }
+    if(jr_next_int_bound(r,8)==0) { FeaturePos pos = feature_position(tp,baseX+8,baseZ+8,128,0); canvas_place_flowers(cv,r,BLK_RED_MUSHROOM,pos.x,pos.y,pos.z); }
 
-    for(int i=0;i<centerBiome.reedsPerChunk;i++) canvas_place_reeds(cv,r,baseX+jr_next_int_bound(r,16)+8,jr_next_int_bound(r,128),baseZ+jr_next_int_bound(r,16)+8);
-    for(int i=0;i<10;i++) canvas_place_reeds(cv,r,baseX+jr_next_int_bound(r,16)+8,jr_next_int_bound(r,128),baseZ+jr_next_int_bound(r,16)+8);
-    if(jr_next_int_bound(r,32)==0) canvas_place_pumpkin(cv,r,baseX+jr_next_int_bound(r,16)+8,jr_next_int_bound(r,128),baseZ+jr_next_int_bound(r,16)+8);
-    for(int i=0;i<centerBiome.cactiPerChunk;i++) canvas_place_cactus(cv,r,baseX+jr_next_int_bound(r,16)+8,jr_next_int_bound(r,128),baseZ+jr_next_int_bound(r,16)+8);
+    for(int i=0;i<centerBiome.reedsPerChunk;i++) { FeaturePos pos = feature_position(tp,baseX+8,baseZ+8,128,0); canvas_place_reeds(cv,r,pos.x,pos.y,pos.z); }
+    for(int i=0;i<10;i++) { FeaturePos pos = feature_position(tp,baseX+8,baseZ+8,128,0); canvas_place_reeds(cv,r,pos.x,pos.y,pos.z); }
+    if(jr_next_int_bound(r,32)==0) { FeaturePos pos = feature_position(tp,baseX+8,baseZ+8,128,0); canvas_place_pumpkin(cv,r,pos.x,pos.y,pos.z); }
+    for(int i=0;i<centerBiome.cactiPerChunk;i++) { FeaturePos pos = feature_position(tp,baseX+8,baseZ+8,128,0); canvas_place_cactus(cv,r,pos.x,pos.y,pos.z); }
 
-    for(int i=0;i<50;i++) canvas_place_liquid_spring(cv,BLK_WATER,baseX+jr_next_int_bound(r,16)+8,jr_next_int_bound(r,jr_next_int_bound(r,120)+8),baseZ+jr_next_int_bound(r,16)+8);
-    for(int i=0;i<20;i++) canvas_place_liquid_spring(cv,BLK_LAVA,baseX+jr_next_int_bound(r,16)+8,jr_next_int_bound(r,jr_next_int_bound(r,jr_next_int_bound(r,112)+8)+8),baseZ+jr_next_int_bound(r,16)+8);
+    if (tp->javaTerrain) {
+        for (int i = 0; i < 70; ++i) {
+            int lava = i >= 50;
+            int x = baseX + jr_next_int_bound(r,16) + 8;
+            int limit = lava ? jr_next_int_bound(r,112) + 8 : 120;
+            int y = jr_next_int_bound(r,jr_next_int_bound(r,limit) + 8);
+            int z = baseZ + jr_next_int_bound(r,16) + 8;
+            canvas_place_liquid_spring(cv, lava ? BLK_LAVA : BLK_WATER, x,y,z,1);
+        }
+    } else {
+        for(int i=0;i<50;i++) canvas_place_liquid_spring(cv,BLK_WATER,baseX+jr_next_int_bound(r,16)+8,jr_next_int_bound(r,jr_next_int_bound(r,120)+8),baseZ+jr_next_int_bound(r,16)+8,0);
+        for(int i=0;i<20;i++) canvas_place_liquid_spring(cv,BLK_LAVA,baseX+jr_next_int_bound(r,16)+8,jr_next_int_bound(r,jr_next_int_bound(r,jr_next_int_bound(r,112)+8)+8),baseZ+jr_next_int_bound(r,16)+8,0);
+    }
 
     if(centerBiome.id == BIOME_JUNGLE || centerBiome.id == BIOME_JUNGLE_HILLS) {
         /* BiomeGenJungle.decorate runs after the shared decorator and starts

@@ -275,6 +275,11 @@ static int read_world_seed_for_dir(const char *dir, long long *out_seed) {
     return 0;
 }
 
+static int read_java_terrain_for_dir(const char *dir) {
+    int version = 0;
+    return read_level_int_tag_for_dir(dir, "PexTerrainVersion", &version) && version == 1;
+}
+
 static int read_world_type_for_dir(const char *dir) {
     int type = 0;
     if (read_level_metadata(dir, NULL, &type)) return type == PEX_WORLD_DEBUG ? type : !!type;
@@ -481,6 +486,8 @@ static PexSaveSnapshot *pex_save_snapshot_metadata(int write_world_state) {
     ss->world_seed = g_world_seed;
     ss->world_time = g_world_time;
     ss->world_type = g_world_type;
+    ss->java_terrain = g_java_terrain;
+    ss->map_features = g_world_map_features;
     ss->game_mode = g_game_mode;
     ss->dimension = g_current_dimension;
     ss->home_bed = g_home_bed;
@@ -1012,7 +1019,9 @@ static int save_snapshot_world_state(PexSaveSnapshot *ss) {
     if (!f) { pex_logf("save world-state failed open path=%s", tmp); return 0; }
 
     char magic[8] = {'L','E','V','E','L','S','T','1'};
-    int version = 39;
+    /* v40 records the structure setting and uses Java terrain.
+       Keep v39 for legacy saves, including after saving again. */
+    int version = ss->java_terrain && ss->world_type ? 40 : 39;
     int w = FLAT_WORLD_SIZE;
     int h = FLAT_WORLD_HEIGHT;
     int y_min = FLAT_WORLD_Y_MIN;
@@ -1034,6 +1043,7 @@ static int save_snapshot_world_state(PexSaveSnapshot *ss) {
     fwrite(&ss->player_fall_distance, sizeof(ss->player_fall_distance), 1, f);
     fwrite(&ss->player_dead, sizeof(ss->player_dead), 1, f);
     fwrite(&ss->world_type, sizeof(ss->world_type), 1, f);
+    if (version >= 40) fwrite(&ss->map_features, sizeof(int), 1, f);
     fwrite(&ss->flat_world_origin_x, sizeof(ss->flat_world_origin_x), 1, f);
     fwrite(&ss->flat_world_origin_z, sizeof(ss->flat_world_origin_z), 1, f);
     fwrite(&ss->player_food_level, sizeof(ss->player_food_level), 1, f);
@@ -1589,7 +1599,7 @@ static int load_current_world_state(void) {
     }
 
     int ok_magic =
-        (memcmp(magic, "LEVELST1", 8) == 0 && version >= 13 && version <= 39) ||
+        (memcmp(magic, "LEVELST1", 8) == 0 && version >= 13 && version <= 40) ||
         (memcmp(magic, "PXCFLAT4", 8) == 0 && version == 4) ||
         (memcmp(magic, "PXCFLAT6", 8) == 0 && version == 6) ||
         (memcmp(magic, "PXCFLAT7", 8) == 0 && version == 7) ||
@@ -1612,6 +1622,7 @@ static int load_current_world_state(void) {
         return 0;
     }
 
+    g_java_terrain = version >= 40;
     chest_clear_all_tiles();
     furnace_clear_all_tiles();
     passive_mobs_reset();
@@ -1641,6 +1652,10 @@ static int load_current_world_state(void) {
         fread(&g_player_fall_distance, sizeof(g_player_fall_distance), 1, f);
         fread(&g_player_dead, sizeof(g_player_dead), 1, f);
         if (version >= 7) fread(&g_world_type, sizeof(g_world_type), 1, f);
+        if (version >= 40 && fread(&g_world_map_features, sizeof(int), 1, f) != 1) {
+            fclose(f);
+            return 0;
+        }
         if (version >= 11) {
             fread(&g_flat_world_origin_x, sizeof(g_flat_world_origin_x), 1, f);
             fread(&g_flat_world_origin_z, sizeof(g_flat_world_origin_z), 1, f);
@@ -1905,6 +1920,7 @@ static void enter_world_from_job(void) {
     snprintf(g_loaded_world_name, sizeof(g_loaded_world_name), "%s", g_worldgen.world_name[0] ? g_worldgen.world_name : "World");
     g_selected_hotbar_slot = 0;
     g_world_type = read_world_type_for_dir(g_loaded_world_dir);
+    g_java_terrain = read_java_terrain_for_dir(g_loaded_world_dir);
     { int gt = 0; if (read_level_int_tag_for_dir(g_loaded_world_dir, "GameType", &gt)) g_game_mode = gt ? 1 : 0; else g_game_mode = 0; }
     { int mf = 1; if (read_level_int_tag_for_dir(g_loaded_world_dir, "MapFeatures", &mf)) g_world_map_features = mf ? 1 : 0; else g_world_map_features = 1; }
     {
@@ -2194,6 +2210,7 @@ static void start_world_generation_in_dir(const char *world_dir, const char *wor
     if (g_pending_seed_set) g_worldgen.seed = g_pending_world_seed;
     else g_worldgen.seed = ((long long)time(NULL) << 32) ^ (long long)GetTickCount();
     g_world_seed = g_worldgen.seed;
+    g_java_terrain = 1;
     g_world_type = g_pending_world_type;
     g_game_mode = g_pending_game_mode ? 1 : 0;
     g_world_map_features = g_pending_map_features ? 1 : 0;
@@ -2312,6 +2329,7 @@ static void worldgen_tick(void) {
 #endif
         {
             g_world_type = read_world_type_for_dir(g_loaded_world_dir);
+            g_java_terrain = read_java_terrain_for_dir(g_loaded_world_dir);
             { int gt = 0; if (read_level_int_tag_for_dir(g_loaded_world_dir, "GameType", &gt)) g_game_mode = gt ? 1 : 0; else g_game_mode = 0; }
             { int mf = 1; if (read_level_int_tag_for_dir(g_loaded_world_dir, "MapFeatures", &mf)) g_world_map_features = mf ? 1 : 0; else g_world_map_features = 1; }
             {

@@ -960,6 +960,9 @@ static void test_generated_loot(void) {
     /* Java 1.2.5 dq.a(Random), eight rolls with replacement per chest. */
     assert(digest==UINT64_C(0x78d58871acf37226));
     long long seed=g_world_seed;
+    /* This chest belongs to a pre-v40 seed. Keep its loot recoverable. */
+    int terrain = g_java_terrain;
+    g_java_terrain = 0;
     g_world_seed=24;
     int x=0,y=23,z=5;
     unsigned char *blocks=malloc(FLAT_CHUNK_BLOCK_COUNT), *meta=malloc(FLAT_CHUNK_BLOCK_COUNT);
@@ -982,6 +985,7 @@ static void test_generated_loot(void) {
     flat_set_block_raw(x,y,z,old);
     flat_set_meta_raw(x,y,z,old_meta);
     g_world_seed=seed;
+    g_java_terrain=terrain;
     free(blocks); free(meta);
     puts("Java dungeon rolls, generated loot, reopen and spawner identity passed");
 }
@@ -3652,7 +3656,97 @@ static void test_chunk_loading(void) {
     puts("Chunk loading, dimension generation, light and portal checks passed");
 }
 
+/* Java 1.2.5 default Overworld, chunks -4..4 in Z/X order, then local
+   X/Z/Y. Include the extra ring so neighboring decorators can write across
+   chunk edges. Legacy terrain digests are from PexCraft 5eeefdd. */
+static void test_seed_regions(void) {
+    static const struct { int seed; unsigned raw, ores, legacy; } refs[] = {
+        {123456, 0x42a8c249u, 0xaa94e810u, 0xf1e2d9c9u},
+        {42, 0x5163b49du, 0xe38ad55eu, 0xcb076e5cu}
+    };
+    GenCanvas cv = {-5,-5,11,calloc(121,32768),calloc(121,32768)};
+    unsigned char *region = malloc(81 * 32768);
+    assert(cv.blocks && cv.meta && region);
+    for (int i = 0; i < 2; ++i) {
+        g_world_seed = refs[i].seed;
+        for (int mode = 0; mode <= 1; ++mode) {
+            g_java_terrain = mode;
+            TerrainProvider *tp = beta_stream_provider();
+            assert(tp->javaTerrain == mode);
+            for (int z=-5; z<=5; ++z) for (int x=-5; x<=5; ++x)
+                generate_canvas_chunk(tp,&cv,x,z);
+            for (int pass=0; pass<=mode; ++pass) {
+                if (pass) {
+                    for (int z=-5; z<=4; ++z) for (int x=-5; x<=4; ++x)
+                        qm_populate_canvas(tp,&cv,x,z);
+                }
+                for (int z=-4; z<=4; ++z)
+                    memcpy(region+(z+4)*9*32768,cv.blocks+canvas_chunk_slot(&cv,-4,z)*32768,9*32768);
+                if (pass) {
+                    for (int k=0; k<81*32768; ++k) {
+                        int id = region[k];
+                        if (id!=14 && id!=15 && id!=16 && id!=21 && id!=56 && id!=73) region[k]=0;
+                    }
+                }
+                unsigned expected = pass ? refs[i].ores : mode ? refs[i].raw : refs[i].legacy;
+                assert(crc32_bytes(region,81*32768) == expected);
+            }
+        }
+    }
+    /* A water spring crosses a chunk edge, falls and hardens lava below. */
+    memset(cv.blocks,BLK_STONE,121*32768);
+    memset(cv.meta,0,121*32768);
+    canvas_set(&cv,16,25,0,0);
+    canvas_set(&cv,16,24,0,0);
+    canvas_set(&cv,16,23,0,BLK_STILL_LAVA);
+    canvas_place_liquid_spring(&cv,BLK_WATER,15,25,0,1);
+    assert(canvas_get(&cv,15,25,0)==BLK_STILL_WATER);
+    assert(canvas_get_meta(&cv,16,25,0)==1 && canvas_get_meta(&cv,16,24,0)==9);
+    assert(canvas_get(&cv,16,23,0)==BLK_OBSIDIAN);
+    free(region);
+    free(cv.blocks);
+    free(cv.meta);
+}
+
+static void test_twin_villages(void) {
+    /* Java 1.2.5 seed 1523398331, lower halves of all 18 village doors. */
+    const int doors[][3] = {
+        {-679,65,192},{-678,66,188},{-674,66,183},{-674,65,210},{-662,66,188},
+        {-659,66,198},{-654,66,194},{-654,66,228},{-650,67,193},{-649,66,244},
+        {-510,69,201},{-510,73,246},{-506,68,258},{-502,69,230},{-501,69,226},
+        {-488,73,261},{-473,70,250},{-469,69,243}
+    };
+    TerrainProvider *tp=malloc(sizeof(*tp));
+    GenCanvas cv={-46,6,21,calloc(441,32768),calloc(441,32768)};
+    assert(tp && cv.blocks && cv.meta);
+    terrain_provider_init(tp,1523398331);
+    for (int z=6; z<=26; ++z) for (int x=-46; x<=-26; ++x)
+        generate_canvas_chunk(tp,&cv,x,z);
+    int prev=g_world_map_features;
+    g_world_map_features=0;
+    worldgen_place_batch_structures(tp,&cv);
+    assert(canvas_get(&cv,-652,70,212)!=BLK_COBBLESTONE);
+    g_world_map_features=1;
+    worldgen_place_batch_structures(tp,&cv);
+    for (int z=6; z<26; ++z) for (int x=-46; x<-26; ++x)
+        qm_populate_canvas(tp,&cv,x,z);
+    assert(canvas_get(&cv,-540,61,260)==BLK_STILL_LAVA);
+    assert(canvas_get(&cv,-652,70,212)==BLK_COBBLESTONE && canvas_get(&cv,-652,66,212)==BLK_WATER);
+    assert(canvas_get(&cv,-508,72,228)==BLK_COBBLESTONE && canvas_get(&cv,-508,68,228)==BLK_WATER);
+    for (size_t i=0; i<sizeof(doors)/sizeof(doors[0]); ++i) {
+        int x=doors[i][0],y=doors[i][1],z=doors[i][2];
+        assert(canvas_get(&cv,x,y,z)==64 && canvas_get(&cv,x,y+1,z)==64);
+    }
+    g_world_map_features=prev;
+    terrain_provider_free(tp);
+    free(tp);
+    free(cv.blocks);
+    free(cv.meta);
+}
+
 static void test_generation_reference(void) {
+    test_seed_regions();
+    test_twin_villages();
     test_chunk_loading();
     /* xq.a() with the default biome manager, three centers per world. */
     const int centers[][6]={

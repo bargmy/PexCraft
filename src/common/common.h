@@ -1335,6 +1335,8 @@ static int g_world_drag_mode = 0; /* 0=list swipe, 1=scrollbar thumb */
 static int g_world_drag_start_y = 0;
 static int g_world_drag_start_scroll = 0;
 #define PEX_WORLD_DEBUG 2
+/* Unedited chunks are regenerated on load. Untagged worlds keep their old generator. */
+static int g_java_terrain = 1;
 static int g_world_type = 1; /* 0 superflat, 1 default terrain, 2 debug with default terrain */
 static int g_game_mode = 0;  /* 0 survival, 1 creative */
 typedef struct PexPlayerCapabilities {
@@ -2623,6 +2625,7 @@ typedef struct PexSaveSnapshot {
     int flat_world_origin_z;
     long long world_seed;
     long long world_time;
+    int java_terrain, map_features;
     int world_type;
     int game_mode;
     int dimension;
