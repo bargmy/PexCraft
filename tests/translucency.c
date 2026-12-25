@@ -192,7 +192,8 @@ static void test_placement_pixels(void) {
     }
     flat_direct_free_builder(&cane);
     const int states[][2] = {
-        {BLOCK_CACTUS,15},
+        {BLOCK_CACTUS,15}, {BLOCK_TRAPDOOR,0}, {BLOCK_TRAPDOOR,4}, {BLOCK_TRAPDOOR,5},
+        {BLOCK_TRAPDOOR,6}, {BLOCK_TRAPDOOR,7},
         {BLOCK_STONE,0}, {BLOCK_PLANKS,BLOCK_META_WOOD_BIRCH}, {BLOCK_GRASS,0}, {BLOCK_GLASS,0},
         {BLOCK_SLAB,11}, {BLOCK_DOUBLE_SLAB,3}, {BLOCK_WOOD_STAIRS,5}, {BLOCK_JACK_O_LANTERN,0},
         {BLOCK_FURNACE,3}, {BLOCK_FURNACE,2}, {BLOCK_FURNACE_LIT,4}, {BLOCK_FURNACE_LIT,5},
@@ -224,7 +225,8 @@ static void test_placement_pixels(void) {
         glReadPixels(0,0,32,32,GL_RGBA,GL_UNSIGNED_BYTE,preview);
         FlatDirectMeshBuilder mesh;
         flat_direct_begin(&mesh);
-        if (block_uses_special_model(id)) draw_special_block_model(id,0,64,0);
+        if (id==BLOCK_TRAPDOOR) assert(emit_section_one_sided_cutouts(0,0,64,64,0,0));
+        else if (block_uses_special_model(id)) draw_special_block_model(id,0,64,0);
         else for (int face=0; face<6; ++face) emit_world_block_face(id,0,64,0,face);
         if (id==BLOCK_CACTUS) {
             assert(mesh.vcount==24);
@@ -291,7 +293,7 @@ static void test_placement_pixels(void) {
             assert(panels==3);
         }
         flat_direct_end();
-        if (id == BLOCK_GLASS) mesh.glass_icount = mesh.icount;
+        if (id == BLOCK_GLASS || id == BLOCK_TRAPDOOR) mesh.glass_icount = mesh.icount;
         assert(flat_gl_cpu_mesh_install(4,cz,cx,0,&mesh,0,1,g_flat_world_origin_x,g_flat_world_origin_z));
         g_flat_section_valid[4][cz][cx] = 1;
         g_flat_section_dirty[4][cz][cx] = g_flat_section_skip_pass[4][cz][cx][0] = 0;
@@ -329,6 +331,21 @@ int main(void) {
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     tex_terrain.w = tex_terrain.h = 256;
+    for (int held=0;held<2;held++) {
+        FlatDirectMeshBuilder item;
+        flat_direct_begin(&item);
+        if (held) draw_block_item_model_with_meta(BLOCK_TRAPDOOR,7,-.5f,-.5f,-.5f,0xf000f0);
+        else draw_inventory_block_model(BLOCK_TRAPDOOR,0);
+        flat_direct_end();
+        assert(item.vcount==24);
+        int upper=0;
+        for (unsigned i=0;i<item.vcount;i++) {
+            assert(fabsf(item.v[i].y)==3.f/32);
+            upper+=item.v[i].y>0;
+        }
+        assert(upper==12);
+        flat_direct_free_builder(&item);
+    }
     g_world_time = 6000;
     for (int below = 0; below <= 1; ++below) {
         int single = sample_ice(below, 0, 0);

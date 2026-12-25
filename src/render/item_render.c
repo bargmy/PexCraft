@@ -470,6 +470,11 @@ static const float fence_item_parts[4][6] = {
     {0.4375f, 0.3125f, -0.125f, 0.5625f, 0.4375f, 1.125f}
 };
 
+/* Java 1.2.5 kt.h centers the 3/16-thick item regardless of placement bits. */
+static void draw_trapdoor_item(int meta,float x,float y,float z) {
+    draw_inventory_cuboid_model(BLOCK_TRAPDOOR,meta,x,y,z,0,13.f/32,0,1,19.f/32,1);
+}
+
 static void draw_inventory_block_model(int id, int meta) {
     /* Java RenderBlocks.renderBlockAsItem emits real cuboids after
        Block.setBlockBoundsForItemRender().  Keep inventory metadata and placed
@@ -482,6 +487,7 @@ static void draw_inventory_block_model(int id, int meta) {
 
     if (id == BLOCK_END_PORTAL_FRAME) { draw_inventory_cuboid_model(id, meta, bx,by,bz, 0,0,0,1,13.0f/16.0f,1); return; }
     if (id == BLOCK_ENCHANTMENT_TABLE) { draw_inventory_cuboid_model(id, meta, bx,by,bz, 0,0,0,1,0.75f,1); return; }
+    if (id == BLOCK_TRAPDOOR) { draw_trapdoor_item(meta,bx,by,bz); return; }
     if (id == BLOCK_SLAB) { draw_inventory_cuboid_model(id, meta, bx,by,bz, 0,0,0,1,0.5f,1); return; }
     if (id == BLOCK_DOUBLE_SLAB) { draw_inventory_cuboid_model(id, meta, bx,by,bz, 0,0,0,1,1,1); return; }
     if (id == BLOCK_SNOW_LAYER) { draw_inventory_cuboid_model(id, meta, bx,by,bz, 0,0,0,1,0.125f,1); return; }
@@ -601,6 +607,7 @@ static void draw_inventory_iso_cuboid(int id, int meta, int slot_x, int slot_y,
 }
 
 static void draw_inventory_iso_block_model(int id, int meta, int slot_x, int slot_y) {
+    if (id == BLOCK_TRAPDOOR) { draw_inventory_iso_cuboid(id,meta,slot_x,slot_y,0,13.f/32,0,1,19.f/32,1); return; }
     if (id == BLOCK_SLAB) { draw_inventory_iso_cuboid(id, meta, slot_x, slot_y, 0,0,0,1,0.5f,1); return; }
     if (id == BLOCK_SNOW_LAYER) { draw_inventory_iso_cuboid(id, meta, slot_x, slot_y, 0,0,0,1,0.125f,1); return; }
     if (id == BLOCK_CACTUS) { draw_inventory_iso_cuboid(id, meta, slot_x, slot_y, 0.0625f,0,0.0625f,0.9375f,1,0.9375f); return; }

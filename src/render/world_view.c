@@ -2965,8 +2965,8 @@ static void flat_gl_draw_cpu_mesh_android16(FlatGLCpuMesh *m) {
 }
 #endif
 
-/* World cubes wind clockwise from outside. Only glass should hide its
-   rear surface here. Plants and canonical leaf boundaries need both sides. */
+/* World cubes wind clockwise from outside. Glass and trapdoors hide their
+   rear surfaces here. Plants and canonical leaf boundaries need both sides. */
 #if defined(PEX_PLATFORM_LINUX_SDL2) || defined(PEX_PLATFORM_LGWEBOS) || defined(PEX_PLATFORM_WASM)
 static void flat_draw_index_ranges(const FlatGLCpuMesh *m, const uint32_t *indices) {
     if (m->glass_icount) {
@@ -4448,6 +4448,7 @@ static int item_block_tile_for_stack(const ItemStack *st);
 static void draw_inventory_cuboid_model(int id, int meta, float bx, float by, float bz,
     float x0, float y0, float z0, float x1, float y1, float z1);
 static void draw_chest_item(float x, float y, float z);
+static void draw_trapdoor_item(int meta,float x,float y,float z);
 static void draw_block_item_model(int id, float x, float y, float z);
 static void draw_block_item_model_with_meta(int id, int meta, float x, float y, float z, int light);
 
@@ -6160,13 +6161,22 @@ static void emit_world_block_face(int id, int x, int y, int z, int face) {
     emit_world_block_face_at(id, x, y, z, face);
 }
 
-static int emit_section_glass(int x0, int x1, int y0, int y1, int z0, int z1) {
+static int emit_section_one_sided_cutouts(int x0, int x1, int y0, int y1, int z0, int z1) {
     int emitted = 0;
     for (int y = y0; y <= y1; ++y) {
         if (g_flat_direct_builder && async_section_mesh_cancel_requested()) break;
         for (int z = z0; z <= z1; ++z) {
             for (int x = x0; x <= x1; ++x) {
-                if (flat_get_block(x, y, z) != BLOCK_GLASS) continue;
+                int id=flat_get_block(x,y,z);
+                if (id==BLOCK_TRAPDOOR) {
+                    /* The special model starts its own quad batch. */
+                    if (!g_flat_direct_builder) glEnd();
+                    draw_special_block_model(id,x,y,z);
+                    if (!g_flat_direct_builder) glBegin(GL_QUADS);
+                    emitted=1;
+                    continue;
+                }
+                if (id != BLOCK_GLASS) continue;
                 for (int face = 0; face < 6; ++face) {
                     if (!flat_face_exposed_for_block(BLOCK_GLASS, x, y, z, face)) continue;
                     emit_world_block_face(BLOCK_GLASS, x, y, z, face);
@@ -6411,14 +6421,15 @@ static void draw_block_item_model_with_meta(int id, int meta, float x, float y, 
         draw_cactus_model(x,y,z,0);
         goto done;
     }
-    if (id == BLOCK_GLASS || id == BLOCK_ICE) {
+    if (id == BLOCK_GLASS || id == BLOCK_ICE || id == BLOCK_TRAPDOOR) {
         /* Use outward-facing quads so the rear border cannot show through. */
         glEnable(GL_CULL_FACE);
         glEnable(GL_ALPHA_TEST);
         glAlphaFunc(GL_GREATER, 0.1f);
         glEnable(GL_BLEND);
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-        draw_inventory_cuboid_model(id, meta, x,y,z, 0,0,0,1,1,1);
+        if (id==BLOCK_TRAPDOOR) draw_trapdoor_item(meta,x,y,z);
+        else draw_inventory_cuboid_model(id, meta, x,y,z, 0,0,0,1,1,1);
         glDisable(GL_ALPHA_TEST);
         glDisable(GL_BLEND);
         goto done;
@@ -8103,7 +8114,7 @@ static void rebuild_flat_section_mesh(int sy, int cx, int cz) {
                 if (block_is_lava(id)) { has_cutout = 1; continue; }
                 if (id == BLOCK_ICE || id == BLOCK_PORTAL || id == BLOCK_END_PORTAL) { has1 = 1; continue; }
                 if (block_is_liquid(id)) { if (flat_separate_liquid_pass_enabled()) { has1 = 1; continue; } }
-                if (id == BLOCK_GLASS) { has_glass = 1; continue; }
+                if (id == BLOCK_GLASS || id == BLOCK_TRAPDOOR) { has_glass = 1; continue; }
                 if (id == BLOCK_SNOW_LAYER) { has_alpha_texture = 1; continue; }
                 if (block_uses_special_model(id)) { has_special = 1; continue; }
                 if (block_uses_cross_plant_model(id)) { has_cutout = 1; continue; }
@@ -8124,7 +8135,7 @@ static void rebuild_flat_section_mesh(int sy, int cx, int cz) {
 
     if (!cancelled && has_glass) {
         glEnable(GL_ALPHA_TEST);
-        has0 |= emit_section_glass(x0, x1, y0, y1, z0, z1);
+        has0 |= emit_section_one_sided_cutouts(x0, x1, y0, y1, z0, z1);
         mb0.glass_icount = mb0.icount - mb0.opaque_icount_end;
         glDisable(GL_ALPHA_TEST);
     }
@@ -8173,7 +8184,7 @@ static void rebuild_flat_section_mesh(int sy, int cx, int cz) {
                     if (((x - x0) & 3) == 0 && async_section_mesh_cancel_requested()) { cancelled = 1; break; }
                     int id = flat_get_block(x, y, z);
                     if (!id) continue;
-                    if (block_uses_special_model(id) && id != BLOCK_PORTAL && id != BLOCK_END_PORTAL) {
+                    if (block_uses_special_model(id) && id != BLOCK_TRAPDOOR && id != BLOCK_PORTAL && id != BLOCK_END_PORTAL) {
                         draw_special_block_model(id, x, y, z); has0 = 1; continue;
                     }
                     if (block_is_lava(id)) { emit_liquid_block_faces(id, x, y, z); has0 = 1; continue; }
@@ -8294,8 +8305,8 @@ static void rebuild_flat_section_list(int sy, int cx, int cz) {
                 if (block_is_liquid(id)) {
                     if (flat_separate_liquid_pass_enabled()) { has1 = 1; continue; }
                 }
+                if (id == BLOCK_GLASS || id == BLOCK_TRAPDOOR) { has_glass = 1; continue; }
                 if (block_uses_special_model(id)) { has_special = 1; continue; }
-                if (id == BLOCK_GLASS) { has_glass = 1; continue; }
                 if (block_uses_cross_plant_model(id)) { has_cutout = 1; continue; }
                 if (id == BLOCK_LEAVES && flat_fancy_cutout_terrain_enabled()) { has_cutout = 1; continue; }
                 if (id == BLOCK_GRASS && flat_fancy_grass_overlay_enabled()) {
@@ -8316,7 +8327,7 @@ static void rebuild_flat_section_list(int sy, int cx, int cz) {
             for (int z = z0; z <= z1; z++) {
                 for (int x = x0; x <= x1; x++) {
                     int id = flat_get_block(x, y, z);
-                    if (block_uses_special_model(id) && id != BLOCK_PORTAL && id != BLOCK_END_PORTAL) { draw_special_block_model(id, x, y, z); has0 = 1; }
+                    if (block_uses_special_model(id) && id != BLOCK_TRAPDOOR && id != BLOCK_PORTAL && id != BLOCK_END_PORTAL) { draw_special_block_model(id, x, y, z); has0 = 1; }
                 }
             }
         }
@@ -8331,7 +8342,7 @@ static void rebuild_flat_section_list(int sy, int cx, int cz) {
         glEnable(GL_CULL_FACE);
 #endif
         glBegin(GL_QUADS);
-        has0 |= emit_section_glass(x0, x1, y0, y1, z0, z1);
+        has0 |= emit_section_one_sided_cutouts(x0, x1, y0, y1, z0, z1);
         glEnd();
         glDisable(GL_CULL_FACE);
         glDisable(GL_ALPHA_TEST);
@@ -11449,7 +11460,7 @@ static void draw_pending_block_mesh(const FlatVisualEditBlock *e) {
         if (!pex_shaders_use_original_vertex_colors()) flat_direct_resolve_builder_lightmap(&b);
         FlatGLCpuMesh m = {0};
         m.icount = b.icount;
-        if (e->id == BLOCK_GLASS) m.glass_icount = b.icount;
+        if (e->id == BLOCK_GLASS || e->id == BLOCK_TRAPDOOR) m.glass_icount = b.icount;
         glVertexPointer(3, GL_FLOAT, sizeof(PexVertex), &b.v[0].x);
         glTexCoordPointer(2, GL_FLOAT, sizeof(PexVertex), &b.v[0].u);
         glColorPointer(4, GL_UNSIGNED_BYTE, sizeof(PexVertex), &b.v[0].color);
