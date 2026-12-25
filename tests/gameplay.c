@@ -2015,6 +2015,19 @@ static void test_entity_movement(void) {
     cart.mx=.1f;
     move_cart(&cart);
     assert(fabsf(cart.mx-.156f)<1e-6f && cart.mz==0);
+    g_vehicles[0]=cart;
+    toggle_boat_rider(g_vehicles);
+    move_cart(g_vehicles);
+    seat_boat_rider(g_vehicles);
+    assert(fabsf(g_player_x-cart.x-.156f*.75f)<.00001f);
+    assert(fabsf(g_vehicles[0].mx-.156f*.997f-.06f)<.00001f);
+    toggle_boat_rider(g_vehicles);
+    assert(!g_ridden_boat);
+    g_vehicles[0].mx=0;
+    float px=0,pz=0;
+    push_boats_after_travel(g_vehicles[0].x+.6f,122,g_vehicles[0].z,.6f,1.8f,&px,&pz,NULL);
+    assert(fabsf(g_vehicles[0].mx+.05f)<.00001f && fabsf(px-.0125f)<.00001f);
+    g_vehicles[0].active=0;
     flat_set_block_raw(8,121,8,0);
     flat_set_block_raw(8,122,8,0);
 }
@@ -2309,6 +2322,10 @@ static void test_entity_boxes(void) {
     assert(!flat_get_block(5,120,7));
     flat_set_block_raw(5,120,7,BLOCK_STONE);
     g_vehicles[0]=(FlatVehicle){.active=1,.type=FLAT_VEHICLE_MINECART_RIDEABLE,.x=5.5f,.y=120.5f,.z=6};
+    float before_x=g_player_x,before_y=g_player_y,before_z=g_player_z;
+    assert(passive_mobs_player_interact() && g_ridden_boat==g_vehicles);
+    toggle_boat_rider(g_vehicles);
+    g_player_x=before_x; g_player_y=before_y; g_player_z=before_z;
     *p=(FlatProjectile){.active=1,.type=FLAT_PROJECTILE_ARROW,.x=5.5f,.y=120.5f,.z=4,.mz=3,.damage=2};
     update_projectiles();
     assert(!p->active && !g_vehicles[0].active);
@@ -2823,16 +2840,49 @@ static void test_light_removal(void) {
     }
     g_screen=SCREEN_INGAME;
     g_opts.keys[5]=VK_SHIFT;
+    flat_set_block_raw(20,80,20,BLOCK_REDSTONE_ORE);
+    flat_set_block_raw(21,80,20,BLOCK_STONE);
+    activate_redstone_ore(20,80,20);
+    assert(flat_get_block(20,80,20)==BLOCK_REDSTONE_ORE_GLOWING);
+    int sparks=0;
+    for (int j=0;j<MAX_DIG_PARTICLES;j++) if (g_dig_particles[j].active && g_dig_particles[j].kind==PARTICLE_RED_DUST) sparks++;
+    assert(sparks==4);
+    /* Three draws in section 4, then force the first draw in section 5
+       of the first loaded chunk to hit its local origin. */
+    g_player_x=g_player_z=0;
+    flat_set_block_raw(0,80,0,BLOCK_REDSTONE_ORE_GLOWING);
+    fire_lcg=0;
+    for (int j=0;j<4;j++) fire_lcg=(fire_lcg-1013904223u)*0xaaaaaaabu;
+    fire_random_ticks();
+    assert(flat_get_block(0,80,0)==BLOCK_REDSTONE_ORE);
+    flat_set_block_raw(0,80,0,BLOCK_STONE);
+    flat_set_block_raw(20,80,20,0); flat_set_block_raw(21,80,20,0);
+    float c0[3], c1[3], mid[3];
+    flat_lightmap_color(64,c0,c0+1,c0+2);
+    flat_lightmap_color(80,c1,c1+1,c1+2);
+    flat_lightmap_color(72,mid,mid+1,mid+2);
+    for (int j=0;j<3;j++) assert(fabsf(mid[j]-(c0[j]+c1[j])*.5f)<.00001f);
+    PassiveMob a={.width=.6f};
+    float mx=0,mz=0;
+    living_push_125(&a,.64f,.64f,.6f,&mx,&mz);
+    assert(fabsf(mx-.04f)<.00001f && mx==-a.mx && mz==-a.mz);
     g_player_x=23.5f; g_player_y=80.04f; g_player_z=21.5f;
     g_player_yaw=g_player_pitch=0;
     flat_set_block_raw(23,80,23,BLOCK_STONE);
     flat_set_block_raw(23,79,23,BLOCK_STONE);
     assert(flat_raycast().by==80);
     g_gamepad_vk_state[VK_SHIFT]=1;
+    tick_view_drop();
     FlatRayHit low=flat_raycast();
     assert(low.hit && low.by==79 && fabsf(low.hy-79.96f)<.0001f);
     assert(player_view_drop(1)==0 && g_player_y==80.04f);
     g_gamepad_vk_state[VK_SHIFT]=0;
+    tick_view_drop();
+    assert(fabsf(g_view_drop-.032f)<.00001f);
+    g_player_prev_y=g_player_y;
+    player_render_capture_current(&g_player_render_frame);
+    assert(fabsf(render_eye_y(.5f)-(g_player_y-.056f))<.00001f);
+    g_prev_view_drop=g_view_drop=0;
     flat_set_block_raw(23,80,23,0);
     flat_set_block_raw(23,79,23,BLOCK_SLAB);
     float distance=0;
@@ -3484,6 +3534,35 @@ static void test_generation_reference(void) {
         for (int j=0;j<3;j++)
             assert(x[j]*16+8==centers[seed][2*j] && z[j]*16+8==centers[seed][2*j+1]);
     }
+    /* Digest of the ordered 1.2.5 StructureStart lists, including every
+       piece type, direction, depth and all six post-offset coordinates. */
+    uint64_t graph=0;
+    int pieces=0, directions=0;
+    for (int seed=0;seed<32;seed++) {
+        StrongPlan *p=sh_plan(seed,seed-7,seed*2-30);
+        assert(p && p->portal && p->n<SH_CAP);
+        for (int j=0;j<p->n;j++) {
+            StrongPiece a=p->parts[j];
+            int fields[]={a.kind,a.dir,a.depth,a.x,a.y,a.z,a.X,a.Y,a.Z};
+            for (int k=0;k<9;k++) graph=graph*31+fields[k];
+            pieces++;
+        }
+        StrongPiece *a=&p->parts[p->portal];
+        directions|=1<<a->dir;
+        GenCanvas cv={wg_floor_div16(a->x),wg_floor_div16(a->z),2,calloc(4,32768),calloc(4,32768)};
+        assert(cv.blocks && cv.meta);
+        struct_place_stronghold(&cv,seed,seed-7,seed*2-30);
+        int px=sh_x(a,5,10),pz=sh_z(a,5,10);
+        assert(canvas_get(&cv,sh_x(a,5,6),a->y+3,sh_z(a,5,6))==BLK_MOB_SPAWNER);
+        for (int j=-1;j<=1;j++) for (int face=0;face<4;face++) {
+            int x=px+(face&1 ? face==1?2:-2 : j);
+            int z=pz+(face&1 ? j : face==0?-2:2);
+            assert(canvas_get(&cv,x,a->y+3,z)==BLK_END_PORTAL_FRAME);
+            assert((canvas_get_meta(&cv,x,a->y+3,z)&3)==face);
+        }
+        free(cv.blocks); free(cv.meta); free(p);
+    }
+    assert(graph==UINT64_C(0x48fc408f0f5999f1) && pieces==5040 && directions==15);
     const double flight[][3]={
         {3.11256616,82.60909550,4.15008812},{7.23171107,87.66261574,9.64228370},
         {7.19959719,88.00624318,9.59946288},{7.19999517,88.00695248,9.59999356}
@@ -3531,7 +3610,7 @@ static void test_generation_reference(void) {
         }
         assert(hash==expected[k]);
     }
-    puts("24 Java stronghold centers, Eye trajectory and 224 plant layouts passed");
+    puts("24 Java stronghold centers, 5040 room bounds, Eye trajectory and 224 plant layouts passed");
 }
 
 static void test_inventory_parity(void) {
@@ -3605,6 +3684,62 @@ static void test_inventory_parity(void) {
     g_pex_profile_stats.achievements[PEX_ACH_BUILD_FURNACE]=1;
     inventory_shift_click(402);
     assert(g_inventory[7].count==4 && pex_achievement_unlocked(PEX_ACH_ACQUIRE_IRON));
+    g_screen=SCREEN_CHEST; g_open_chest_rows=2;
+    ChestTile *stand=&g_chest_tiles[0];
+    stand->x=stand->z=8; stand->y=64;
+    assert(chest_open_slot_count()==4 && inventory_slot_at(x+80,y+18)==203);
+    assert(!inventory_slot_accepts_stack(200,&g_carried_stack));
+    g_inventory[1]=make_stack(ITEM_POTION,1,0);
+    inventory_shift_click(1);
+    assert(g_inventory[9].id==ITEM_POTION && stack_empty(stand->slots));
+    stack_clear(&g_carried_stack);
+    inventory_mouse_click(x+9,y+85,0);
+    inventory_mouse_click(x+57,y+47,0);
+    assert(stack_empty(&g_carried_stack) && stand->slots[0].id==ITEM_POTION);
+    g_carried_stack=make_stack(ITEM_NETHER_WART,2,0);
+    inventory_mouse_click(x+80,y+18,0);
+    brewing_tick(stand);
+    assert(stand->brew_ticks==400);
+    stand->slots[3].id=ITEM_SUGAR;
+    brewing_tick(stand);
+    assert(!stand->brew_ticks);
+    stand->slots[3].id=ITEM_NETHER_WART;
+    for (int i=0;i<=400;i++) brewing_tick(stand);
+    assert(stand->slots[0].damage==16 && stand->slots[3].count==1);
+    stand->slots[3]=make_stack(ITEM_SUGAR,1,0);
+    for (int i=0;i<=400;i++) brewing_tick(stand);
+    assert(stand->slots[0].damage==8194 && stack_empty(&stand->slots[3]));
+    assert(brew_bottle(stand->slots,ITEM_GUNPOWDER)==16386);
+    g_pex_profile_stats.achievements[PEX_ACH_BLAZE_ROD]=1;
+    assert(!pex_achievement_unlocked(PEX_ACH_POTION));
+    inventory_shift_click(200);
+    assert(pex_achievement_unlocked(PEX_ACH_POTION));
+    g_pex_stats_prev_position_valid=0;
+    for (int i=0;i<=1001;i++) {
+        g_player_x=i+.5f;
+        pex_stats_track_player_position(0,0,0,0,1,0);
+        assert(pex_achievement_unlocked(PEX_ACH_ON_A_RAIL)==(i==1001));
+    }
+    pex_stats_track_player_position(0,0,0,0,0,0);
+    assert(!rail_start_valid);
+    g_screen=SCREEN_WORKBENCH;
+    g_workbench_grid[8]=make_stack(ITEM_DIAMOND,2,0);
+    g_carried_stack=make_stack(BLOCK_STONE,11,0);
+    set_screen(SCREEN_INGAME);
+    assert(stack_empty(&g_carried_stack) && stack_empty(g_workbench_grid+8));
+    assert(g_drops[0].stack.count==11 && g_drops[1].stack.count==2);
+    assert(g_drops[0].pickup_delay==40 && g_drops[1].pickup_delay==40);
+    static const int ingredients[]={372,353,370,375,376,382,377,378,331,348,289};
+    static const uint64_t expected[]={
+        0x8b0e2cfc87c04000ULL,0xc3f0c77370c80000ULL,0x2cd6a6cbf4440000ULL,
+        0xf22508c269d00000ULL,0x5dc8c5953fd80000ULL,0x893f2969e6540000ULL,
+        0xe5a7ac07d8640000ULL,0x5b0ae81aed4c0000ULL,0x63598c130e004000ULL,
+        0xcb5b3e64ed004000ULL,0x8433de5b1fc02000ULL};
+    for (int i=0;i<11;i++) {
+        uint64_t hash=0;
+        for (int d=0;d<32768;d++) hash=hash*31+brewing_result(d,ingredients[i]);
+        assert(hash==expected[i]);
+    }
     puts("Inventory, debug world, profile and achievement checks passed");
 }
 

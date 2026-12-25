@@ -968,6 +968,21 @@ static void write_dimension_ticks(FILE *f, PexSaveSnapshot *ss, int include_bed)
         fwrite(&ss->gravity_count,sizeof(int),1,f);
         if (ss->gravity_count) fwrite(ss->gravity,sizeof(GravityTick),ss->gravity_count,f);
     }
+    /* Only emit an extension when a batch is running. Tile indices on disk
+       are dense even if the live container pool has holes. */
+    int batches=0;
+    for (int i=0;i<MAX_CHEST_TILES;i++)
+        if (ss->chest_tiles[i].active && ss->chest_tiles[i].brew_ticks) batches++;
+    if (batches) {
+        fwrite("BRW1",1,4,f);
+        fwrite(&batches,sizeof(int),1,f);
+        for (int i=0,index=0;i<MAX_CHEST_TILES;i++) {
+            ChestTile *ct=&ss->chest_tiles[i];
+            if (!ct->active) continue;
+            int record[]={index++,ct->brew_ticks,ct->brew_ingredient};
+            if (ct->brew_ticks) fwrite(record,sizeof(int),3,f);
+        }
+    }
     fwrite("ENV1",1,4,f);
     if (include_bed) fwrite(&ss->weather,sizeof(ss->weather),1,f);
     fwrite(&ss->scheduled_count,sizeof(int),1,f);
@@ -1525,6 +1540,17 @@ static int read_dimension_ticks(FILE *f,int format) {
         }
         have_tag=fread(tag,1,4,f)==4;
     }
+    if (have_tag && !memcmp(tag,"BRW1",4)) {
+        if (fread(&count,sizeof(int),1,f)!=1 || count<1 || count>MAX_CHEST_TILES) return 0;
+        for (int i=0;i<count;i++) {
+            int r[3];
+            if (fread(r,sizeof(int),3,f)!=3 || r[0]<0 || r[0]>=MAX_CHEST_TILES ||
+                !g_chest_tiles[r[0]].active || r[1]<1 || r[1]>400 || brewing_result(0,r[2])<0) return 0;
+            g_chest_tiles[r[0]].brew_ticks=r[1];
+            g_chest_tiles[r[0]].brew_ingredient=r[2];
+        }
+        have_tag=fread(tag,1,4,f)==4;
+    }
     int env=have_tag && !memcmp(tag,"ENV1",4);
     if (!restore_environment(f,env,include_bed)) return 0;
     if (env) have_tag=fread(tag,1,4,f)==4;
@@ -1784,6 +1810,7 @@ static int load_current_world_state(void) {
     if (g_player_dead) g_player_fire_ticks = 0;
     g_player_prev_x = g_player_x;
     g_player_prev_y = g_player_y;
+    g_view_drop=g_prev_view_drop=0;
     g_player_prev_z = g_player_z;
     g_player_prev_yaw = g_player_yaw;
     g_player_prev_pitch = g_player_pitch;

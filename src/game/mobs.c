@@ -2657,7 +2657,7 @@ static FlatVehicle *player_target_boat(void) {
     if (!passive_mob_raycast(reach,&mob_t)) mob_t=reach;
     FlatVehicle *picked=NULL;
     local_nonliving_pick(mob_t,0,&picked);
-    return picked && picked->type==FLAT_VEHICLE_BOAT ? picked : NULL;
+    return picked && (picked->type==FLAT_VEHICLE_BOAT || picked->type==FLAT_VEHICLE_MINECART_RIDEABLE) ? picked : NULL;
 }
 
 static int passive_mobs_player_can_interact(void) {
@@ -3030,7 +3030,7 @@ static int passive_player_looking_at_mob_125(const PassiveMob *m) {
     float lx, ly, lz;
     pex_touch_aware_look_vector(&lx, &ly, &lz);
     float tx = m->x - g_player_x;
-    float ty = (m->y + m->height * 0.72f) - g_player_y;
+    float ty = (m->y + m->height * 0.72f) - player_pick_y();
     float tz = m->z - g_player_z;
     float dist = sqrtf(tx * tx + ty * ty + tz * tz);
     if (dist < 0.001f || dist > 64.0f) return 0;
@@ -3038,7 +3038,7 @@ static int passive_player_looking_at_mob_125(const PassiveMob *m) {
     float dot = lx * tx + ly * ty + lz * tz;
     /* EntityEnderman.shouldAttackPlayer: dot > 1 - 0.025 / distance, with line of sight. */
     if (dot <= 1.0f - 0.025f / dist) return 0;
-    return passive_ray_clear_blocks_125(g_player_x, g_player_y, g_player_z, m->x, m->y + m->height * 0.72f, m->z);
+    return passive_ray_clear_blocks_125(g_player_x, player_pick_y(), g_player_z, m->x, m->y + m->height * 0.72f, m->z);
 }
 
 static void passive_mob_face_point(PassiveMob *m, float x, float z, float max_turn) {
@@ -5797,7 +5797,7 @@ static int passive_senses_can_see_player(PassiveMob *m) {
     if (!m->senses.player_cached) {
         m->senses.player_visible = passive_ray_clear_blocks_125(
             m->x, m->y + m->height * 0.85f, m->z,
-            g_player_x, g_player_y, g_player_z);
+            g_player_x, player_pick_y(), g_player_z);
         m->senses.player_cached = 1;
     }
     return m->senses.player_visible;
@@ -7708,6 +7708,7 @@ static void passive_mob_tick_animation(PassiveMob *m, float forward, int in_liqu
             m->step_distance -= 1.0f;
             int x = (int)floorf(m->x), y = (int)floorf(m->y - 0.2f), z = (int)floorf(m->z);
             int block = flat_get_block(x,y,z);
+            activate_redstone_ore(x,y,z);
             if (flat_get_block(x,y+1,z) == BLOCK_SNOW_LAYER) block = BLOCK_SNOW_LAYER;
             if (block > 0 && !block_is_liquid(block)) {
                 PexBlockStepSound125 step = pex_block_step_sound_125(block);
@@ -7858,24 +7859,29 @@ static void passive_mobs_apply_riding(void) {
     g_player_on_ground = m->on_ground;
 }
 
+static void living_push_125(PassiveMob *a,float x,float z,float width,float *mx,float *mz) {
+    float dx=x-a->x, dz=z-a->z;
+    float d=fmaxf(fabsf(dx),fabsf(dz));
+    if (d<.01f || d>=(a->width+width)*.5f+.2f) return;
+    float inv=1.f/sqrtf(d), force=.05f*inv*fminf(1.f,inv);
+    a->mx-=dx*force; a->mz-=dz*force;
+    *mx+=dx*force; *mz+=dz*force;
+}
+
 static void passive_mobs_push_collisions_125(void) {
     for (int i = 0; i < MAX_PASSIVE_MOBS; ++i) {
         PassiveMob *a = &g_passive_mobs[i];
         if (!a->active || a->death_time > 0 || a->type == PASSIVE_MOB_ENDER_DRAGON) continue;
-        for (int j = i + 1; j < MAX_PASSIVE_MOBS; ++j) {
+        if (!g_player_dead && i!=g_player_riding_passive_mob && !g_ridden_boat &&
+            g_player_y+.18f>a->y && g_player_y-1.62f<a->y+a->height)
+            living_push_125(a,g_player_x,g_player_z,.6f,&g_player_motion_x,&g_player_motion_z);
+        /* Each living entity queries neighbours after movement. */
+        for (int j = 0; j < MAX_PASSIVE_MOBS; ++j) {
             PassiveMob *b = &g_passive_mobs[j];
-            if (!b->active || b->death_time > 0 || b->type == PASSIVE_MOB_ENDER_DRAGON) continue;
+            if (a==b || !b->active || b->death_time > 0 || b->type == PASSIVE_MOB_ENDER_DRAGON) continue;
             if (a->riding_entity_id == b->entity_id || b->riding_entity_id == a->entity_id) continue;
             if (a->y + a->height <= b->y || b->y + b->height <= a->y) continue;
-            float dx = b->x - a->x, dz = b->z - a->z;
-            float min_dist = (a->width + b->width) * 0.5f;
-            float d2 = dx * dx + dz * dz;
-            if (d2 <= 0.0001f || d2 >= min_dist * min_dist) continue;
-            float d = sqrtf(d2);
-            float push = (1.0f - d / min_dist) * 0.05f;
-            float px = dx / d * push, pz = dz / d * push;
-            a->mx -= px; a->mz -= pz;
-            b->mx += px; b->mz += pz;
+            living_push_125(a,b->x,b->z,b->width,&b->mx,&b->mz);
         }
     }
 }

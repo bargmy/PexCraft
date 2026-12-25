@@ -2676,7 +2676,7 @@ static void canvas_place_biome_tree(GenCanvas *cv, JavaRandom *r, WorldBiome bio
    This is a deterministic, metadata-aware placement layer for the generated
    blocks used by the three Overworld structure families. Villages use the
    Minecraft 1.2.5 weighted component graph and exact block templates; the
-   stronghold and mineshaft families remain component-inspired approximations.
+   stronghold graph uses the 1.2.5 weighted piece pool. Mineshafts remain approximate.
    Stateless chunk generation still differs from Java's persistent StructureStart
    objects for per-chunk random details, cached terrain offsets and entity spawns.
    ------------------------------------------------------------------------- */
@@ -2719,17 +2719,6 @@ static void struct_hollow_box_random_stone(GenCanvas *cv, JavaRandom *r, int x1,
     }
 }
 
-static void struct_floor_random_stone(GenCanvas *cv, JavaRandom *r, int x1, int y, int z1, int x2, int z2) {
-    for(int z=z1; z<=z2; ++z) for(int x=x1; x<=x2; ++x) {
-        int id = BLK_STONE_BRICK, meta = BLOCK_META_STONE_BRICK_NORMAL;
-        float f = jr_next_float(r);
-        if(f < 0.20f) meta = BLOCK_META_STONE_BRICK_CRACKED;
-        else if(f < 0.50f) meta = BLOCK_META_STONE_BRICK_MOSSY;
-        else if(f < 0.55f) { id = BLK_SILVERFISH; meta = 2; }
-        struct_set(cv,x,y,z,id,meta);
-    }
-}
-
 static void struct_line_x(GenCanvas *cv, int x1, int x2, int y, int z, int id, int meta) {
     if(x2 < x1) { int t=x1; x1=x2; x2=t; }
     for(int x=x1; x<=x2; ++x) struct_set(cv,x,y,z,id,meta);
@@ -2739,125 +2728,7 @@ static void struct_line_z(GenCanvas *cv, int x, int y, int z1, int z2, int id, i
     for(int z=z1; z<=z2; ++z) struct_set(cv,x,y,z,id,meta);
 }
 
-static void struct_place_stronghold_portal_room(GenCanvas *cv, JavaRandom *r, int x0, int y0, int z0) {
-    /* Shape follows ComponentStrongholdPortalRoom dimensions: 11 x 8 x 16. */
-    struct_hollow_box_random_stone(cv,r,x0,y0,z0,x0+10,y0+7,z0+15);
-    struct_clear_box(cv,x0+1,y0+1,z0+1,x0+9,y0+5,z0+14);
-    struct_floor_random_stone(cv,r,x0+1,y0+1,z0+1,x0+9,z0+14);
-    struct_fill_box(cv,x0+1,y0+1,z0+1,x0+1,y0+1,z0+3,BLK_LAVA,0);
-    struct_fill_box(cv,x0+9,y0+1,z0+1,x0+9,y0+1,z0+3,BLK_LAVA,0);
-    struct_fill_box(cv,x0+4,y0+1,z0+9,x0+6,y0+1,z0+11,BLK_LAVA,0);
-    for(int zz=3; zz<14; zz+=2) { struct_fill_box(cv,x0,y0+3,z0+zz,x0,y0+4,z0+zz,BLK_IRON_BARS,0); struct_fill_box(cv,x0+10,y0+3,z0+zz,x0+10,y0+4,z0+zz,BLK_IRON_BARS,0); }
-    for(int xx=2; xx<9; xx+=2) struct_fill_box(cv,x0+xx,y0+3,z0+15,x0+xx,y0+4,z0+15,BLK_IRON_BARS,0);
-    for(int yy=1; yy<=3; ++yy) for(int xx=4; xx<=6; ++xx) struct_set(cv,x0+xx,y0+yy,z0+3+yy,BLK_STONE_BRICK_STAIRS,3);
-    int metaNorth = 0, metaSouth = 2, metaWest = 3, metaEast = 1;
-    for(int xx=4; xx<=6; ++xx) {
-        struct_set(cv,x0+xx,y0+3,z0+8,BLK_END_PORTAL_FRAME,metaNorth + (jr_next_float(r) > 0.9f ? 4 : 0));
-        struct_set(cv,x0+xx,y0+3,z0+12,BLK_END_PORTAL_FRAME,metaSouth + (jr_next_float(r) > 0.9f ? 4 : 0));
-    }
-    for(int zz=9; zz<=11; ++zz) {
-        struct_set(cv,x0+3,y0+3,z0+zz,BLK_END_PORTAL_FRAME,metaWest + (jr_next_float(r) > 0.9f ? 4 : 0));
-        struct_set(cv,x0+7,y0+3,z0+zz,BLK_END_PORTAL_FRAME,metaEast + (jr_next_float(r) > 0.9f ? 4 : 0));
-    }
-    struct_set(cv,x0+5,y0+3,z0+6,BLK_MOB_SPAWNER,SPAWN_SILVERFISH);
-    struct_set(cv,x0+4,y0+4,z0+0,BLK_IRON_BARS,0);
-    struct_set(cv,x0+5,y0+4,z0+0,BLK_IRON_BARS,0);
-    struct_set(cv,x0+6,y0+4,z0+0,BLK_IRON_BARS,0);
-}
-
-static void struct_place_stronghold_library(GenCanvas *cv, JavaRandom *r, int x0, int y0, int z0) {
-    struct_hollow_box_random_stone(cv,r,x0,y0,z0,x0+13,y0+6,z0+10);
-    struct_clear_box(cv,x0+1,y0+1,z0+1,x0+12,y0+5,z0+9);
-    for(int z=z0+2; z<=z0+8; z+=3) {
-        struct_line_x(cv,x0+2,x0+11,y0+1,z,BLK_BOOKSHELF,0);
-        struct_line_x(cv,x0+2,x0+11,y0+2,z,BLK_BOOKSHELF,0);
-    }
-    struct_set(cv,x0+7,y0+1,z0+5,BLK_CHEST,LOOT_LIBRARY);
-    for(int x=x0+2; x<=x0+11; ++x) if((x-x0)%3==0) struct_set(cv,x,y0+4,z0+5,BLK_TORCH,5);
-}
-
-
-static void struct_place_stronghold_prison(GenCanvas *cv, JavaRandom *r, int x0, int y0, int z0) {
-    struct_hollow_box_random_stone(cv,r,x0,y0,z0,x0+8,y0+5,z0+10);
-    struct_clear_box(cv,x0+1,y0+1,z0+1,x0+7,y0+4,z0+9);
-    for(int z=z0+2; z<=z0+8; z+=3) {
-        struct_fill_box(cv,x0+1,y0+1,z,x0+1,y0+3,z,BLK_IRON_BARS,0);
-        struct_fill_box(cv,x0+4,y0+1,z,x0+4,y0+3,z,BLK_IRON_BARS,0);
-        struct_fill_box(cv,x0+7,y0+1,z,x0+7,y0+3,z,BLK_IRON_BARS,0);
-        struct_set(cv,x0+2,y0+1,z,BLK_IRON_DOOR,1); struct_set(cv,x0+2,y0+2,z,BLK_IRON_DOOR,8);
-        struct_set(cv,x0+5,y0+1,z,BLK_IRON_DOOR,1); struct_set(cv,x0+5,y0+2,z,BLK_IRON_DOOR,8);
-    }
-    struct_set(cv,x0+4,y0+2,z0+1,BLK_TORCH,4);
-}
-
-static void struct_place_stronghold_crossing(GenCanvas *cv, JavaRandom *r, int x0, int y0, int z0) {
-    struct_hollow_box_random_stone(cv,r,x0,y0,z0,x0+12,y0+6,z0+12);
-    struct_clear_box(cv,x0+1,y0+1,z0+1,x0+11,y0+5,z0+11);
-    struct_floor_random_stone(cv,r,x0+1,y0+1,z0+1,x0+11,z0+11);
-    struct_line_x(cv,x0+1,x0+11,y0+2,z0+6,BLK_AIR,0);
-    struct_line_z(cv,x0+6,y0+2,z0+1,z0+11,BLK_AIR,0);
-    struct_fill_box(cv,x0+5,y0+1,z0+5,x0+7,y0+1,z0+7,BLK_STONE_BRICK,0);
-    struct_set(cv,x0+6,y0+2,z0+6,BLK_TORCH,5);
-    for(int i=0;i<4;i++) {
-        int dx = (i==0) ? 1 : (i==1 ? 11 : 6);
-        int dz = (i==2) ? 1 : (i==3 ? 11 : 6);
-        struct_set(cv,x0+dx,y0+3,z0+dz,BLK_TORCH,5);
-    }
-}
-
-static void struct_place_stronghold_fountain(GenCanvas *cv, JavaRandom *r, int x0, int y0, int z0) {
-    struct_hollow_box_random_stone(cv,r,x0,y0,z0,x0+9,y0+5,z0+9);
-    struct_clear_box(cv,x0+1,y0+1,z0+1,x0+8,y0+4,z0+8);
-    struct_fill_box(cv,x0+3,y0+1,z0+3,x0+6,y0+1,z0+6,BLK_STONE_BRICK,0);
-    struct_fill_box(cv,x0+4,y0+1,z0+4,x0+5,y0+1,z0+5,BLK_STILL_WATER,0);
-    struct_fill_box(cv,x0+4,y0+2,z0+4,x0+5,y0+2,z0+5,BLK_STONE_BRICK,0);
-    struct_set(cv,x0+4,y0+3,z0+4,BLK_TORCH,5);
-    struct_set(cv,x0+5,y0+3,z0+5,BLK_TORCH,5);
-}
-
-static void struct_place_stronghold_stairs(GenCanvas *cv, JavaRandom *r, int x0, int y0, int z0) {
-    struct_hollow_box_random_stone(cv,r,x0,y0,z0,x0+6,y0+8,z0+6);
-    struct_clear_box(cv,x0+1,y0+1,z0+1,x0+5,y0+7,z0+5);
-    for(int i=0;i<8;i++) {
-        int x=x0+1+(i%5), z=z0+1+((i/2)%5);
-        struct_set(cv,x,y0+1+i,z,BLK_STONE_BRICK_STAIRS,(i&3));
-        struct_set(cv,x,y0+i,z,BLK_STONE_BRICK,0);
-    }
-    struct_set(cv,x0+3,y0+5,z0+3,BLK_TORCH,5);
-}
-
-static void struct_place_simplified_stronghold(GenCanvas *cv, long long seed, int scx, int scz) {
-    JavaRandom r = worldgen_structure_random(seed, scx, scz);
-    int baseX = (scx << 4) + 2;
-    int baseZ = (scz << 4) + 2;
-    int y = 26 + jr_next_int_bound(&r, 16);
-    int dir = jr_next_int_bound(&r, 4);
-    (void)dir;
-
-    /* ComponentStrongholdStairs2-inspired start. */
-    struct_place_stronghold_stairs(cv,&r,baseX,y,baseZ);
-
-    /* Primary spine and portal-room branch. */
-    struct_hollow_box_random_stone(cv,&r,baseX+2,y+1,baseZ+5,baseX+2,y+5,baseZ+28);
-    struct_clear_box(cv,baseX+1,y+2,baseZ+6,baseX+3,y+4,baseZ+27);
-    for(int z=baseZ+7; z<=baseZ+27; z+=5) { struct_set(cv,baseX+1,y+3,z,BLK_TORCH,1); struct_set(cv,baseX+3,y+3,z,BLK_TORCH,2); }
-    struct_place_stronghold_portal_room(cv,&r,baseX-3,y,baseZ+28);
-
-    /* Secondary rooms approximate the common Java piece pool, with deterministic
-       offsets so neighboring chunks receive repeatable partial components. */
-    struct_place_stronghold_library(cv,&r,baseX+8,y,baseZ+10);
-    struct_place_stronghold_prison(cv,&r,baseX-14,y,baseZ+7);
-    struct_place_stronghold_crossing(cv,&r,baseX-6,y,baseZ-14);
-    struct_place_stronghold_fountain(cv,&r,baseX+22,y,baseZ+2);
-
-    /* Corridors connecting the graph. */
-    struct_hollow_box_random_stone(cv,&r,baseX+5,y+1,baseZ+13,baseX+22,y+5,baseZ+13);
-    struct_clear_box(cv,baseX+6,y+2,baseZ+12,baseX+21,y+4,baseZ+14);
-    struct_hollow_box_random_stone(cv,&r,baseX-14,y+1,baseZ+11,baseX-1,y+5,baseZ+11);
-    struct_clear_box(cv,baseX-13,y+2,baseZ+10,baseX-2,y+4,baseZ+12);
-    struct_hollow_box_random_stone(cv,&r,baseX-1,y+1,baseZ-2,baseX-1,y+5,baseZ+5);
-    struct_clear_box(cv,baseX-2,y+2,baseZ-1,baseX,y+4,baseZ+4);
-}
+#include "stronghold.inc"
 
 /* Minecraft 1.2.5 village layout and component port.
    Reference: MapGenVillage, StructureVillageStart/Pieces, ComponentVillage*. */
@@ -4078,7 +3949,7 @@ static void worldgen_place_structure_blocks(TerrainProvider *tp, GenCanvas *cv, 
     if (!g_world_map_features) return;
     int sx[3], sz[3];
     worldgen_get_stronghold_coords((long long)tp->worldSeed, sx, sz);
-    for(int i=0;i<3;i++) if(structure_chunk_in_canvas_reach(cv,sx[i],sz[i],4)) struct_place_simplified_stronghold(cv,(long long)tp->worldSeed,sx[i],sz[i]);
+    for(int i=0;i<3;i++) if(structure_chunk_in_canvas_reach(cv,sx[i],sz[i],8)) struct_place_stronghold(cv,(long long)tp->worldSeed,sx[i],sz[i]);
     /* MapGenStructure.generate scans source chunks within range 8 for starts. */
     for(int x=centerCx-8; x<=centerCx+8; ++x) for(int z=centerCz-8; z<=centerCz+8; ++z) {
         if(worldgen_mineshaft_can_spawn((long long)tp->worldSeed,x,z) && structure_chunk_in_canvas_reach(cv,x,z,4)) struct_place_simplified_mineshaft(cv,(long long)tp->worldSeed,x,z);
@@ -4718,10 +4589,12 @@ int worldgen_trace_target(long long seed, const char *kind, int fromBlockX, int 
         int pick = 0, best = 0x7fffffff;
         if (index >= 1 && index <= 3) pick = index - 1;
         else for (int i=0;i<3;i++) { int d=worldgen_dist2_chunks(fromCx,fromCz,sx[i],sz[i]); if (d < best) { best=d; pick=i; } }
-        JavaRandom r = worldgen_structure_random(seed, sx[pick], sz[pick]);
-        int baseX = (sx[pick] << 4) + 2, baseZ = (sz[pick] << 4) + 2;
-        int y = 26 + jr_next_int_bound(&r, 16);
-        out->found=1; out->kind=1; out->chunkX=sx[pick]; out->chunkZ=sz[pick]; out->blockX=baseX+2; out->blockZ=baseZ+29; out->footY=y+2; out->surface=0;
+        StrongPlan *p=sh_plan(seed,sx[pick],sz[pick]);
+        if (!p) return 0;
+        StrongPiece *a=&p->parts[p->portal];
+        out->found=1; out->kind=1; out->chunkX=sx[pick]; out->chunkZ=sz[pick];
+        out->blockX=sh_x(a,5,2); out->blockZ=sh_z(a,5,2); out->footY=a->y+1; out->surface=0;
+        free(p);
         snprintf(out->label,sizeof(out->label),"stronghold #%d",pick+1);
         return 1;
     }

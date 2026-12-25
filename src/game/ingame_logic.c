@@ -920,6 +920,7 @@ static void player_render_capture_current(PexPlayerRenderState *s) {
     s->z = g_player_z;
     s->prev_x = g_player_prev_x;
     s->prev_y = g_player_prev_y;
+    s->view_drop=g_view_drop; s->prev_view_drop=g_prev_view_drop;
     s->prev_z = g_player_prev_z;
     s->yaw = g_player_yaw;
     s->pitch = g_player_pitch;
@@ -1148,6 +1149,7 @@ static void ingame_tick(void) {
     profile_add_time(PROF_INVENTORY, prof_part);
     prof_part = profile_begin();
     furnace_tick_all();
+    brewing_tick_all();
     profile_add_time(PROF_FURNACE, prof_part);
     if (g_player_hurt_time > 0) g_player_hurt_time--;
     prof_part = profile_begin();
@@ -1254,6 +1256,7 @@ static void ingame_tick(void) {
 
     g_player_prev_x = g_player_x;
     g_player_prev_y = g_player_y;
+    tick_view_drop();
     g_player_prev_z = g_player_z;
     g_player_prev_yaw = g_player_yaw;
     g_player_prev_pitch = g_player_pitch;
@@ -1666,6 +1669,7 @@ static void ingame_tick(void) {
         int bx = (int)floorf(g_player_x), bz = (int)floorf(g_player_z);
         int by = (int)floorf(g_player_y - 1.62f - 0.2f);
         int step_block = flat_get_block(bx, by, bz);
+        activate_redstone_ore(bx,by,bz);
         if (flat_get_block(bx, by + 1, bz) == BLOCK_SNOW_LAYER) step_block = BLOCK_SNOW_LAYER;
         if (step_block > 0 && !block_is_liquid(step_block)) {
             PexBlockStepSound125 sound = pex_block_step_sound_125(step_block);
@@ -1704,7 +1708,9 @@ finish_player_travel:
             PassiveMob *mount = &g_passive_mobs[g_player_riding_passive_mob];
             riding_pig = mount->active && mount->type == PASSIVE_MOB_PIG;
         }
-        pex_stats_track_player_position(in_water, in_ladder, g_creative_flying, riding_pig, 0, g_ridden_boat!=NULL);
+        pex_stats_track_player_position(in_water, in_ladder, g_creative_flying, riding_pig,
+            g_ridden_boat && g_ridden_boat->type==FLAT_VEHICLE_MINECART_RIDEABLE,
+            g_ridden_boat && g_ridden_boat->type==FLAT_VEHICLE_BOAT);
     }
 
     g_prev_sprint_forward = (input_active && !sneaking && !using_item && forward_for_sprint) ? 1 : 0;

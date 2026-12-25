@@ -224,7 +224,10 @@ static void fire_random_ticks(void) {
                 int x=a*16+(int)(bits&15), z=b*16+(int)((bits>>8)&15);
                 int y=sy*16+(int)((bits>>16)&15);
                 int id=flat_get_block(x,y,z);
-                if (id==BLOCK_SAPLING || id==BLOCK_BROWN_MUSHROOM || id==BLOCK_RED_MUSHROOM ||
+                if (id==BLOCK_REDSTONE_ORE_GLOWING) {
+                    if (!plant_edit) { flat_begin_persistent_edit(); plant_edit=1; }
+                    flat_set_block(x,y,z,BLOCK_REDSTONE_ORE);
+                } else if (id==BLOCK_SAPLING || id==BLOCK_BROWN_MUSHROOM || id==BLOCK_RED_MUSHROOM ||
                     id==BLOCK_FARMLAND || id==BLOCK_CROPS || id==BLOCK_PUMPKIN_STEM ||
                     id==BLOCK_MELON_STEM || id==BLOCK_REEDS || id==BLOCK_CACTUS ||
                     id==BLOCK_NETHER_WART || id==BLOCK_GRASS || id==BLOCK_MYCELIUM) {

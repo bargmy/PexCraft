@@ -285,7 +285,8 @@ static float world_sea_level(void) {
 
 static float render_eye_y(float partial) {
     const PexPlayerRenderState *pr = &g_player_render_frame;
-    return pr->prev_y + (pr->y - pr->prev_y) * partial;
+    return pr->prev_y + (pr->y - pr->prev_y) * partial -
+           (pr->prev_view_drop+(pr->view_drop-pr->prev_view_drop)*partial);
 }
 
 static void draw_black_horizon_box(float eye_minus_sea) {
@@ -1035,12 +1036,11 @@ static float third_person_camera_distance(float x, float y, float z,
 static void apply_player_camera(float partial) {
     const PexPlayerRenderState *pr = &g_player_render_frame;
     float x = pr->prev_x + (pr->x - pr->prev_x) * partial;
-    float y = pr->prev_y + (pr->y - pr->prev_y) * partial;
+    float y = render_eye_y(partial);
     float z = pr->prev_z + (pr->z - pr->prev_z) * partial;
     float yaw = lerp_angle(pr->prev_yaw, pr->yaw, partial);
     float pitch = pr->prev_pitch + (pr->pitch - pr->prev_pitch) * partial;
 
-    y -= player_view_drop(pr->riding_boat);
 
     apply_hurt_camera_effect(partial);
     if (!pr->riding_boat) apply_view_bobbing(partial);
@@ -3503,6 +3503,25 @@ static void update_melee_particles(void) {
     }
 }
 
+static void redstone_dust_faces(int x,int y,int z) {
+    /* BlockRedstoneOre tests the bottom particle against world Y zero. */
+    static const int normals[6][3]={{0,-1,0},{0,1,0},{-1,0,0},{1,0,0},{0,0,-1},{0,0,1}};
+    for (int i=0;i<6;i++) {
+        const int *n=normals[i];
+        if ((!i && y>0) || block_opaque_cube_125(flat_get_block(x+n[0],y+n[1],z+n[2]))) continue;
+        float px=x+(n[0] ? .5f+.5625f*n[0] : frand01());
+        float py=y+(n[1] ? .5f+.5625f*n[1] : frand01());
+        float pz=z+(n[2] ? .5f+.5625f*n[2] : frand01());
+        DigParticle *p=alloc_effect_particle(PARTICLE_RED_DUST,px,py,pz);
+        if (!p) return;
+        p->tile=7;
+        p->r=(.8f+.2f*frand01())*(.6f+.4f*frand01());
+        p->g=p->b=0;
+        p->base_scale=p->scale=(.5f+.5f*frand01())*1.5f;
+        p->max_age=(int)(8.f/(.2f+.8f*frand01()));
+    }
+}
+
 static void add_smoke_particle(float x, float y, float z, float mx, float my, float mz, float size) {
     DigParticle *p = alloc_effect_particle(PARTICLE_SMOKE, x, y, z);
     if (!p) return;
@@ -3614,6 +3633,7 @@ static void update_portal_ambient_effects(void) {
         int z = pcz + rand()%16 - rand()%16;
         if (!flat_in_bounds(x,y,z)) continue;
         int id = flat_get_block(x,y,z);
+        if (id==BLOCK_REDSTONE_ORE_GLOWING) redstone_dust_faces(x,y,z);
         if (id == BLOCK_FIRE) fire_display_smoke(x,y,z);
         if (roll>=400 || g_opts.sound<=.001f) continue;
         if (id == BLOCK_FIRE) {
@@ -3701,6 +3721,8 @@ static void update_dig_particles(void) {
             p->g *= 0.96f; p->b *= 0.90f;
             p->mx *= 0.70f; p->my *= 0.70f; p->mz *= 0.70f;
             p->my -= 0.02f;
+        } else if (p->kind == PARTICLE_RED_DUST) {
+            p->tile=7-p->age*8/p->max_age;
         } else if (p->kind == PARTICLE_SMOKE) {
             p->tile = 7 - p->age * 8 / (p->max_age > 0 ? p->max_age : 1);
             if (p->tile < 0) p->tile = 0;
@@ -3830,7 +3852,7 @@ static void draw_dig_particles(float partial) {
                 float grow = 1.0f - (1.0f - life) * (1.0f - life);
                 q = 0.1f * p->scale * grow;
                 light = particle_light_125(light, p, partial);
-            } else if (p->kind == PARTICLE_CRIT || p->kind == PARTICLE_SMOKE) {
+            } else if (p->kind == PARTICLE_CRIT || p->kind == PARTICLE_RED_DUST || p->kind == PARTICLE_SMOKE) {
                 float grow = (((float)p->age + partial) / (float)(p->max_age > 0 ? p->max_age : 1)) * 32.0f;
                 if (grow < 0.0f) grow = 0.0f; if (grow > 1.0f) grow = 1.0f;
                 q = 0.1f * p->base_scale * grow;
@@ -4644,7 +4666,11 @@ static void draw_vehicles(float partial) {
         glBindTexture(GL_TEXTURE_2D, tex_terrain.id);
         glPushMatrix();
         glTranslatef(x, y, z);
-        world_light_set_pos((int)floorf(x),(int)floorf(y),(int)floorf(z));
+        int saved_light=g_item_model_light;
+        g_item_model_light=v->fire_ticks>0 ? 0xf000f0 :
+            flat_pack_sky_block_light((int)floorf(v->x),(int)floorf(v->y+.32f*vehicle_half_height(v->type)),
+                                      (int)floorf(v->z),0);
+        ++g_force_fullbright_item_model;
         glRotatef(180.f-yaw, 0.0f, 1.0f, 0.0f);
         glRotatef(vehicle_hit_angle(v,partial),1,0,0);
         if (v->type == FLAT_VEHICLE_BOAT) {
@@ -4652,6 +4678,8 @@ static void draw_vehicles(float partial) {
             draw_vehicle_boat_model();
         }
         else draw_vehicle_minecart_model(v->type);
+        --g_force_fullbright_item_model;
+        g_item_model_light=saved_light;
         glPopMatrix();
         if (v->fire_ticks>0) {
             glEnable(GL_ALPHA_TEST);
@@ -4949,7 +4977,20 @@ static void draw_pickup_fx_items(void) {
 
 static void draw_block_selection_border(void) {
     if (g_sleep_ticks) return;
-    FlatRayHit hit = flat_raycast();
+    FlatRayHit hit;
+    const PexPlayerRenderState *pr=&g_player_render_frame;
+    if (pr->view_drop!=pr->prev_view_drop) {
+        float origin[]={pr->prev_x+(pr->x-pr->prev_x)*g_frame_partial,render_eye_y(g_frame_partial),
+                        pr->prev_z+(pr->z-pr->prev_z)*g_frame_partial};
+        float dir[3];
+        pex_touch_aware_look_vector(dir,dir+1,dir+2);
+        FlatRayHit frame=trace_blocks(origin,dir,player_is_creative()?5.f:4.f,1,0,0);
+        if (frame.hit && !g_mp_connected) {
+            float limit=local_entity_limit(frame);
+            if (passive_mob_raycast(limit,NULL) || local_nonliving_pick(limit,0,NULL)<limit) frame.hit=0;
+        }
+        hit=frame;
+    } else hit=flat_raycast();
     int id = flat_get_block(hit.bx, hit.by, hit.bz);
     if (!hit.hit || id == 0) return;
 

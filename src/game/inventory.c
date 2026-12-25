@@ -1030,7 +1030,7 @@ static unsigned int flat_current_lightmap_version(void) {
     return (unsigned int)(1 + sun + gamma * 33 + (g_current_dimension + 1) * 8448);
 }
 
-static void flat_lightmap_color(int packed, float *r, float *g, float *b) {
+static void flat_lightmap_texel(int packed, float *r, float *g, float *b) {
     /* CPU-side equivalent of EntityRenderer.updateLightmap() for the normal
        overworld, torchFlickerX=0, no lightning.  Java/StivuFine apply gamma by
        blending each channel toward 1.0 - (1.0 - channel)^4, then applying the
@@ -1077,6 +1077,25 @@ static void flat_lightmap_color(int packed, float *r, float *g, float *b) {
     if (rr > 1.0f) rr = 1.0f; if (gg > 1.0f) gg = 1.0f; if (bb > 1.0f) bb = 1.0f;
     if (rr < 0.0f) rr = 0.0f; if (gg < 0.0f) gg = 0.0f; if (bb < 0.0f) bb = 0.0f;
     *r = rr; *g = gg; *b = bb;
+}
+
+/* The GL lightmap samples texel centers with linear filtering. Particle
+   channels can contain fractions of a light level even in a uniform cell. */
+static void flat_lightmap_color(int packed, float *r, float *g, float *b) {
+    int x = packed & 255, y = (packed >> 16) & 255;
+    if (x > 240) x = 240;
+    if (y > 240) y = 240;
+    if (!((x | y) & 15)) {
+        flat_lightmap_texel((y << 16) | x,r,g,b);
+        return;
+    }
+    float fx=(x&15)/16.f, fy=(y&15)/16.f;
+    *r=*g=*b=0;
+    for (int j=0;j<=!!fy;j++) for (int k=0;k<=!!fx;k++) {
+        float a,c,d, weight=(j?fy:1-fy)*(k?fx:1-fx);
+        flat_lightmap_texel(((y/16+j)<<20)|((x/16+k)<<4),&a,&c,&d);
+        *r+=weight*a; *g+=weight*c; *b+=weight*d;
+    }
 }
 
 static float flat_packed_light_brightness(int packed) {
@@ -4288,6 +4307,7 @@ static void flat_world_reset_blocks(void) {
     memset(g_flat_levels, 0, sizeof(g_flat_levels));
     memset(g_drops, 0, sizeof(g_drops));
     g_pending_drop_count = 0;
+    g_view_drop=g_prev_view_drop=0;
     g_ridden_boat = NULL;
     memset(g_vehicles, 0, sizeof(g_vehicles));
     g_note_count = 0;
@@ -4352,6 +4372,7 @@ static void flat_world_unload_state(void) {
     memset(g_flat_levels, 0, sizeof(g_flat_levels));
     memset(g_drops, 0, sizeof(g_drops));
     g_pending_drop_count = 0;
+    g_view_drop=g_prev_view_drop=0;
     g_ridden_boat = NULL;
     memset(g_vehicles, 0, sizeof(g_vehicles));
     g_note_count = 0;
@@ -5825,7 +5846,7 @@ static int chest_alloc_tile(int x, int y, int z) {
 static void chest_tick_lids(void) {
     for (int i = 0; i < MAX_CHEST_TILES; ++i) {
         ChestLid *lid = &g_chest_lids[i];
-        int open = g_screen == SCREEN_CHEST && g_open_chest_rows!=1 && g_open_chest_count > 0 &&
+        int open = g_screen == SCREEN_CHEST && g_open_chest_rows>=3 && g_open_chest_count > 0 &&
                    g_open_chest_indices[0] == i;
         lid->prev = lid->current;
         if (!open && lid->current == 0) continue;
@@ -5955,7 +5976,37 @@ static int chest_open_at(int x, int y, int z) {
     return 1;
 }
 
+/* Shared local container storage. The stand has three single-bottle
+   slots and one ingredient slot, with no fuel slot in this version. */
+static int brewing_open(void) {
+    return !g_mp_connected && g_screen==SCREEN_CHEST && g_open_chest_rows==2;
+}
+
+static int brewing_slot_x(int n) { return n==3 ? 79 : 56+23*n; }
+static int brewing_slot_y(int n) { return n==3 ? 17 : n==1 ? 53 : 46; }
+
+static int brewing_result(int damage,int ingredient) {
+    /* PotionHelper ingredient bit operations, including the &4 and &13 gates. */
+    int base=0;
+    switch(ingredient) {
+        case ITEM_NETHER_WART: return damage|16;
+        case ITEM_REDSTONE: return (damage&~160)|64;
+        case ITEM_GLOWSTONE_DUST: return (damage&~192)|32;
+        case ITEM_GUNPOWDER: return damage&8192 ? (damage|16384)&~8192 : 0;
+        case ITEM_FERMENTED_SPIDER_EYE: return (damage&~17)|8200;
+        case ITEM_GHAST_TEAR: base=1; break;
+        case ITEM_SUGAR: base=2; break;
+        case ITEM_MAGMA_CREAM: base=3; break;
+        case ITEM_SPIDER_EYE: base=4; break;
+        case ITEM_SPECKLED_MELON: base=5; break;
+        case ITEM_BLAZE_POWDER: base=9; break;
+        default: return -1;
+    }
+    return 8192 | ((damage&16) ? (damage&~31)|base : 0);
+}
+
 static int chest_open_slot_count(void) {
+    if (brewing_open()) return 4;
     int java_slots = pex_java47_open_container_slot_count();
     if (java_slots > 0) return java_slots;
     if (!g_mp_connected && g_open_chest_rows==1 && g_open_chest_count==1) return 9;
@@ -6425,6 +6476,8 @@ static int inventory_slot_allows_place(int slot) {
 
 static int inventory_slot_accepts_stack(int slot, const ItemStack *st) {
     if (!inventory_slot_allows_place(slot)) return 0;
+    if (brewing_open() && slot>=200 && slot<=203)
+        return slot==203 ? brewing_result(0,st->id)>=0 : st->id==ITEM_POTION || st->id==ITEM_GLASS_BOTTLE;
     if (armor_slot_is_armor(slot)) return armor_stack_valid_for_slot(st, slot);
     return 1;
 }
@@ -6450,7 +6503,12 @@ static int inventory_slot_at(int mx, int my) {
         int inv_slots_y = (rows == 6) ? 140 : 84;
         int hotbar_y = (rows == 6) ? 198 : 142;
         int cols=!g_mp_connected && g_open_chest_rows==1 ? 3 : 9;
-        for (int row = 0; row < rows; row++) for (int col = 0; col < cols; col++) {
+        if (brewing_open()) {
+            for (int n=0;n<4;n++) {
+                int dx=rx-brewing_slot_x(n),dy=ry-brewing_slot_y(n);
+                if (dx>=-1 && dx<17 && dy>=-1 && dy<17) return 200+n;
+            }
+        } else for (int row = 0; row < rows; row++) for (int col = 0; col < cols; col++) {
             int sx = (cols==3 ? 62 : 8) + col * 18;
             int sy = (cols==3 ? 17 : 18) + row * 18;
             if (rx >= sx - 1 && rx < sx + 17 && ry >= sy - 1 && ry < sy + 17) return 200 + col + row * cols;
@@ -6527,10 +6585,11 @@ static int inventory_transfer(ItemStack *src, int first, int count, int reverse,
         for (int i = 0; i < count && left; ++i) {
             int slot = first + (reverse ? count - 1 - i : i);
             ItemStack *dst = inventory_slot_ptr(first == 9 ? slot % 36 : slot);
-            if (!dst || dst == src) continue;
+            if (!dst || dst == src || !inventory_slot_accepts_stack(first==9 ? slot%36 : slot,src)) continue;
             int empty = stack_empty(dst);
             if (empty != pass || (!empty && !stack_same_item(dst, src))) continue;
-            int room = stack_limit_for_id(src->id) - (empty ? 0 : dst->count);
+            int limit=brewing_open() && slot>=200 && slot<203 ? 1 : stack_limit_for_id(src->id);
+            int room = limit - (empty ? 0 : dst->count);
             if (room <= 0) continue;
             int move = left < room ? left : room;
             if (!preview) {
@@ -6567,9 +6626,12 @@ static void inventory_shift_click(int slot) {
     }
     ItemStack *src = inventory_slot_ptr(slot);
     if (stack_empty(src)) return;
-    int id = src->id, moved;
+    int id = src->id, damage=src->damage, moved;
     if (slot >= 100) {
         moved = inventory_transfer(src, 9, 36, slot == 402 || (slot >= 200 && slot < 254), 0);
+    } else if (brewing_open()) {
+        /* ContainerBrewingStand only shifts between main and hotbar. */
+        moved=slot<9 ? inventory_transfer(src,9,27,0,0) : inventory_transfer(src,0,9,0,0);
     } else if (g_screen == SCREEN_CHEST) {
         moved = inventory_transfer(src, 200, chest_open_slot_count(), 0, 0);
     } else if (g_screen == SCREEN_FURNACE && furnace_smelting_result(id) > 0) {
@@ -6580,9 +6642,24 @@ static void inventory_shift_click(int slot) {
         moved = slot < 9 ? inventory_transfer(src, 9, 27, 0, 0) : inventory_transfer(src, 0, 9, 0, 0);
     }
     if (!moved) return;
+    if (brewing_open() && slot>=200 && slot<203 && id==ITEM_POTION && damage>0)
+        pex_achievement_on_potion_taken();
     if (slot == 402) pex_achievement_on_furnace_taken(id, moved);
     if (armor_slot_is_armor(slot)) armor_sync_player_armor();
     g_save_dirty = 1;
+}
+
+/* Container.onCraftGuiClosed drops the cursor first. ContainerPlayer and
+   ContainerWorkbench then drop the transient grid, leaving tile slots alone. */
+static void inventory_close_local(ScreenId screen) {
+    ItemStack *grid=screen==SCREEN_WORKBENCH ? g_workbench_grid : g_craft_grid;
+    int count=screen==SCREEN_WORKBENCH ? 9 : screen==SCREEN_INVENTORY ? 4 : 0;
+    for (int i=-1;i<count;i++) {
+        ItemStack *s=i<0 ? &g_carried_stack : &grid[i];
+        if (stack_empty(s)) continue;
+        if (spawn_item_stack(g_player_x,g_player_y-.3f,g_player_z,*s,0) ||
+            spawn_item_stack(g_player_x,g_player_y-.3f,g_player_z,*s,1)) stack_clear(s);
+    }
 }
 
 static void inventory_mouse_click(int mx, int my, int button) {
@@ -6632,7 +6709,7 @@ static void inventory_mouse_click(int mx, int my, int button) {
         stack_clear(s);
     } else {
         if (!inventory_slot_accepts_stack(slot, &g_carried_stack)) return;
-        int limit = armor_slot_touched ? 1 : stack_limit_for_id(g_carried_stack.id);
+        int limit = armor_slot_touched || (brewing_open() && slot>=200 && slot<203) ? 1 : stack_limit_for_id(g_carried_stack.id);
         if (stack_empty(s) || stack_same_item(s, &g_carried_stack)) {
             int used = stack_empty(s) ? 0 : s->count;
             int move = button == 0 ? g_carried_stack.count : 1;
@@ -6647,6 +6724,8 @@ static void inventory_mouse_click(int mx, int my, int button) {
             ItemStack tmp = *s; *s = g_carried_stack; g_carried_stack = tmp;
         }
     }
+    if (brewing_open() && slot>=200 && slot<203 && pex_slot_before.id==ITEM_POTION &&
+        pex_slot_before.damage>0 && !stack_same_item(s,&pex_slot_before)) pex_achievement_on_potion_taken();
     if (slot == 402 && !stack_empty(&pex_slot_before)) {
         int remaining = stack_empty(s) ? 0 : s->count;
         int taken = pex_slot_before.count - remaining;
@@ -6905,8 +6984,15 @@ static float player_view_drop(int riding_boat) {
            key_down_vk(g_opts.keys[5]) ? .2f * .4f : 0.f;
 }
 
+static void tick_view_drop(void) {
+    g_prev_view_drop=g_view_drop;
+    g_view_drop=player_view_drop(g_ridden_boat!=NULL);
+    if (!g_view_drop && !g_ridden_boat && !g_sleep_ticks)
+        g_view_drop=g_prev_view_drop*.4f;
+}
+
 static float player_pick_y(void) {
-    return g_player_y - player_view_drop(g_ridden_boat != NULL);
+    return g_player_y - g_view_drop;
 }
 
 static FlatRayHit player_block_ray(float reach, int sources) {
@@ -8189,7 +8275,7 @@ static void break_target_block(void) {
     if (id == BLOCK_JUKEBOX) {
         jukebox_eject_record(g_break_x, g_break_y, g_break_z);
     }
-    if (id == BLOCK_CHEST || id == BLOCK_DISPENSER) {
+    if (id == BLOCK_CHEST || id == BLOCK_DISPENSER || id==BLOCK_BREWING_STAND) {
         chest_drop_contents(g_break_x, g_break_y, g_break_z);
     } else if (id == BLOCK_FURNACE || id == BLOCK_FURNACE_LIT) {
         furnace_drop_contents(g_break_x, g_break_y, g_break_z);
@@ -8224,6 +8310,18 @@ static void hit_adjacent_cell(const FlatRayHit *hit, int *px, int *py, int *pz) 
     else if (hit->face == 3) (*pz)++;
     else if (hit->face == 4) (*px)--;
     else if (hit->face == 5) (*px)++;
+}
+
+static void activate_redstone_ore(int x,int y,int z) {
+    if (g_mp_connected) return;
+    int id=flat_get_block(x,y,z);
+    if (id!=BLOCK_REDSTONE_ORE && id!=BLOCK_REDSTONE_ORE_GLOWING) return;
+    redstone_dust_faces(x,y,z);
+    if (id==BLOCK_REDSTONE_ORE) {
+        flat_begin_persistent_edit();
+        flat_set_block(x,y,z,BLOCK_REDSTONE_ORE_GLOWING);
+        flat_end_persistent_edit();
+    }
 }
 
 static void mine_target(FlatRayHit hit, int pressed) {
@@ -8266,6 +8364,7 @@ static void mine_target(FlatRayHit hit, int pressed) {
         return;
     }
 
+    if (pressed && !player_is_creative()) activate_redstone_ore(hit.bx,hit.by,hit.bz);
     if (pressed && id == BLOCK_NOTE_BLOCK && !g_mp_connected && !player_is_creative())
         play_note_block(hit.bx, hit.by, hit.bz, 0);
 
@@ -8644,6 +8743,50 @@ static int pex_potion_get_effects(int damage, PexPotionEffectDef *out, int max_o
         count++;
     }
     return count;
+}
+
+static int brew_bottle(const ItemStack *b,int ingredient) {
+    if (stack_empty(b) || b->id!=ITEM_POTION) return -1;
+    int d=b->damage, next=brewing_result(d,ingredient);
+    if (next<0 || next==d) return -1;
+    if (!(d&16384) && (next&16384)) return next;
+    PexPotionEffectDef before[9]={0}, after[9]={0};
+    int n=pex_potion_get_effects(d,before,9), k=pex_potion_get_effects(next,after,9);
+    if (d && !n && !k) return -1;
+    if (n && (!k || (n==k && !memcmp(before,after,sizeof(before))))) return -1;
+    return next;
+}
+
+static void brewing_tick(ChestTile *ct) {
+    ItemStack *ingredient=&ct->slots[3];
+    int id=stack_empty(ingredient) ? 0 : ingredient->id, mask=0, can=0, next[3];
+    for (int n=0;n<3;n++) {
+        if (!stack_empty(&ct->slots[n])) mask|=1<<n;
+        next[n]=brew_bottle(&ct->slots[n],id);
+        can|=next[n]>=0;
+    }
+    if (flat_get_meta(ct->x,ct->y,ct->z)!=mask) {
+        flat_begin_persistent_edit();
+        flat_set_meta_raw(ct->x,ct->y,ct->z,mask);
+        flat_end_persistent_edit();
+    }
+    if (!ct->brew_ticks && !can) return;
+    if (!ct->brew_ticks) { ct->brew_ticks=400; ct->brew_ingredient=id; }
+    else if (!can || id!=ct->brew_ingredient) ct->brew_ticks=0;
+    else if (!--ct->brew_ticks) {
+        for (int n=0;n<3;n++) if (next[n]>=0) ct->slots[n].damage=next[n];
+        if (--ingredient->count<=0) stack_clear(ingredient);
+    }
+    g_save_dirty=1;
+}
+
+static void brewing_tick_all(void) {
+    if (g_mp_connected) return;
+    for (int i=0;i<MAX_CHEST_TILES;i++) {
+        ChestTile *ct=&g_chest_tiles[i];
+        if (ct->active && flat_get_block(ct->x,ct->y,ct->z)==BLOCK_BREWING_STAND)
+            brewing_tick(ct);
+    }
 }
 
 static int pex_potion_liquid_color_for_id(int id) {
@@ -9476,8 +9619,9 @@ static FlatVehicle *pick_physical_entity(float x,float y,float z,float dx,float 
 
 static void seat_boat_rider(const FlatVehicle *v) {
     float angle=v->yaw*(float)M_PI/180.f;
-    g_player_x=v->x+.4f*cosf(angle);
-    g_player_z=v->z+.4f*sinf(angle);
+    float offset=v->type==FLAT_VEHICLE_BOAT ? .4f : 0;
+    g_player_x=v->x+offset*cosf(angle);
+    g_player_z=v->z+offset*sinf(angle);
     g_player_y=v->y-.3f+1.62f-.5f;
     g_player_fall_distance=0;
     g_player_on_ground=g_player_server_on_ground=g_player_collided_horiz=0;
@@ -9489,7 +9633,7 @@ static void toggle_boat_rider(FlatVehicle *v) {
     if (v==g_ridden_boat) {
         g_ridden_boat=NULL;
         g_player_x=v->x;
-        g_player_y=v->y+.3f+1.62f;
+        g_player_y=v->y+vehicle_half_height(v->type)+1.62f;
         g_player_z=v->z;
     } else {
         g_player_riding_passive_mob=-1;
@@ -10322,9 +10466,22 @@ static void push_boats_after_travel(float x,float feet,float z,float width,float
                                     float *mx,float *mz,const FlatVehicle *mount) {
     for (int i=0;i<MAX_VEHICLE_ENTITIES;++i) {
         FlatVehicle *v=&g_vehicles[i];
-        if (!v->active || v==mount || v->type!=FLAT_VEHICLE_BOAT) continue;
-        if (feet<v->y+.3f && feet+height>v->y-.3f)
+        if (!v->active || v==mount) continue;
+        float half=vehicle_half_height(v->type);
+        if (feet>=v->y+half || feet+height<=v->y-half) continue;
+        if (v->type==FLAT_VEHICLE_BOAT) {
             push_from_boat(v,x,z,.95f+width*.5f,mx,mz);
+        } else {
+            /* EntityMinecart uses Euclidean distance and gives a living
+               neighbour one quarter of the cart's opposite impulse. */
+            float dx=x-v->x,dz=z-v->z,range=.49f+.2f+width*.5f;
+            if (fabsf(dx)>=range || fabsf(dz)>=range) continue;
+            float d2=dx*dx+dz*dz;
+            if (d2<.0001f) continue;
+            float inv=1.f/sqrtf(d2), force=.05f*inv*fminf(1,inv);
+            v->mx-=dx*force; v->mz-=dz*force;
+            *mx+=dx*force*.25f; *mz+=dz*force*.25f;
+        }
     }
 }
 
@@ -10443,12 +10600,13 @@ static void move_cart(FlatVehicle *v) {
     if (v->mx*dx+v->mz*dz<0) speed=-speed;
     speed-=slope*.0078125f;
     if (rail==BLOCK_POWERED_RAIL && !(meta&8)) speed=fabsf(speed)<.03f ? 0 : speed*.5f;
-    float step=fmaxf(-.4f,fminf(.4f,speed));
+    int occupied=v==g_ridden_boat;
+    float step=fmaxf(-.4f,fminf(.4f,occupied ? speed*.75f : speed));
     v->y=y+.5f+(slope ? 1.f : 0.f);
     v->mx=step*dx; v->my=0; v->mz=step*dz;
     int wall=move_centered_body(v,&v->x,&v->y,&v->z,&v->mx,&v->my,&v->mz,.49f,.35f,&v->on_ground);
     if (slope) v->y=y+.5f+(slope>0 ? along+step : 1.f-along-step);
-    speed=wall ? 0 : speed*.96f;
+    speed=wall ? 0 : speed*(occupied ? .997f : .96f);
     if (rail==BLOCK_POWERED_RAIL && (meta&8)) {
         if (fabsf(speed)>.01f) speed+=copysignf(.06f,speed);
         else if (shape<=1) {
@@ -10457,6 +10615,7 @@ static void move_cart(FlatVehicle *v) {
         }
     }
     v->mx=speed*dx; v->mz=speed*dz;
+    if (fabsf(step)>.001f) v->yaw=atan2f(-step*dz,-step*dx)*180.f/(float)M_PI;
 }
 
 static void update_vehicles(void) {
@@ -11129,6 +11288,7 @@ static void ingame_right_click_impl(int *clicked_block) {
 
     *clicked_block = 1;
     int target_id = flat_get_block(hit.bx, hit.by, hit.bz);
+    activate_redstone_ore(hit.bx,hit.by,hit.bz);
     /* Both local 1.2.5 controllers activate the block before item use. */
     int sneaking = g_mp_connected && key_down_vk(g_opts.keys[5]);
 
@@ -11149,7 +11309,7 @@ static void ingame_right_click_impl(int *clicked_block) {
             furnace_open_at(hit.bx, hit.by, hit.bz);
             return;
         }
-        if (target_id == BLOCK_DISPENSER && !g_mp_connected) {
+        if ((target_id == BLOCK_DISPENSER || target_id==BLOCK_BREWING_STAND) && !g_mp_connected) {
             int idx=chest_alloc_tile(hit.bx,hit.by,hit.bz);
             if (idx<0) return;
             g_open_chest_indices[0]=idx;
@@ -11157,6 +11317,10 @@ static void ingame_right_click_impl(int *clicked_block) {
             g_open_chest_count=1;
             g_open_chest_rows=1; /* compact 3x3 layout */
             snprintf(g_open_chest_title,sizeof(g_open_chest_title),"%s",tr_key_default("container.dispenser","Dispenser"));
+            if (target_id==BLOCK_BREWING_STAND) {
+                g_open_chest_rows=2;
+                snprintf(g_open_chest_title,sizeof(g_open_chest_title),"%s",tr_key_default("container.brewing","Brewing Stand"));
+            }
             set_screen(SCREEN_CHEST);
             return;
         }

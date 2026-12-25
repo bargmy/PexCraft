@@ -1379,7 +1379,19 @@ static void draw_chest_screen(void) {
             draw_textured_rect_tex(&tex_chest_gui, x, y, 0, 0, 176, h, 0xFFFFFF);
         }
     } else draw_rect(x, y, x + 176, y + h, 0xFFc6c6c6);
-    if (cols==3 && !tex_dispenser_gui.id) {
+    if (brewing_open()) {
+        draw_rect(x+6,y+16,x+170,y+75,0xFFc6c6c6);
+        for (int n=0;n<4;n++) {
+            int sx=x+brewing_slot_x(n)-1, sy=y+brewing_slot_y(n)-1;
+            draw_rect(sx,sy,sx+18,sy+18,0xFFFFFFFF);
+            draw_rect(sx,sy,sx+17,sy+17,0xFF555555);
+            draw_rect(sx+1,sy+1,sx+17,sy+17,0xFF8b8b8b);
+        }
+        int idx=g_open_chest_indices[0];
+        int ticks=idx>=0 && idx<MAX_CHEST_TILES ? g_chest_tiles[idx].brew_ticks : 0;
+        draw_rect(x+56,y+40,x+118,y+45,0xFF555555);
+        if (ticks) draw_rect(x+57,y+41,x+57+60*(400-ticks)/400,y+44,0xFF8EE259);
+    } else if (cols==3 && !tex_dispenser_gui.id) {
         draw_rect(x+6,y+16,x+170,y+71,0xFFc6c6c6);
         for (int j=0;j<3;++j) for (int i=0;i<3;++i) {
             int sx=x+61+18*i, sy=y+16+18*j;
@@ -1391,7 +1403,12 @@ static void draw_chest_screen(void) {
     draw_text_no_shadow(g_open_chest_title[0] ? g_open_chest_title : tr_key_default("container.chest", "Chest"), x + 8, y + 6, 4210752);
     draw_text_no_shadow(tr_key_default("container.inventory", "Inventory"), x + 8, y + inv_label_y, 4210752);
 
-    for (int row = 0; row < rows; row++) for (int col = 0; col < cols; col++) {
+    if (brewing_open()) {
+        for (int n=0;n<4;n++) {
+            ItemStack *st=chest_get_open_slot_ptr(n);
+            if (st) draw_item_stack_gui(st,x+brewing_slot_x(n),y+brewing_slot_y(n));
+        }
+    } else for (int row = 0; row < rows; row++) for (int col = 0; col < cols; col++) {
         ItemStack *st = chest_get_open_slot_ptr(col + row * cols);
         if (st) draw_item_stack_gui(st, x + (cols==3 ? 62 : 8) + col * 18, y + (cols==3 ? 17 : 18) + row * 18);
     }

@@ -2282,6 +2282,7 @@ typedef struct ChestTile {
     int active;
     int x, y, z;
     ItemStack slots[27];
+    int brew_ticks, brew_ingredient;
 } ChestTile;
 
 #if defined(PEX_PLATFORM_PSP) || defined(PEX_PLATFORM_WII)
@@ -2670,7 +2671,7 @@ typedef struct MeleeBurst {
 
 static MeleeBurst g_melee_bursts[16];
 
-typedef enum ParticleKind { PARTICLE_DIG = 0, PARTICLE_BUBBLE = 1, PARTICLE_SPLASH = 2, PARTICLE_PORTAL = 3, PARTICLE_CRIT = 4, PARTICLE_SMOKE = 5, PARTICLE_FLAME = 6, PARTICLE_EXPLODE = 7, PARTICLE_FOOD = 8, PARTICLE_SPELL = 9 } ParticleKind;
+typedef enum ParticleKind { PARTICLE_DIG = 0, PARTICLE_BUBBLE = 1, PARTICLE_SPLASH = 2, PARTICLE_PORTAL = 3, PARTICLE_CRIT = 4, PARTICLE_SMOKE = 5, PARTICLE_FLAME = 6, PARTICLE_EXPLODE = 7, PARTICLE_FOOD = 8, PARTICLE_SPELL = 9, PARTICLE_RED_DUST = 10 } ParticleKind;
 
 typedef struct DigParticle {
     int active;
@@ -2742,9 +2743,11 @@ static float g_camera_yaw = 0.0f, g_prev_camera_yaw = 0.0f;
 static float g_camera_pitch = 0.0f, g_prev_camera_pitch = 0.0f;
 static float g_render_arm_yaw = 0.0f, g_prev_render_arm_yaw = 0.0f;
 static float g_render_arm_pitch = 0.0f, g_prev_render_arm_pitch = 0.0f;
+static float g_view_drop, g_prev_view_drop;
 static float g_frame_partial = 0.0f;
 
 typedef struct PexPlayerRenderState {
+    float view_drop, prev_view_drop;
     int riding_boat; /* one-based vehicle slot, zero on foot */
     FlatVehicle ridden_hull;
     float x, y, z;
@@ -3365,6 +3368,9 @@ static void spawn_block_hit_particle(int bx, int by, int bz, int face, int block
 static void spawn_water_entry_particles(float x, float y, float z, float mx, float my, float mz, float width);
 static void start_melee_particles(const PassiveMob *mob, int critical, int enchanted);
 static void add_crit_particle(float x, float y, float z, float mx, float my, float mz);
+static int brewing_result(int damage,int ingredient);
+static void activate_redstone_ore(int x,int y,int z);
+static void redstone_dust_faces(int x,int y,int z);
 static void add_smoke_particle(float x, float y, float z, float mx, float my, float mz, float size);
 static void add_flame_particle(float x, float y, float z, float mx, float my, float mz);
 static void add_explode_particle(float x, float y, float z, float mx, float my, float mz);

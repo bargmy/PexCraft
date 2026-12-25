@@ -161,6 +161,7 @@ int main(void) {
     g_pressure_plate_timers[0]=(PressurePlateTimer){1,2,68,-7,4};
     g_chest_tiles[7]=(ChestTile){.active=1,.x=8,.y=65,.z=9};
     g_chest_tiles[11]=(ChestTile){.active=1,.x=9,.y=65,.z=9};
+    g_chest_tiles[15]=(ChestTile){.active=1,.x=11,.y=65,.z=9,.brew_ticks=237,.brew_ingredient=ITEM_SUGAR};
     dispenser_due[7]=g_ingame_ticks+2;
     dispenser_powered[11]=1;
     fluid_schedule_at(4,70,6,BLOCK_WATER,g_ingame_ticks+3);
@@ -184,6 +185,7 @@ int main(void) {
     g_ingame_ticks+=100;
     assert(load_current_world_state());
     assert(g_inventory[0].id==ITEM_DIAMOND && g_inventory[0].count==7 && g_armor_inventory[3].id==BLOCK_PUMPKIN);
+    assert(g_chest_tiles[2].brew_ticks==237 && g_chest_tiles[2].brew_ingredient==ITEM_SUGAR);
     assert(piston_count==1 && piston_moves[0].age==1 && flat_get_block(6,72,6)==BLOCK_PISTON_MOVING);
     piston_advance();
     assert(piston_count && piston_moves[0].age==2);

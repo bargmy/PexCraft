@@ -126,7 +126,7 @@ static void pex_local_explosion(const FlatProjectile *p,float strength,int incen
         int id=flat_get_block(x,y,z);
         if (!id) continue;
         if (id==BLOCK_TNT) { prime_tnt(x,y,z,1); continue; }
-        if (id==BLOCK_CHEST || id==BLOCK_DISPENSER) chest_drop_contents(x,y,z);
+        if (id==BLOCK_CHEST || id==BLOCK_DISPENSER || id==BLOCK_BREWING_STAND) chest_drop_contents(x,y,z);
         if (id==BLOCK_BED) remove_other_bed_half(x,y,z,flat_get_meta(x,y,z));
         area.hit[j][i][k]=2;
         add_explode_particle(x+.5f,y+.5f,z+.5f,(x+.5f-p->x)*.1f,(y+.5f-p->y)*.1f,(z+.5f-p->z)*.1f);

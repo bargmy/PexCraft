@@ -158,6 +158,7 @@ static int g_pex_achievement_queue_head = 0;
 static int g_pex_achievement_queue_count = 0;
 static int g_pex_achievement_toast_id = -1;
 static double g_pex_achievement_toast_started = 0.0;
+static int rail_start_valid, rail_start_x, rail_start_y, rail_start_z;
 static int g_pex_stats_prev_position_valid = 0;
 static float g_pex_stats_prev_x = 0.0f, g_pex_stats_prev_y = 0.0f, g_pex_stats_prev_z = 0.0f;
 
@@ -191,6 +192,7 @@ static void pex_stats_reset_memory(void) {
     g_pex_achievement_queue_count = 0;
     g_pex_achievement_toast_id = -1;
     g_pex_achievement_toast_started = 0.0;
+    rail_start_valid=0;
     g_pex_stats_prev_position_valid = 0;
     g_pex_stats_dirty = 0;
     g_pex_stats_save_cooldown = 0;
@@ -404,12 +406,14 @@ static void pex_stats_world_entered(int multiplayer, int created) {
     if (multiplayer) pex_stats_add_general(PEX_STAT_JOIN_MULTIPLAYER, 1);
     else if (created) pex_stats_add_general(PEX_STAT_CREATE_WORLD, 1);
     else pex_stats_add_general(PEX_STAT_LOAD_WORLD, 1);
+    rail_start_valid=0;
     g_pex_stats_prev_position_valid = 0;
 }
 
 static void pex_stats_world_left(void) {
     pex_stats_add_general(PEX_STAT_LEAVE_GAME, 1);
     pex_stats_flush();
+    rail_start_valid=0;
     g_pex_stats_prev_position_valid = 0;
 }
 
@@ -426,6 +430,7 @@ static void pex_stats_tick(void) {
 
 static void pex_stats_track_player_position(int in_water, int on_ladder, int flying, int riding_pig, int riding_minecart, int riding_boat) {
     float dx, dy, dz, horizontal, distance;
+    if (!riding_minecart || !g_pex_stats_prev_position_valid) rail_start_valid=0;
     if (!g_pex_stats_prev_position_valid) {
         g_pex_stats_prev_x = g_player_x; g_pex_stats_prev_y = g_player_y; g_pex_stats_prev_z = g_player_z;
         g_pex_stats_prev_position_valid = 1;
@@ -437,10 +442,19 @@ static void pex_stats_track_player_position(int in_water, int on_ladder, int fly
     g_pex_stats_prev_x = g_player_x; g_pex_stats_prev_y = g_player_y; g_pex_stats_prev_z = g_player_z;
     horizontal = sqrtf(dx * dx + dz * dz);
     distance = sqrtf(dx * dx + dy * dy + dz * dz);
-    if (distance > 8.0f) return; /* teleport/world load */
+    if (distance > 8.0f) { rail_start_valid=0; return; } /* teleport/world load */
     int cm = (int)floorf(distance * 100.0f + 0.5f);
     if (cm <= 0) return;
-    if (riding_minecart) pex_stats_add_general(PEX_STAT_MINECART_CM, cm);
+    if (riding_minecart) {
+        pex_stats_add_general(PEX_STAT_MINECART_CM, cm);
+        int x=(int)floorf(g_player_x), y=(int)floorf(g_player_y), z=(int)floorf(g_player_z);
+        if (!rail_start_valid) {
+            rail_start_x=x; rail_start_y=y; rail_start_z=z; rail_start_valid=1;
+        } else {
+            double a=x-rail_start_x, b=y-rail_start_y, c=z-rail_start_z;
+            if (a*a+b*b+c*c>=1000000.) pex_achievement_unlock(PEX_ACH_ON_A_RAIL);
+        }
+    }
     else if (riding_boat) pex_stats_add_general(PEX_STAT_BOAT_CM, cm);
     else if (riding_pig) pex_stats_add_general(PEX_STAT_PIG_CM, cm);
     else if (flat_player_head_in_water()) pex_stats_add_general(PEX_STAT_DIVE_CM, cm);
