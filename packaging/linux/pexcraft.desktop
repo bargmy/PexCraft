@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=PexCraft
+Comment=Explore and build in a block world
+Exec=pexcraft
+Icon=pexcraft
+Categories=Game;AdventureGame;
+Terminal=false

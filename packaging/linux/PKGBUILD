@@ -1,0 +1,14 @@
+pkgname=pexcraft
+pkgver=${PEX_VERSION:?}
+pkgrel=1
+pkgdesc='Block sandbox game for SDL2 and OpenGL'
+arch=('x86_64')
+url='https://github.com/bargmy/PexCraft'
+license=('MIT')
+depends=('glibc' 'sdl2' 'sdl2_image' 'libgl' 'glu' 'zlib' 'python')
+optdepends=('sdl2_mixer: game sound' 'mpg123: MP3 decoding')
+options=('!strip' '!debug')
+
+package() {
+    cp -a "$startdir/payload/usr" "$pkgdir/"
+}

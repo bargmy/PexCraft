@@ -222,3 +222,33 @@ outer storage slots as safety data.
 World-window remapping no longer places complete mesh/cache tables on Android
 thread stacks. The remap scratch is persistent storage, avoiding native stack
 overflow on devices with smaller pthread/main-thread stack limits.
+
+### Linux packages
+
+The Linux job in GitHub Actions keeps the portable ZIP and publishes a separate
+`pexcraft-linux-x64-packages` artifact. Extract the artifact and run
+`sha256sum -c SHA256SUMS` in its directory. Install the package for your system.
+
+| System | Command |
+| --- | --- |
+| Debian, Ubuntu, Pop!_OS | `sudo apt install ./pexcraft_*_amd64.deb` |
+| Fedora | `sudo dnf install ./pexcraft-*.x86_64.rpm` |
+| Arch Linux | `sudo pacman -U ./pexcraft-*-x86_64.pkg.tar.zst` |
+
+These unsigned development builds use the Ubuntu 24.04 x86-64 binary. Older
+systems may lack the required glibc or SDL libraries. Launch **PexCraft** from
+your application menu or run `pexcraft`. The client offers resource setup on
+first launch. Packages contain the executable, launcher, icon and license.
+They leave existing data in `~/.pexcraft` alone.
+
+To reproduce the packages on Ubuntu 24.04, install the build dependencies in
+`Makefile.linux_sdl2` plus `rpm rpm2cpio cpio libarchive-tools desktop-file-utils
+makepkg pacman-package-manager fakeroot zstd`. Run the following as a regular user.
+
+```sh
+make -f Makefile.linux_sdl2 TARGET=build/pexcraft-game
+tools/package_linux.sh build/pexcraft-game
+```
+
+The script verifies the three extracted payloads against the staged files
+and writes installers and checksums under `dist/linux-packages/`.

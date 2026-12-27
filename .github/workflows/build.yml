@@ -621,7 +621,7 @@ jobs:
           !contains(github.event.head_commit.message || github.event.pull_request.title || github.ref_name, '(xbox-only)')
         )
       }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout
@@ -653,7 +653,8 @@ jobs:
             zlib1g-dev \
             libgl1-mesa-dev \
             libglu1-mesa-dev \
-            zip
+            rpm rpm2cpio cpio libarchive-tools desktop-file-utils \
+            makepkg pacman-package-manager fakeroot zstd zip
 
       - name: Build Linux SDL2/OpenGL
         shell: bash
@@ -692,7 +693,7 @@ jobs:
 
           mkdir -p "$package_dir"
 
-          find . -maxdepth 4 -type f \( -name 'pexcraft_sdl2' -o -name 'pexcraft' -o -name 'pexcraft-linux*' \) -exec cp -f {} "$package_dir/" \; || true
+          install -m755 pexcraft_sdl2 "$package_dir/"
 
           cp -R assets "$package_dir/assets" || true
           cp -R logs "$package_dir/logs" || true
@@ -715,6 +716,19 @@ jobs:
           path: ${{ env.ZIP_PATH }}
           if-no-files-found: error
           retention-days: 1
+          compression-level: 0
+          overwrite: true
+
+      - name: Build and verify Debian, RPM and Arch packages
+        if: env.BUILD_OK == '1'
+        run: tools/package_linux.sh
+
+      - name: Upload Linux installers and checksums
+        uses: actions/upload-artifact@v7
+        with:
+          name: pexcraft-linux-x64-packages
+          path: dist/linux-packages/
+          if-no-files-found: error
           compression-level: 0
           overwrite: true
 
