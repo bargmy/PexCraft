@@ -446,6 +446,27 @@ int main(void) {
     if (assets) {
         snprintf(g_mc_dir, sizeof(g_mc_dir), "%s", assets);
         snprintf(g_texpack_dir, sizeof(g_texpack_dir), "%s/texturepacks", assets);
+        snprintf(g_opts.username,sizeof(g_opts.username),"RollTest");
+        end_roll_file("title/win.txt");
+        int poem=end_roll.count,personalized=0;
+        for (int i=0;i<poem;i++) {
+            const char *line=end_roll.text+end_roll.offset[i];
+            assert(!strstr(line,"PLAYERNAME"));
+            if (strstr(line,"RollTest")) personalized=1;
+        }
+        assert(personalized);
+        end_roll_file("title/credits.txt");
+        assert(end_roll.count>poem && end_roll.count<ARRAY_COUNT(end_roll.offset));
+        int before=g_screen,dim=g_current_dimension;
+        g_screen=SCREEN_END_ROLL;
+        g_current_dimension=PEX_DIM_END;
+        end_roll_started=now_seconds()-100000;
+        draw_end_roll();
+        assert(g_dimension_request==TRAVEL_HOME);
+        g_dimension_request=0;
+        g_current_dimension=dim;
+        g_screen=before;
+        puts("End text, player name and automatic return passed");
         assert(try_release_texture(&tex_end_sky,"misc/tunnel.png",1));
         assert(try_release_texture(&tex_end_crystal,"mob/enderdragon/crystal.png",0));
         assert(try_release_texture(&tex_terrain,"terrain.png",1));

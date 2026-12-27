@@ -40,6 +40,7 @@ static int pex_screen_keeps_world_music(ScreenId s) {
         case SCREEN_FURNACE:
         case SCREEN_CHEST:
         case SCREEN_CHAT:
+        case SCREEN_END_ROLL:
         case SCREEN_DEATH:
             return 1;
         default:
@@ -2523,6 +2524,10 @@ static int handle_local_chat_command(const char *text) {
 static void pex_utf8_backspace(char *s);
 
 static void handle_keydown(WPARAM vk) {
+    if (g_screen==SCREEN_END_ROLL) {
+        if (vk==VK_ESCAPE) end_roll_finish();
+        return;
+    }
     if (g_screen == SCREEN_INGAME && g_sleep_ticks) {
         if (vk == VK_ESCAPE) bed_wake(0);
         return;

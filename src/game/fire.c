@@ -28,6 +28,8 @@ static void fire_unschedule(int i) {
     fire_next[i]=fire_next[fire_count];
 }
 static unsigned fire_lcg;
+static struct { int active,state,remaining,x,y,z; int64_t seed; } bolt;
+static int rain_sound_counter;
 
 static const int fire_dirs[6][3] = {
     {1,0,0},{-1,0,0},{0,-1,0},{0,1,0},{0,0,-1},{0,0,1}
@@ -35,6 +37,7 @@ static const int fire_dirs[6][3] = {
 static int passive_current_biome_id_at(int x, int z);
 
 static void fire_reset(void) {
+    bolt.active=rain_sound_counter=0;
     fire_count = 0;
     memset(fire_heads,0,sizeof(fire_heads));
     fire_lcg=(unsigned)g_world_seed;
@@ -208,6 +211,159 @@ static int fire_humid(int x,int z) {
 
 #include "growth.c"
 
+static void passive_mob_init(PassiveMob *,int,float,float,float);
+static int passive_mob_is_fire_immune_125(int);
+
+static int weather_height(int x,int z) {
+    for (int y=FLAT_WORLD_Y_MAX;y>=0;y--) {
+        int id=flat_get_block(x,y,z);
+        if (block_is_liquid(id) || (placement_solid_material(id) && id!=BLOCK_WEB)) return y+1;
+    }
+    return 0;
+}
+
+static void weather_cold_column(int x,int z,float temperature,int raining) {
+    if (temperature>.15f) return;
+    int y=weather_height(x,z);
+    if (!y) return;
+    int id=flat_get_block(x,y-1,z);
+    if (block_is_water(id) && !flat_get_level(x,y-1,z) && flat_saved_block_light(x,y-1,z)<10) {
+        if (!fire_region_ready(x,z,1)) return;
+        if (block_is_water(flat_get_block(x-1,y-1,z)) && block_is_water(flat_get_block(x+1,y-1,z)) &&
+            block_is_water(flat_get_block(x,y-1,z-1)) && block_is_water(flat_get_block(x,y-1,z+1))) return;
+        y--;
+        id=BLOCK_ICE;
+    } else if (raining && y<=FLAT_WORLD_Y_MAX && id!=BLOCK_ICE && !flat_get_block(x,y,z) &&
+               flat_saved_block_light(x,y,z)<10 && flat_snow_layer_can_stay_at(x,y,z)) {
+        id=BLOCK_SNOW_LAYER;
+    } else return;
+    flat_begin_persistent_edit();
+    flat_set_block(x,y,z,id);
+    flat_end_persistent_edit();
+}
+
+static void lightning_hit(int x,int y,int z) {
+    PexDamageSource source=pex_damage_source_simple(PEX_DAMAGE_IN_FIRE);
+    if (fabsf(g_player_x-x)<3.3f && fabsf(g_player_z-z)<3.3f &&
+        g_player_y+.18f>y-3 && g_player_y-1.62f<y+9) {
+        player_attack_entity_from(source,5);
+        if (g_player_fire_ticks<160 && !player_is_creative()) g_player_fire_ticks=160;
+    }
+    for (int i=0;i<MAX_PASSIVE_MOBS;i++) {
+        PassiveMob *m=&g_passive_mobs[i];
+        if (!m->active || m->death_time || fabsf(m->x-x)>=3+m->width*.5f ||
+            fabsf(m->z-z)>=3+m->width*.5f || m->y+m->height<=y-3 || m->y>=y+9) continue;
+        if (m->type==PASSIVE_MOB_PIG) {
+            float yaw=m->yaw;
+            passive_mob_init(m,PASSIVE_MOB_PIG_ZOMBIE,m->x,m->y,m->z);
+            m->yaw=yaw;
+        } else {
+            pex_mob_attack_entity_from(m,source,5);
+            if (m->type==PASSIVE_MOB_CREEPER) m->species.creeper_powered=1;
+            if (!passive_mob_is_fire_immune_125(m->type) && m->burn_time<160) m->burn_time=160;
+        }
+    }
+    g_save_dirty=1;
+}
+
+static void lightning_ignite(int x,int y,int z) {
+    if (!flat_in_bounds(x,y,z) || flat_get_block(x,y,z) || !fire_supported_125(x,y,z)) return;
+    flat_begin_persistent_edit();
+    flat_set_block(x,y,z,BLOCK_FIRE);
+    block_on_placed(x,y,z,BLOCK_FIRE);
+    flat_end_persistent_edit();
+}
+
+static void lightning_tick(void) {
+    if (!bolt.active) return;
+    int x=bolt.x,y=bolt.y,z=bolt.z;
+    if (bolt.state==2) {
+        pex_sound_play_at("ambient.weather.thunder",x,y,z,10000,.8f+.2f*jr_next_float(&fire_clock));
+        pex_sound_play_at("random.explode",x,y,z,2,.5f+.2f*jr_next_float(&fire_clock));
+    }
+    if (--bolt.state<0) {
+        if (!bolt.remaining) { bolt.active=0; return; }
+        if (bolt.state>=-jr_next_int_bound(&fire_clock,10)) return;
+        --bolt.remaining;
+        bolt.state=1;
+        bolt.seed=jr_next_long(&fire_clock);
+        if (fire_region_ready(x,z,10)) lightning_ignite(x,y,z);
+    }
+    lightning_hit(x,y,z);
+}
+
+static void weather_chunk(int a,int b) {
+    if (g_current_dimension) return;
+    int raining=local_weather.rain_strength>.2f;
+    if (!jr_next_int_bound(&fire_clock,100000) && !bolt.active && raining &&
+        local_weather.rain_strength*local_weather.thunder_strength>.9f) {
+        fire_lcg=fire_lcg*3u+1013904223u;
+        int x=a*16+((fire_lcg>>2)&15),z=b*16+((fire_lcg>>10)&15);
+        int y=weather_height(x,z);
+        if (y>0 && y<=FLAT_WORLD_Y_MAX && fire_rain_at(x,y,z)) {
+            bolt.active=1; bolt.state=2;
+            bolt.x=x; bolt.y=y; bolt.z=z;
+            bolt.seed=jr_next_long(&fire_clock);
+            bolt.remaining=1+jr_next_int_bound(&fire_clock,3);
+            if ((g_opts.difficulty&3)>=2 && fire_region_ready(x,z,10)) {
+                lightning_ignite(x,y,z);
+                for (int i=0;i<4;i++) {
+                    int u=x+jr_next_int_bound(&fire_clock,3)-1;
+                    int h=y+jr_next_int_bound(&fire_clock,3)-1;
+                    lightning_ignite(u,h,z+jr_next_int_bound(&fire_clock,3)-1);
+                }
+            }
+        }
+    }
+    if (!jr_next_int_bound(&fire_clock,16) && g_world_type) {
+        fire_lcg=fire_lcg*3u+1013904223u;
+        int x=a*16+((fire_lcg>>2)&15),z=b*16+((fire_lcg>>10)&15);
+        world_biomes_init();
+        weather_cold_column(x,z,world_biome_list[passive_current_biome_id_at(x,z)].temperature,raining);
+    }
+}
+
+static void add_splash_particle(float,float,float,float,float,float);
+static void add_smoke_particle(float,float,float,float,float,float,float);
+
+static void weather_rain_effects(void) {
+    if (!g_opts.sf_weather || g_opts.sf_rain==SF_OFF || !g_opts.sf_rain_splash ||
+        local_weather.rain_strength<=0 || g_opts.sf_particles==2) return;
+    JavaRandom r;
+    jr_set_seed(&r,(int64_t)g_ingame_ticks*0x12a7ce5f);
+    int cx=(int)floorf(g_player_x),cy=(int)floorf(g_player_y),cz=(int)floorf(g_player_z);
+    float strength=local_weather.rain_strength;
+    if (g_opts.sf_rain==SF_FAST || (g_opts.sf_rain==SF_DEFAULT && !g_opts.fancy_graphics)) strength*=.5f;
+    int tries=(int)(100*strength*strength),hits=0;
+    if (g_opts.sf_particles==1) tries/=2;
+    float sx=0,sy=0,sz=0;
+    world_biomes_init();
+    for (int i=0;i<tries;i++) {
+        int x=cx+jr_next_int_bound(&r,10);
+        x-=jr_next_int_bound(&r,10);
+        int z=cz+jr_next_int_bound(&r,10);
+        z-=jr_next_int_bound(&r,10);
+        if (!flat_chunk_generated_at_block(x,z)) continue;
+        int y=weather_height(x,z);
+        if (!y || abs(y-cy)>10) continue;
+        WorldBiome *b=&world_biome_list[g_world_type?passive_current_biome_id_at(x,z):BIOME_PLAINS];
+        if (b->rainfall<=0 || b->enableSnow || b->temperature<=.2f) continue;
+        float px=x+jr_next_float(&r),pz=z+jr_next_float(&r),py=y+.1f;
+        if (block_is_lava(flat_get_block(x,y-1,z))) {
+            add_smoke_particle(px,py,pz,0,0,0,1);
+            continue;
+        }
+        /* Reservoir sampling gives every valid impact equal sound probability. */
+        if (!jr_next_int_bound(&r,++hits)) { sx=px; sy=py; sz=pz; }
+        add_splash_particle(px,py,pz,0,0,0);
+    }
+    if (hits && jr_next_int_bound(&r,3)<rain_sound_counter++) {
+        rain_sound_counter=0;
+        int roof=sy>g_player_y+1 && weather_height(cx,cz)>cy;
+        pex_sound_play_at("ambient.weather.rain",sx,sy,sz,roof?.1f:.2f,roof?.5f:1.f);
+    }
+}
+
 static void fire_random_ticks(void) {
     int plant_edit=0;
     int cx=floor_div16((int)floorf(g_player_x));
@@ -215,6 +371,7 @@ static void fire_random_ticks(void) {
     int radius=active_world_sim_radius()/16;
     for (int a=cx-radius; a<=cx+radius; ++a) for (int b=cz-radius; b<=cz+radius; ++b) {
         if (!flat_chunk_generated_at_block(a*16,b*16)) continue;
+        weather_chunk(a,b);
         unsigned mask=g_flat_chunk_section_non_empty_mask[flat_local_chunk_z(b*16)][flat_local_chunk_x(a*16)];
         for (int sy=0; mask; ++sy,mask>>=1) {
             if (!(mask&1)) continue;
@@ -462,4 +619,6 @@ static void tick_local_weather(void) {
     w->rain_strength=fminf(1,fmaxf(0,(float)(w->rain_strength+(w->rain ? .01 : -.01))));
     w->thunder_strength=fminf(1,fmaxf(0,(float)(w->thunder_strength+(w->thunder ? .01 : -.01))));
     g_local_downfall=w->rain;
+    lightning_tick();
+    weather_rain_effects();
 }

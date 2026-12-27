@@ -2402,7 +2402,7 @@ typedef struct DimensionTerrain {
     long long seed;
     int dimension;
     union { NetherProvider nether; EndProvider end; } provider;
-    unsigned char blocks[32768];
+    unsigned char blocks[32768],metadata[16384];
 } DimensionTerrain;
 
 static void dimension_terrain_reset(DimensionTerrain *terrain) {
@@ -2421,19 +2421,24 @@ static void dimension_terrain_chunk(DimensionTerrain *terrain, long long seed, i
         else end_provider_init(&terrain->provider.end, seed);
     }
     memset(terrain->blocks, 0, sizeof(terrain->blocks));
-    if (dimension == PEX_DIM_NETHER)
-        nether_fill_blocks(&terrain->provider.nether, seed, cx, cz, terrain->blocks);
+    if (dimension == PEX_DIM_NETHER) {
+        memset(terrain->metadata,0,sizeof(terrain->metadata));
+        nether_fill_blocks(&terrain->provider.nether, seed, cx, cz, terrain->blocks,terrain->metadata);
+    }
     else end_fill_blocks(&terrain->provider.end, cx, cz, terrain->blocks);
     memset(out, 0, FLAT_CHUNK_BLOCK_COUNT);
     memset(meta, 0, FLAT_CHUNK_BLOCK_COUNT);
-    /* Both dimension generators currently emit zero metadata. The stream
-       additionally marks Nether spawners for the local mob system. */
+    /* Preserve fortress stair directions and mark local blaze spawners. */
     for (int x = 0; x < 16; ++x) for (int z = 0; z < 16; ++z) {
         for (int y = 0; y < 128 && y <= FLAT_WORLD_Y_MAX; ++y) {
             int id = terrain->blocks[chunk_index(x, y, z)];
             int bi = flat_chunk_buf_index(x, y, z);
             out[bi] = id;
             if (id == BLOCK_MOB_SPAWNER && dimension == PEX_DIM_NETHER) meta[bi] = SPAWN_BLAZE;
+            else if (dimension==PEX_DIM_NETHER && id==BLOCK_NETHER_BRICK_STAIRS) {
+                int i=chunk_index(x,y,z);
+                meta[bi]=(terrain->metadata[i>>1]>>((i&1)*4))&15;
+            }
         }
         int bottom = flat_chunk_buf_index(x, 0, z);
         if (!out[bottom]) out[bottom] = BLOCK_BEDROCK;

@@ -431,7 +431,8 @@ typedef enum ScreenId {
     SCREEN_NOTICE,
     SCREEN_RENDERER_RESTART_PROMPT,
     SCREEN_CLASSIC_PACK_DOWNLOAD_PROMPT,
-    SCREEN_CLASSIC_PACK_WARNING
+    SCREEN_CLASSIC_PACK_WARNING,
+    SCREEN_END_ROLL
 } ScreenId;
 
 typedef enum ButtonKind {
@@ -1396,7 +1397,9 @@ static int g_sleep_ticks;
 static int g_sleep_consumed_attack;
 static int g_entity_hit_this_frame;
 
-enum { TRAVEL_NETHER = 1, TRAVEL_HOME, TRAVEL_END, TRAVEL_RESPAWN };
+enum { TRAVEL_NETHER = 1, TRAVEL_HOME, TRAVEL_END, TRAVEL_RESPAWN, TRAVEL_CREDITS };
+static double end_roll_started;
+static void end_roll_finish(void);
 static volatile LONG g_dimension_request;
 static int g_dimension_loading;
 static void dimension_begin_loading(void);

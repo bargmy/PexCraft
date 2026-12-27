@@ -1580,6 +1580,93 @@ static void draw_furnace_screen(void) {
 
 
 
+/* Read the player's installed Release texts. No poem or credit data is
+   embedded in the binary. Offsets keep memory bounded on small targets. */
+static struct {
+    char text[32768];
+    unsigned short offset[1024];
+    int used,count;
+} end_roll;
+
+static void end_roll_line(const char *s) {
+    size_t n=strlen(s)+1;
+    if (end_roll.count>=ARRAY_COUNT(end_roll.offset) || n>sizeof(end_roll.text)-end_roll.used) return;
+    end_roll.offset[end_roll.count++]=(unsigned short)end_roll.used;
+    memcpy(end_roll.text+end_roll.used,s,n);
+    end_roll.used+=(int)n;
+}
+
+static void end_roll_file(const char *name) {
+    char dir[MAX_PATHBUF],path[MAX_PATHBUF],line[2048];
+    pack_asset_path(dir,sizeof(dir));
+    path_join(path,sizeof(path),dir,name);
+    FILE *f=fopen(path,"rb");
+    if (!f) return;
+    while (fgets(line,sizeof(line),f)) {
+        line[strcspn(line,"\r\n")]=0;
+        char expanded[4096];
+        int used=0;
+        for (char *p=line;*p && used<(int)sizeof(expanded)-1;) {
+            const char *insert=NULL;
+            if (!strncmp(p,"PLAYERNAME",10)) { insert=g_opts.username[0]?g_opts.username:"Player"; p+=10; }
+            else if (*p=='\t') { insert="    "; p++; }
+            if (!insert) expanded[used++]=*p++;
+            else {
+                int n=(int)strlen(insert);
+                if (n>=(int)sizeof(expanded)-used) break;
+                memcpy(expanded+used,insert,n);
+                used+=n;
+            }
+        }
+        expanded[used]=0;
+        char *start=expanded;
+        while (*start && text_width(start)>274) {
+            char *split=NULL;
+            for (char *p=start;*p;p++) if (*p==' ') {
+                *p=0;
+                int width=text_width(start);
+                *p=' ';
+                if (width>274) break;
+                split=p;
+            }
+            if (!split || split==start) break;
+            *split=0;
+            end_roll_line(start);
+            start=split+1;
+        }
+        end_roll_line(start);
+        end_roll_line("");
+    }
+    fclose(f);
+}
+
+static void draw_end_roll(void) {
+    if (!end_roll_started) {
+        end_roll.used=end_roll.count=0;
+        end_roll_file("title/win.txt");
+        if (end_roll.count) for (int i=0;i<8;i++) end_roll_line("");
+        end_roll_file("title/credits.txt");
+        if (!end_roll.count) end_roll_line("[C]PexCraft");
+        end_roll_started=now_seconds();
+    }
+    float scroll=(float)(now_seconds()-end_roll_started)*10.f;
+    if (scroll>end_roll.count*12+2*g_gui_h+24) { end_roll_finish(); return; }
+    draw_tiled_background_tint(0x404040,(int)(scroll*.5f));
+    int x=g_gui_w/2-137,y=g_gui_h+50-(int)scroll;
+    if (tex_title_logo.id) {
+        draw_textured_modal_rect(&tex_title_logo,x,y,0,0,155,44,0xffffff);
+        draw_textured_modal_rect(&tex_title_logo,x+155,y,0,45,155,44,0xffffff);
+    }
+    y+=200;
+    for (int i=0;i<end_roll.count;i++,y+=12) {
+        if (i==end_roll.count-1 && y<g_gui_h/2-6) y=g_gui_h/2-6;
+        if (y<-12 || y>=g_gui_h) continue;
+        const char *s=end_roll.text+end_roll.offset[i];
+        if (!strncmp(s,"[C]",3)) draw_text(s+3,x+(274-text_width(s+3))/2,y,0xffffff);
+        else draw_text(s,x,y,0xffffff);
+    }
+}
+
 static void draw_death_screen(void) {
     draw_ingame_world_view(0);
     draw_gradient(0, 0, g_gui_w, g_gui_h, 1615855616, -1602211792);

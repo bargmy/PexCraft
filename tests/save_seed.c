@@ -133,7 +133,7 @@ int main(void) {
     strcpy(g_loaded_world_dir,"staging/terrain");
     g_world_type=1;
     g_load_state_skip_terrain_rebuild=1;
-    for (int mode=3; mode>=0; --mode) {
+    for (int mode=4; mode>=0; --mode) {
         g_java_terrain=mode;
         g_world_map_features=0;
         assert(write_level_dat("staging/terrain","staging/terrain",42,-256,64,-124,0));

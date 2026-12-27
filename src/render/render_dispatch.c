@@ -111,6 +111,7 @@ static void draw_current_screen(float partial) {
         case SCREEN_WORKBENCH: draw_workbench_screen(); break;
         case SCREEN_FURNACE: draw_furnace_screen(); break;
         case SCREEN_CHEST: draw_chest_screen(); break;
+        case SCREEN_END_ROLL: draw_end_roll(); break;
         case SCREEN_DEATH: draw_death_screen(); break;
         case SCREEN_CHAT: draw_chat_screen(); break;
         case SCREEN_VIRTUAL_KEYBOARD: draw_virtual_keyboard_screen(); break;

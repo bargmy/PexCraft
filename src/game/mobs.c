@@ -397,6 +397,12 @@ static int passive_biome_allows_monsters(int biome) {
     return !(biome == BIOME_MUSHROOM_ISLAND || biome == BIOME_MUSHROOM_ISLAND_SHORE || biome == BIOME_HELL || biome == BIOME_SKY);
 }
 
+static PexSpawnEntry fortress_spawn_entry(int roll) {
+    if (roll<10) return (PexSpawnEntry){PASSIVE_MOB_BLAZE,10,2,3};
+    if (roll<20) return (PexSpawnEntry){PASSIVE_MOB_PIG_ZOMBIE,10,4,4};
+    return (PexSpawnEntry){PASSIVE_MOB_MAGMA_CUBE,3,4,4};
+}
+
 static int passive_biome_weighted_spawn_entry(int cat, int biome, PexSpawnEntry *out) {
     static const PexSpawnEntry base_creatures[] = {
         {PASSIVE_MOB_SHEEP,12,4,4}, {PASSIVE_MOB_PIG,10,4,4},
@@ -1498,7 +1504,9 @@ static int passive_slime_chunk_ok(int x, int z) {
 static int passive_mob_type_specific_can_spawn(int type, int x, int y, int z, int cat) {
     int biome = passive_current_biome_id_at(x, z);
     if (cat == PEX_CAT_MONSTER && type != PASSIVE_MOB_OCELOT && (g_opts.difficulty & 3) == 0) return 0;
-    if (type == PASSIVE_MOB_GIANT || type == PASSIVE_MOB_ENDER_DRAGON || type == PASSIVE_MOB_BLAZE ||
+    if (type==PASSIVE_MOB_BLAZE) return biome==BIOME_HELL && cat==PEX_CAT_MONSTER &&
+        g_java_terrain>=4 && passive_mob_air_spawn_base_ok(x,y,z);
+    if (type == PASSIVE_MOB_GIANT || type == PASSIVE_MOB_ENDER_DRAGON ||
         type == PASSIVE_MOB_CAVE_SPIDER || type == PASSIVE_MOB_SILVERFISH) return 0;
 
     if (cat == PEX_CAT_WATER || type == PASSIVE_MOB_SQUID) {
@@ -1748,7 +1756,10 @@ static void passive_mobs_try_natural_spawn(void) {
                         if (!passive_spawn_initial_material_ok_125(cat,x,y,z)) continue;
                         int biome = BIOME_PLAINS;
                         if (!passive_spawn_biome_id_at_125(x, z, &biome)) { stop_chunk = 1; break; }
-                        if (!passive_biome_weighted_spawn_entry(cat, biome, &entry)) break;
+                        if (cat==PEX_CAT_MONSTER && biome==BIOME_HELL && g_java_terrain>=4 &&
+                            fort_query(g_world_seed,x,y,z,NULL))
+                            entry=fortress_spawn_entry(rand()%23);
+                        else if (!passive_biome_weighted_spawn_entry(cat, biome, &entry)) break;
                         have_entry = 1;
                     }
                     if (!passive_mob_can_spawn_at_category(entry.type, cat, x, y, z)) continue;

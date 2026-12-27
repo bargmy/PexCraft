@@ -288,7 +288,7 @@ static void world_spawn_center(int *x, int *z) {
 
 static int read_java_terrain_for_dir(const char *dir) {
     int version = 0;
-    return read_level_int_tag_for_dir(dir, "PexTerrainVersion", &version) && version >= 1 && version <= 3 ? version : 0;
+    return read_level_int_tag_for_dir(dir, "PexTerrainVersion", &version) && version >= 1 && version <= 4 ? version : 0;
 }
 
 static int read_world_type_for_dir(const char *dir) {
@@ -1610,7 +1610,7 @@ static int load_current_world_state(void) {
     }
 
     int ok_magic =
-        (memcmp(magic, "LEVELST1", 8) == 0 && version >= 13 && version <= 42) ||
+        (memcmp(magic, "LEVELST1", 8) == 0 && version >= 13 && version <= 43) ||
         (memcmp(magic, "PXCFLAT4", 8) == 0 && version == 4) ||
         (memcmp(magic, "PXCFLAT6", 8) == 0 && version == 6) ||
         (memcmp(magic, "PXCFLAT7", 8) == 0 && version == 7) ||
@@ -2221,7 +2221,7 @@ static void start_world_generation_in_dir(const char *world_dir, const char *wor
     if (g_pending_seed_set) g_worldgen.seed = g_pending_world_seed;
     else g_worldgen.seed = ((long long)time(NULL) << 32) ^ (long long)GetTickCount();
     g_world_seed = g_worldgen.seed;
-    g_java_terrain = g_pending_world_type ? 3 : 1;
+    g_java_terrain = g_pending_world_type ? 4 : 1;
     g_world_type = g_pending_world_type;
     g_game_mode = g_pending_game_mode ? 1 : 0;
     g_world_map_features = g_pending_map_features ? 1 : 0;

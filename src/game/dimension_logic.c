@@ -300,6 +300,11 @@ static void dimension_teleport_player(int target_dim) {
     InterlockedCompareExchange(&g_dimension_request, request, 0);
 }
 
+static void end_roll_finish(void) {
+    if (g_screen==SCREEN_END_ROLL && g_current_dimension==PEX_DIM_END && !g_mp_connected)
+        dimension_teleport_player(PEX_DIM_OVERWORLD);
+}
+
 static void dimension_begin_loading(void) {
     if (g_dimension_loading || !g_dimension_request) return;
     if (g_screen == SCREEN_TITLE || g_screen == SCREEN_SAVING_QUIT || g_mp_connected) {
@@ -308,6 +313,13 @@ static void dimension_begin_loading(void) {
     }
     g_dimension_loading = InterlockedExchange(&g_dimension_request, 0);
     ingame_tick_async_shutdown();
+    if (g_dimension_loading==TRAVEL_CREDITS) {
+        g_dimension_loading=0;
+        end_roll_started=0;
+        pex_achievement_on_end_exit();
+        set_screen(SCREEN_END_ROLL);
+        return;
+    }
     g_worldgen.active = 1;
     g_worldgen.phase = -1;
     g_worldgen.progress = g_dimension_loading == TRAVEL_RESPAWN ? -1 : 0;
@@ -564,7 +576,7 @@ static void dimension_tick_portal_collision(void) {
         if (g_current_dimension == PEX_DIM_OVERWORLD)
             dimension_teleport_player(PEX_DIM_END);
         else if (g_current_dimension == PEX_DIM_END)
-            dimension_teleport_player(PEX_DIM_OVERWORLD);
+            InterlockedCompareExchange(&g_dimension_request,TRAVEL_CREDITS,0);
         return;
     }
 

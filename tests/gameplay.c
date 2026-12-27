@@ -1307,7 +1307,46 @@ static void test_fire_mesh(void) {
     }
 }
 
+static void test_weather_effects(void) {
+    fire_reset();
+    int x=8,y=180,z=8;
+    flat_set_block_raw(x,y,z,BLOCK_STONE);
+    weather_cold_column(x,z,.16f,1);
+    assert(!flat_get_block(x,y+1,z));
+    flat_set_block_raw(x,y+4,z,BLOCK_STONE);
+    weather_cold_column(x,z,.15f,1);
+    assert(flat_get_block(x,y+5,z)==BLOCK_SNOW_LAYER && !flat_get_block(x,y+1,z));
+    for (int h=y+5;h>y;h--) flat_set_block_raw(x,h,z,0);
+    unsigned char *light=&g_flat_block_light[flat_y_index(y+1)][flat_storage_z_index(z)][flat_storage_index(x)];
+    unsigned char saved=*light;
+    *light=10;
+    weather_cold_column(x,z,.1f,1);
+    assert(!flat_get_block(x,y+1,z));
+    *light=saved;
+    for (int a=x-1;a<=x+1;a++) for (int b=z-1;b<=z+1;b++) flat_set_block_raw(a,y,b,BLOCK_STILL_WATER);
+    weather_cold_column(x,z,.15f,0);
+    assert(flat_get_block(x,y,z)==BLOCK_STILL_WATER);
+    flat_set_block_raw(x+1,y,z,BLOCK_STONE);
+    weather_cold_column(x,z,.15f,0);
+    assert(flat_get_block(x,y,z)==BLOCK_ICE);
+    for (int a=x-1;a<=x+1;a++) for (int b=z-1;b<=z+1;b++) flat_set_block_raw(a,y,b,0);
+    PassiveMob *m=g_passive_mobs;
+    for (int i=0;i<3;i++) passive_mob_init(m+i,i==1?PASSIVE_MOB_CREEPER:PASSIVE_MOB_PIG,x+2*i,y,z);
+    lightning_hit(x,y,z);
+    assert(m->type==PASSIVE_MOB_PIG_ZOMBIE && m[2].type==PASSIVE_MOB_PIG);
+    assert(m[1].species.creeper_powered && m[1].health==15 && m[1].burn_time==160);
+    for (int i=0;i<3;i++) m[i].active=0;
+    flat_set_block_raw(x,y,z,BLOCK_STONE);
+    lightning_ignite(x,y+1,z);
+    assert(flat_get_block(x,y+1,z)==BLOCK_FIRE);
+    flat_set_block_raw(x,y+1,z,0);
+    flat_set_block_raw(x,y,z,0);
+    fire_reset();
+    puts("Weather exposure, light, freezing, snow, lightning and mob conversion passed");
+}
+
 static void test_lava_and_rain(void) {
+    test_weather_effects();
     uint64_t digest=0;
     for (int k=0;k<256;k++) {
         fire_reset();
@@ -3114,6 +3153,18 @@ static void test_sleep_and_portals(void) {
     dimension_tick_portal_collision();
     assert(g_dimension_request==TRAVEL_NETHER);
     g_dimension_request=0;
+    g_current_dimension=PEX_DIM_END;
+    flat_set_block_raw(8,80,8,BLOCK_END_PORTAL);
+    dimension_tick_portal_collision();
+    assert(g_dimension_request==TRAVEL_CREDITS);
+    dimension_begin_loading();
+    assert(g_screen==SCREEN_END_ROLL && !g_dimension_request && !g_dimension_loading);
+    handle_keydown('W');
+    assert(!g_dimension_request);
+    handle_keydown(VK_ESCAPE);
+    assert(g_dimension_request==TRAVEL_HOME);
+    g_dimension_request=0;
+    set_screen(SCREEN_INGAME);
     g_current_dimension=PEX_DIM_NETHER;
     g_player_dead=1;
     player_respawn();
@@ -3234,6 +3285,8 @@ static void test_light_removal(void) {
        of the first loaded chunk to hit its local origin. */
     g_player_x=g_player_z=0;
     flat_set_block_raw(0,80,0,BLOCK_REDSTONE_ORE_GLOWING);
+    /* Keep the weather sample from advancing the shared column selector. */
+    jr_set_seed(&fire_clock,0);
     fire_lcg=0;
     for (int j=0;j<4;j++) fire_lcg=(fire_lcg-1013904223u)*0xaaaaaaabu;
     fire_random_ticks();
@@ -4039,6 +4092,104 @@ static void test_support_and_monsters(void) {
     puts("Rail and plant support, difficulty, ranged AI and contact damage passed");
 }
 
+static void test_fortresses(void) {
+    /* Supplied StructureNetherBridgeStart, seed 42, regions -3..3. */
+    static const uint64_t expected[7][7]={
+        [2][1]=0xb9cb47789289951cULL,
+        [2][2]=0x80c86a78c338a477ULL,
+        [2][4]=0x876d3876f86c4722ULL,
+        [2][5]=0xc7c95243c1160f46ULL,
+        [3][0]=0xd02e747387f7569eULL,
+        [3][2]=0x0e7e1aa41125273bULL,
+        [3][3]=0x77304c9734ceaa66ULL,
+        [3][5]=0x821d84546590f236ULL,
+        [3][6]=0xb76dfce48ca45901ULL,
+        [6][0]=0xc22484c2ed779508ULL,
+        [6][1]=0x72ad412566fd0845ULL,
+        [6][3]=0x1431cd9b2f14baffULL,
+        [6][4]=0x16ca71b6985906ebULL,
+        [6][6]=0x75a24fce0ae9e62cULL,
+    };
+    Fortress f;
+    int count=0;
+    for (int a=-3;a<=3;a++) for (int b=-3;b<=3;b++) {
+        count+=fort_layout(&f,42,a,b);
+        uint64_t hash=0;
+        for (int i=0;i<f.n;i++) {
+            FortPiece p=f.p[i];
+            int bounds[]={p.dir,p.x,p.y,p.z,p.X,p.Y,p.Z};
+            for (int j=0;j<7;j++) hash=hash*31+bounds[j];
+        }
+        assert(hash==expected[a+3][b+3]);
+    }
+    assert(count==1681);
+    /* Compare isolated piece writes in local column order. Stone marks
+       untouched cells, with one air layer for support placement. */
+    fort_layout(&f,42,0,0);
+    uint64_t volume=0;
+    for (int i=0;i<f.n;i++) {
+        FortPiece p=f.p[i];
+        const FortRule *rule=fort_rules+p.kind;
+        static unsigned char blocks[2][2][32768],meta[2][2][16384];
+        memset(blocks,1,sizeof(blocks));
+        memset(meta,0,sizeof(meta));
+        p.X-=p.x; p.Z-=p.z; p.x=p.z=0;
+        for (int a=0;a<2;a++) for (int b=0;b<2;b++) {
+            FortChunk c={blocks[a][b],meta[a][b],a,b};
+            for (int x=0;x<16;x++) for (int z=0;z<16;z++) set_block_local(c.blocks,x,p.y-1,z,0);
+            fort_draw(&c,&p);
+        }
+        for (int u=0;u<rule->width;u++) for (int v=0;v<rule->length;v++) {
+            int x=p.dir==1?p.X-v:p.dir==3?v:u,z=p.dir==2?p.Z-v:p.dir==0?v:u;
+            for (int h=-1;h<=18;h++) {
+                int index=chunk_index(x&15,p.y+h,z&15);
+                int id=blocks[x/16][z/16][index];
+                int dir=(meta[x/16][z/16][index/2]>>((index&1)*4))&15;
+                volume=volume*31+(h==-1 && !id ? 1 : id+256*dir);
+            }
+        }
+    }
+    assert(volume==0x46431d62f6d60431ULL);
+    assert(fort_query(42,123,60,84,NULL) && !fort_query(42,123,120,84,NULL));
+    for (int i=0;i<23;i++) {
+        PexSpawnEntry e=fortress_spawn_entry(i);
+        assert(e.type==(i<10?PASSIVE_MOB_BLAZE:i<20?PASSIVE_MOB_PIG_ZOMBIE:PASSIVE_MOB_MAGMA_CUBE));
+        assert(e.min_group==(i<10?2:4) && e.max_group==(i<10?3:4));
+    }
+    int old=g_java_terrain,features=g_world_map_features;
+    static unsigned char a[FLAT_CHUNK_BLOCK_COUNT],b[sizeof(a)],ma[sizeof(a)],mb[sizeof(a)];
+    DimensionTerrain terrain={0};
+    g_java_terrain=4;
+    g_world_map_features=1;
+    for (int i=0;i<3;i++) {
+        int cx=i==0?9:i==1?7:6,cz=i==0?4:i==1?5:1;
+        dimension_terrain_chunk(&terrain,42,PEX_DIM_NETHER,cx,cz,a,ma);
+        generate_chunk_with_loot(cx,cz,b,mb,1,42,NULL,PEX_DIM_NETHER,NULL);
+        assert(!memcmp(a,b,sizeof(a)) && !memcmp(ma,mb,sizeof(ma)));
+        if (i==1) {
+            int index=flat_chunk_buf_index(11,60,4);
+            assert(a[index]==BLOCK_MOB_SPAWNER && ma[index]==SPAWN_BLAZE);
+        } else if (i==2) {
+            int index=flat_chunk_buf_index(13,57,2);
+            assert(a[index]==BLOCK_NETHER_BRICK_STAIRS && ma[index]==1);
+            assert(a[flat_chunk_buf_index(13,56,4)]==BLOCK_SOUL_SAND);
+            assert(a[flat_chunk_buf_index(13,57,4)]==BLOCK_NETHER_WART);
+            assert(!a[flat_chunk_buf_index(8,57,2)]);
+        }
+    }
+    g_world_map_features=0;
+    dimension_terrain_chunk(&terrain,42,PEX_DIM_NETHER,7,5,a,ma);
+    assert(a[flat_chunk_buf_index(11,60,4)]==BLOCK_MOB_SPAWNER);
+    g_java_terrain=3;
+    g_world_map_features=1;
+    dimension_terrain_chunk(&terrain,42,PEX_DIM_NETHER,7,5,a,ma);
+    assert(a[flat_chunk_buf_index(11,60,4)]!=BLOCK_MOB_SPAWNER);
+    dimension_terrain_reset(&terrain);
+    g_java_terrain=old;
+    g_world_map_features=features;
+    puts("Fortress layouts, spawn table, throne and wart farm passed");
+}
+
 static void test_dimension_decorators(void) {
     /* Supplied MapGenCavesHell on solid netherrack, then with a lava plane. */
     const uint64_t expected[]={
@@ -4080,6 +4231,7 @@ static void test_dimension_decorators(void) {
 }
 
 static void test_chunk_loading(void) {
+    test_fortresses();
     test_dimension_decorators();
     /* Compare the parallel base pass against serial generation, including
        negative coordinates and a second seed. */

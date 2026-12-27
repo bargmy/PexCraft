@@ -4585,6 +4585,8 @@ static void nether_place_flower(unsigned char *blocks, int cx, int cz, JavaRando
     }
 }
 
+#include "fortress.inc"
+
 static void nether_place_bridge_debug(unsigned char *blocks, long long seed, int cx, int cz) {
     int gridX = cx >= 0 ? cx / 16 : (cx - 15) / 16;
     int gridZ = cz >= 0 ? cz / 16 : (cz - 15) / 16;
@@ -4642,12 +4644,16 @@ static void nether_caves(int64_t seed,int cx,int cz,unsigned char *blocks) {
     }
 }
 
-static void nether_fill_blocks(NetherProvider *np, long long seed, int cx, int cz, unsigned char *blocks) {
+static void nether_fill_blocks(NetherProvider *np, long long seed, int cx, int cz, unsigned char *blocks, unsigned char *meta) {
     jr_set_seed(&np->rand, (int64_t)((uint64_t)(int64_t)cx * UINT64_C(341873128712) + (uint64_t)(int64_t)cz * UINT64_C(132897987541)));
     nether_generate_terrain(np,cx,cz,blocks);
     nether_replace_surface(np,cx,cz,blocks);
     if (g_java_terrain>=3) nether_caves(seed,cx,cz,blocks);
-    nether_place_bridge_debug(blocks,seed,cx,cz);
+    if (g_java_terrain<4) nether_place_bridge_debug(blocks,seed,cx,cz);
+    else { /* ChunkProviderHell does not consult the Overworld structures flag. */
+        FortChunk c={blocks,meta,cx,cz};
+        fort_query(seed,cx*16,0,cz*16,&c);
+    }
 
     /* Chunk-local version of ChunkProviderHell.populate feature order. */
     int baseX=cx*16, baseZ=cz*16;
@@ -4716,7 +4722,7 @@ static void worldgen_generate_nether_chunk(long long seed, int cx, int cz, unsig
     memset(blocks, 0, 32768); memset(data, 0, 16384); memset(heightmap, 0, 256);
     if (biome_array) memset(biome_array, BIOME_HELL, 256);
     NetherProvider np; nether_provider_init(&np,(int64_t)seed);
-    nether_fill_blocks(&np, seed, cx, cz, blocks);
+    nether_fill_blocks(&np, seed, cx, cz, blocks,data);
     unsigned char *sky=(unsigned char*)calloc(16384,1);
     if(sky) { recalc_light_and_height(blocks, sky, heightmap); free(sky); }
     nether_provider_free(&np);
