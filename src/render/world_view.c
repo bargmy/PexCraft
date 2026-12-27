@@ -4999,7 +4999,7 @@ static int liquid_boundary_visible(int id, int neighbor, int face) {
 }
 
 static int neighbor_for_face(int x, int y, int z, int face) {
-    if (face == 0) return (y <= FLAT_WORLD_Y_MIN) ? BLOCK_BEDROCK : flat_get_block(x, y - 1, z);
+    if (face == 0) return flat_get_block(x, y - 1, z);
     if (face == 1) return flat_get_block(x, y + 1, z);
     if (face == 2) return flat_get_block(x, y, z - 1);
     if (face == 3) return flat_get_block(x, y, z + 1);
@@ -5143,7 +5143,6 @@ static void draw_cross_plant_block(int id, float x, float y, float z) {
 }
 
 static int flat_face_exposed_for_block(int id, int x, int y, int z, int face) {
-    if (face == 0 && y <= FLAT_WORLD_Y_MIN) return 0; /* bottom of bedrock never needs drawing */
     int n = neighbor_for_face(x, y, z, face);
 
     /* BlockBreakable.shouldSideBeRendered() hides the shared face between
@@ -9442,7 +9441,17 @@ static int build_flat_visible_sections(const FlatFrustum *fr, FlatRenderSectionR
     memset(visited, 0, sizeof(visited));
     memset(emitted, 0, sizeof(emitted));
 
-    if (g_flat_world_chunk_generated[pcz][pcx] && flat_chunk_light_ready(pcx, pcz)) {
+    if (py < FLAT_WORLD_Y_MIN) {
+        /* The void connects all bottom faces, even across sealed sections.
+           Only traverse into caves through actual openings in the floor. */
+        for (int cz = pcz - radius; cz <= pcz + radius; ++cz) {
+            for (int cx = pcx - radius; cx <= pcx + radius; ++cx) {
+                if (!flat_chunk_light_ready(cx, cz) || !flat_section_aabb_visible(fr, cx, cz, 0)) continue;
+                queue[qtail++] = (FlatVisibilityQueueNode){ (short)cx, (short)cz, 0, FLAT_VIS_NEG_Y };
+                visited[0][cz][cx] = 1u << FLAT_VIS_NEG_Y;
+            }
+        }
+    } else if (g_flat_world_chunk_generated[pcz][pcx] && flat_chunk_light_ready(pcx, pcz)) {
         queue[qtail++] = (FlatVisibilityQueueNode){ (short)pcx, (short)pcz, (short)psy, (signed char)FLAT_VIS_START };
         visited[psy][pcz][pcx] = 0xff; /* Start can already exit on every face. */
     }

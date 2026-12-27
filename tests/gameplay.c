@@ -2450,6 +2450,14 @@ static void test_travel_and_hits(void) {
     }
     assert(tiles==UINT64_C(0xf312a94e77662c49));
     g_opts.sf_trees=trees;
+    /* Java uses full-cell destroy positions even for a thin layer. */
+    flat_set_block_raw(5,80,5,BLOCK_SNOW_LAYER);
+    flat_set_meta_raw(5,80,5,0);
+    int snow_start = g_next_dig_particle;
+    spawn_block_destroy_particles(5,80,5,BLOCK_SNOW_LAYER);
+    assert(g_next_dig_particle == snow_start + 64);
+    for (int i=0; i<64; ++i)
+        assert(g_dig_particles[(snow_start+i)%MAX_DIG_PARTICLES].y == 80.125f + (i/4%4)*0.25f);
     const int debris[][3]={{BLOCK_TRAPDOOR,0,84},{BLOCK_TRAPDOOR,7,84},{BLOCK_SILVERFISH,1,16},
                           {BLOCK_WOOL,14,129},{BLOCK_PLANKS,2,214},{BLOCK_TORCH,5,80}};
     for (unsigned j=0;j<sizeof(debris)/sizeof(debris[0]);j++) {
@@ -4718,6 +4726,25 @@ int main(int argc, char **argv) {
         printf("Decoded %d effects and checked SDL playback, pitch cache and positioning\n", g_pex_sound_count);
         pex_sound_shutdown();
     }
+    /* A camera below a sealed floor must see even disconnected chunks. */
+    memset(g_flat_world_chunk_generated,0,sizeof(g_flat_world_chunk_generated));
+    int mid = FLAT_RENDER_CHUNKS/2;
+    int x0 = g_flat_world_origin_x + mid*16, z0 = g_flat_world_origin_z + mid*16;
+    g_player_render_frame = (PexPlayerRenderState){.x=x0,.prev_x=x0,.z=z0,.prev_z=z0,.y=-10,.prev_y=-10};
+    for (int c=mid-1; c<=mid+1; c+=2) {
+        int wx=floor_div16(g_flat_world_origin_x)+c, wz=floor_div16(z0);
+        g_flat_chunk_world_cx[mid][c]=wx;
+        g_flat_chunk_world_cz[mid][c]=wz;
+        g_flat_world_chunk_generated[mid][c]=g_flat_chunk_light_ready[mid][c]=1;
+        g_flat_section_valid[0][mid][c]=0;
+        flat_set_block_raw(wx*16,0,z0,BLOCK_BEDROCK);
+        assert(flat_face_exposed_for_block(BLOCK_BEDROCK,wx*16,0,z0,0));
+        assert(!flat_face_exposed_for_block(BLOCK_STONE,wx*16,1,z0,0));
+        flat_store_section_visibility(c,mid,0,g_flat_section_mesh_version[0][mid][c],wx,wz,0);
+    }
+    FlatRenderSectionRef floor_refs[3];
+    assert(build_flat_visible_sections(&(FlatFrustum){0},floor_refs,3)==2);
+    assert(floor_refs[0].cx!=floor_refs[1].cx && !floor_refs[0].sy && !floor_refs[1].sy);
     puts("Gameplay checks passed");
     return 0;
 }

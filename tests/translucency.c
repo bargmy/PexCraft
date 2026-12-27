@@ -121,8 +121,14 @@ static void test_mesh_snapshot(void) {
     tex_terrain.rgba = calloc(256*256, 4);
     assert(tex_terrain.rgba);
     memset(j.blocks, BLOCK_STILL_WATER, sizeof(j.blocks));
-    for (int surface = 0; surface <= 1; ++surface) {
-        if (surface) memset(j.blocks + (ASYNC_SECTION_MESH_H - ASYNC_MESH_BORDER) *
+    for (int surface = 0; surface <= 2; ++surface) {
+        int floor_only = surface == 2;
+        if (floor_only) {
+            /* Enclose every side except the void under the lowest section. */
+            memset(j.blocks, BLOCK_BEDROCK, sizeof(j.blocks));
+            memset(j.blocks, 0, ASYNC_MESH_BORDER * ASYNC_SECTION_MESH_D * ASYNC_SECTION_MESH_W);
+            g_async_mesh_y0 = -ASYNC_MESH_BORDER;
+        } else if (surface) memset(j.blocks + (ASYNC_SECTION_MESH_H - ASYNC_MESH_BORDER) *
                             ASYNC_SECTION_MESH_D * ASYNC_SECTION_MESH_W, 0,
                             ASYNC_MESH_BORDER * ASYNC_SECTION_MESH_D * ASYNC_SECTION_MESH_W);
         FlatDirectMeshBuilder solid = {0}, water = {0};
@@ -132,9 +138,10 @@ static void test_mesh_snapshot(void) {
         g_flat_direct_capture_out1 = &water;
         g_flat_direct_capture_skip0 = &skip0;
         g_flat_direct_capture_skip1 = &skip1;
-        rebuild_flat_section_mesh(j.sy, j.cx, j.cz);
-        assert(g_flat_direct_capture_success && skip0 && skip1 == !surface);
-        assert((water.icount > 0) == surface);
+        rebuild_flat_section_mesh(floor_only ? 0 : j.sy, j.cx, j.cz);
+        assert(g_flat_direct_capture_success && skip0 == !floor_only && skip1 == (surface != 1));
+        assert((water.icount > 0) == (surface == 1));
+        if (floor_only) assert(solid.icount == 16*16*6);
         flat_direct_free_builder(&solid);
         flat_direct_free_builder(&water);
     }
