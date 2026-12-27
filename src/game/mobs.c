@@ -376,10 +376,21 @@ static int passive_biome_allows_creatures(int biome) {
         case BIOME_DESERT: case BIOME_DESERT_HILLS:
         case BIOME_OCEAN: case BIOME_FROZEN_OCEAN:
         case BIOME_RIVER: case BIOME_FROZEN_RIVER:
-        case BIOME_BEACH:
+        case BIOME_BEACH: case BIOME_HELL: case BIOME_SKY:
             return 0;
         default: return 1;
     }
+}
+
+/* The upper bound is the base Y of the highest section, exclusive. */
+static int passive_spawn_height(int x, int z) {
+    int cx = flat_local_chunk_x(x), cz = flat_local_chunk_z(z);
+    if (flat_local_chunk_valid(cx, cz)) {
+        unsigned mask = g_flat_chunk_section_non_empty_mask[cz][cx];
+        for (int i = FLAT_RENDER_SECTIONS_Y - 1; i > 8; --i)
+            if (mask & (1u << i)) return i * 16;
+    }
+    return FLAT_WORLD_HEIGHT < 128 ? FLAT_WORLD_HEIGHT : 128;
 }
 
 static int passive_biome_allows_monsters(int biome) {
@@ -409,7 +420,6 @@ static int passive_biome_weighted_spawn_entry(int cat, int biome, PexSpawnEntry 
             if (biome == BIOME_JUNGLE || biome == BIOME_JUNGLE_HILLS) tmp[n++] = (PexSpawnEntry){PASSIVE_MOB_CHICKEN,10,4,4};
         }
     } else if (cat == PEX_CAT_MONSTER) {
-        if (biome == BIOME_JUNGLE || biome == BIOME_JUNGLE_HILLS) tmp[n++] = (PexSpawnEntry){PASSIVE_MOB_OCELOT,2,1,1};
         if (biome == BIOME_HELL) {
             /* BiomeGenHell 1.2.5: ghast 50, pig zombie 100, magma cube 1.
                Blazes are fortress-spawner mobs, not natural Nether biome spawns. */
@@ -421,7 +431,9 @@ static int passive_biome_weighted_spawn_entry(int cat, int biome, PexSpawnEntry 
         } else if (passive_biome_allows_monsters(biome)) {
             for (int i=0;i<(int)(sizeof(base_monsters)/sizeof(base_monsters[0]));++i) tmp[n++] = base_monsters[i];
         }
-    } else if (cat == PEX_CAT_WATER) {
+        if (biome == BIOME_JUNGLE || biome == BIOME_JUNGLE_HILLS) tmp[n++] = (PexSpawnEntry){PASSIVE_MOB_OCELOT,2,1,1};
+    } else if (cat == PEX_CAT_WATER && biome != BIOME_HELL && biome != BIOME_SKY &&
+               biome != BIOME_MUSHROOM_ISLAND && biome != BIOME_MUSHROOM_ISLAND_SHORE) {
         tmp[n++] = water[0];
     }
     if (n <= 0) return 0;
@@ -1721,10 +1733,7 @@ static void passive_mobs_try_natural_spawn(void) {
             int cx = pcx + (q % 15) - 7;
             int cz = pcz + (q / 15) - 7;
             int base_x = cx * 16 + (rand() & 15);
-            int spawn_height = FLAT_WORLD_Y_MAX + 1;
-            if (spawn_height > 128) spawn_height = 128; /* Minecraft 1.2.5 world height */
-            if (spawn_height < 1) spawn_height = 1;
-            int base_y = rand() % spawn_height;
+            int base_y = rand() % passive_spawn_height(base_x, cz * 16);
             int base_z = cz * 16 + (rand() & 15);
             if (!flat_chunk_generated_at_block(base_x, base_z)) continue;
             if (!passive_spawn_initial_material_ok_125(cat, base_x, base_y, base_z)) continue;
@@ -1835,35 +1844,43 @@ static int passive_mob_breeding_item_for_type(int type, int item_id) {
     return item_id == ITEM_WHEAT;
 }
 
-static int passive_mob_same_breeding_species(int a, int b) {
-    if (a == b) return 1;
-    return (a == PASSIVE_MOB_COW && b == PASSIVE_MOB_MOOSHROOM) ||
-           (a == PASSIVE_MOB_MOOSHROOM && b == PASSIVE_MOB_COW);
+static int passive_mob_in_search_box(const PassiveMob *a, const PassiveMob *b, float range, float vertical) {
+    float limit = range + (a->width + b->width) * .5f;
+    return fabsf(a->x - b->x) < limit && fabsf(a->z - b->z) < limit &&
+           b->y < a->y + a->height + vertical && a->y < b->y + b->height + vertical;
+}
+
+static int passive_mob_can_mate(const PassiveMob *a, const PassiveMob *b) {
+    if (!a || !b || a == b || a->type != b->type || !a->active || !b->active ||
+        a->death_time || b->death_time || a->baby_age || b->baby_age ||
+        a->love_time <= 0 || b->love_time <= 0) return 0;
+    if (a->type == PASSIVE_MOB_WOLF && b->sitting) return 0;
+    if (a->type == PASSIVE_MOB_WOLF || a->type == PASSIVE_MOB_OCELOT)
+        return a->sheared && b->sheared;
+    return 1;
 }
 
 static int passive_mob_find_love_mate(PassiveMob *self, float radius) {
     if (!self || self->baby_age != 0 || self->love_time <= 0) return -1;
-    float best2 = radius * radius;
-    int best = -1;
     for (int i = 0; i < MAX_PASSIVE_MOBS; ++i) {
         PassiveMob *m = &g_passive_mobs[i];
-        if (m == self || !m->active || m->death_time > 0 || m->baby_age != 0 || m->love_time <= 0) continue;
-        if (!passive_mob_same_breeding_species(self->type, m->type)) continue;
-        if (self->type == PASSIVE_MOB_WOLF && (!self->sheared || !m->sheared)) continue;
-        if (self->type == PASSIVE_MOB_OCELOT && (!self->sheared || !m->sheared)) continue;
-        float dx = m->x - self->x, dz = m->z - self->z;
-        float d2 = dx * dx + dz * dz;
-        if (d2 < best2) { best2 = d2; best = i; }
+        if (passive_mob_can_mate(self, m) && passive_mob_in_search_box(self, m, radius, radius)) return i;
     }
-    return best;
+    return -1;
+}
+
+static void passive_mob_hearts(const PassiveMob *m, int count) {
+    for (int i = 0; i < count; ++i)
+        add_heart_particle(m->x + (2 * pex_rand_float01() - 1) * m->width,
+                           m->y + .5f + pex_rand_float01() * m->height,
+                           m->z + (2 * pex_rand_float01() - 1) * m->width);
 }
 
 static void passive_mob_spawn_baby_from_parents(PassiveMob *a, PassiveMob *b) {
-    if (!a || !b) return;
+    if (!passive_mob_can_mate(a, b)) return;
     PassiveMob *baby = passive_mob_alloc();
     if (!baby) return;
     int child_type = a->type;
-    if (a->type == PASSIVE_MOB_MOOSHROOM || b->type == PASSIVE_MOB_MOOSHROOM) child_type = PASSIVE_MOB_MOOSHROOM;
     passive_mob_init(baby, child_type, a->x, a->y, a->z);
     baby->baby_age = -24000;
     baby->love_time = 0;
@@ -1883,17 +1900,8 @@ static void passive_mob_spawn_baby_from_parents(PassiveMob *a, PassiveMob *b) {
     a->baby_age = 6000;
     b->baby_age = 6000;
     a->love_time = b->love_time = 0;
-    for (int i = 0; i < 7; ++i) add_splash_particle(a->x, a->y + 0.8f, a->z,
-                                                    (pex_rand_float01() - 0.5f) * 0.06f,
-                                                    pex_rand_float01() * 0.08f,
-                                                    (pex_rand_float01() - 0.5f) * 0.06f);
+    passive_mob_hearts(a, 7);
     g_save_dirty = 1;
-}
-
-static void passive_mob_try_finish_breeding(PassiveMob *m) {
-    if (!m || !passive_mob_is_breedable_type(m->type)) return;
-    int mate_idx = passive_mob_find_love_mate(m, 8.0f);
-    if (mate_idx >= 0) passive_mob_spawn_baby_from_parents(m, &g_passive_mobs[mate_idx]);
 }
 
 static int passive_mob_feed_for_love(PassiveMob *m, ItemStack *held) {
@@ -1905,7 +1913,7 @@ static int passive_mob_feed_for_love(PassiveMob *m, ItemStack *held) {
     m->love_time = 600;
     consume_held_stack_one(held, 0);
     restart_hand_swing();
-    passive_mob_try_finish_breeding(m);
+    passive_mob_hearts(m, 7);
     g_save_dirty = 1;
     return 1;
 }
@@ -2881,7 +2889,7 @@ static void passive_mob_tick_timers(PassiveMob *m) {
             --m->burn_time;
         }
     }
-    if (m->love_time > 0) --m->love_time;
+    if (m->love_time > 0 && --m->love_time % 10 == 0) passive_mob_hearts(m, 1);
     if (m->door_open_time > 0) --m->door_open_time;
     if (m->path_recalc_cooldown > 0) --m->path_recalc_cooldown;
     if (m->ai_repath_delay > 0) --m->ai_repath_delay;
@@ -6185,7 +6193,7 @@ static void passive_ai_init_runtime(PassiveMob *m) {
         case PASSIVE_MOB_CHICKEN:
         case PASSIVE_MOB_MOOSHROOM:
             passive_ai_add(m->goal_tasks, &m->goal_task_count, PEX_MOB_TASK_PANIC, 1, PEX_AI_MUTEX_MOVE, 1, 0.38f, 0.0f, 0, 0);
-            passive_ai_add(m->goal_tasks, &m->goal_task_count, PEX_MOB_TASK_MATE, 2, PEX_AI_MUTEX_MOVE, 1, sp, 8.0f, 0, 0);
+            passive_ai_add(m->goal_tasks, &m->goal_task_count, PEX_MOB_TASK_MATE, 2, PEX_AI_MUTEX_MOVE | PEX_AI_MUTEX_LOOK, 1, sp, 8.0f, 0, 0);
             passive_ai_add(m->goal_tasks, &m->goal_task_count, PEX_MOB_TASK_TEMPT, 3, PEX_AI_MUTEX_MOVE, 1, 0.25f, 10.0f, 0, 0);
             passive_ai_add(m->goal_tasks, &m->goal_task_count, PEX_MOB_TASK_FOLLOW_PARENT, 4, PEX_AI_MUTEX_MOVE, 1, m->type==PASSIVE_MOB_PIG ? .28f : .25f, 8.0f, 0, 0);
             passive_ai_add(m->goal_tasks, &m->goal_task_count, PEX_MOB_TASK_WANDER, 5, PEX_AI_MUTEX_MOVE, 1, sp, 0.0f, 0, 0);
@@ -6193,7 +6201,7 @@ static void passive_ai_init_runtime(PassiveMob *m) {
             break;
         case PASSIVE_MOB_SHEEP:
             passive_ai_add(m->goal_tasks, &m->goal_task_count, PEX_MOB_TASK_PANIC, 1, PEX_AI_MUTEX_MOVE, 1, 0.38f, 0.0f, 0, 0);
-            passive_ai_add(m->goal_tasks, &m->goal_task_count, PEX_MOB_TASK_MATE, 2, PEX_AI_MUTEX_MOVE, 1, sp, 8.0f, 0, 0);
+            passive_ai_add(m->goal_tasks, &m->goal_task_count, PEX_MOB_TASK_MATE, 2, PEX_AI_MUTEX_MOVE | PEX_AI_MUTEX_LOOK, 1, sp, 8.0f, 0, 0);
             passive_ai_add(m->goal_tasks, &m->goal_task_count, PEX_MOB_TASK_TEMPT, 3, PEX_AI_MUTEX_MOVE, 1, 0.25f, 10.0f, 0, 0);
             passive_ai_add(m->goal_tasks, &m->goal_task_count, PEX_MOB_TASK_FOLLOW_PARENT, 4, PEX_AI_MUTEX_MOVE, 1, 0.25f, 8.0f, 0, 0);
             passive_ai_add(m->goal_tasks, &m->goal_task_count, PEX_MOB_TASK_EAT_GRASS, 5, PEX_AI_MUTEX_MOVE | PEX_AI_MUTEX_LOOK | PEX_AI_MUTEX_JUMP, 1, 0.0f, 0.0f, 0, 0);
@@ -6232,7 +6240,7 @@ static void passive_ai_init_runtime(PassiveMob *m) {
             passive_ai_add(m->goal_tasks, &m->goal_task_count, PEX_MOB_TASK_LEAP_AT_TARGET, 3, PEX_AI_MUTEX_MOVE | PEX_AI_MUTEX_JUMP, 1, 0.4f, 0.0f, 0, 0);
             passive_ai_add(m->goal_tasks, &m->goal_task_count, PEX_MOB_TASK_ATTACK, 4, PEX_AI_MUTEX_MOVE | PEX_AI_MUTEX_LOOK, 1, sp, 16.0f, 0, 0);
             passive_ai_add(m->goal_tasks, &m->goal_task_count, PEX_MOB_TASK_FOLLOW_OWNER, 5, PEX_AI_MUTEX_MOVE, 1, sp, 12.0f, 2, 10);
-            passive_ai_add(m->goal_tasks, &m->goal_task_count, PEX_MOB_TASK_MATE, 6, PEX_AI_MUTEX_MOVE, 1, sp, 8.0f, 0, 0);
+            passive_ai_add(m->goal_tasks, &m->goal_task_count, PEX_MOB_TASK_MATE, 6, PEX_AI_MUTEX_MOVE | PEX_AI_MUTEX_LOOK, 1, sp, 8.0f, 0, 0);
             passive_ai_add(m->goal_tasks, &m->goal_task_count, PEX_MOB_TASK_WANDER, 7, PEX_AI_MUTEX_MOVE, 1, sp, 0.0f, 0, 0);
             passive_ai_add(m->goal_tasks, &m->goal_task_count, PEX_MOB_TASK_BEG, 8, PEX_AI_MUTEX_LOOK, 1, 0.0f, 8.0f, 0, 0);
             passive_ai_add_common_look(m, 9, 8.0f);
@@ -6251,7 +6259,7 @@ static void passive_ai_init_runtime(PassiveMob *m) {
             passive_ai_add(m->goal_tasks, &m->goal_task_count, PEX_MOB_TASK_OCELOT_SIT, 6, PEX_AI_MUTEX_MOVE | PEX_AI_MUTEX_JUMP, 1, 0.40f, 0.0f, 0, 0);
             passive_ai_add(m->goal_tasks, &m->goal_task_count, PEX_MOB_TASK_LEAP_AT_TARGET, 7, PEX_AI_MUTEX_MOVE | PEX_AI_MUTEX_JUMP, 1, 0.3f, 0.0f, 0, 0);
             passive_ai_add(m->goal_tasks, &m->goal_task_count, PEX_MOB_TASK_ATTACK, 8, PEX_AI_MUTEX_MOVE | PEX_AI_MUTEX_LOOK, 1, sp, 14.0f, 0, 0);
-            passive_ai_add(m->goal_tasks, &m->goal_task_count, PEX_MOB_TASK_MATE, 9, PEX_AI_MUTEX_MOVE, 1, 0.23f, 8.0f, 0, 0);
+            passive_ai_add(m->goal_tasks, &m->goal_task_count, PEX_MOB_TASK_MATE, 9, PEX_AI_MUTEX_MOVE | PEX_AI_MUTEX_LOOK, 1, 0.23f, 8.0f, 0, 0);
             passive_ai_add(m->goal_tasks, &m->goal_task_count, PEX_MOB_TASK_WANDER, 10, PEX_AI_MUTEX_MOVE, 1, 0.23f, 0.0f, 0, 0);
             passive_ai_add_common_look(m, 11, 10.0f);
             passive_ai_add(m->target_tasks, &m->target_task_count, PEX_MOB_TASK_TARGET_MOB, 1, 0, 1, 0.0f, 14.0f, PASSIVE_MOB_CHICKEN, 750);
@@ -6419,19 +6427,25 @@ static int passive_ai_find_target_mob(PassiveMob *m, int selector, float range, 
     return best;
 }
 
+static float passive_parent_distance2(const PassiveMob *m, const PassiveMob *t) {
+    float dx = t->x - m->x, dy = t->y - m->y, dz = t->z - m->z;
+    return dx * dx + dy * dy + dz * dz;
+}
+
 static int passive_ai_find_parent(PassiveMob *m, float range) {
     if (!m || m->baby_age >= 0) return -1;
     int best = -1;
-    float best2 = range * range;
+    float best2 = FLT_MAX;
     for (int i = 0; i < MAX_PASSIVE_MOBS; ++i) {
         PassiveMob *t = &g_passive_mobs[i];
-        if (t == m || !t->active || t->death_time > 0 || t->baby_age < 0) continue;
-        if (!passive_mob_same_breeding_species(m->type, t->type)) continue;
-        float dx = t->x - m->x, dz = t->z - m->z;
-        float d2 = dx * dx + dz * dz;
-        if (d2 < best2) { best2 = d2; best = t->entity_id; }
+        if (!t->active || t->death_time > 0 || t->baby_age < 0) continue;
+        /* FollowParent accepts subclasses, unlike the mating check. */
+        if (m->type != t->type && !(m->type == PASSIVE_MOB_COW && t->type == PASSIVE_MOB_MOOSHROOM)) continue;
+        if (!passive_mob_in_search_box(m, t, range, 4.f)) continue;
+        float d2 = passive_parent_distance2(m, t);
+        if (d2 <= best2) { best2 = d2; best = t->entity_id; }
     }
-    return best;
+    return best2 >= 9.f ? best : -1;
 }
 
 static int passive_ai_task_should(PassiveMob *m, PexMobAITaskEntry *e, int target_selector) {
@@ -6722,7 +6736,7 @@ static int passive_ai_task_continue(PassiveMob *m, PexMobAITaskEntry *e, int tar
             if (!passive_ai_target_valid(m, m->target_entity_id, e->range * 1.5f, 0)) return 0;
             return 1;
         case PEX_MOB_TASK_MATE:
-            return m->love_time > 0 && passive_ai_target_valid(m, e->target_entity_id, e->range, 0);
+            return e->timer < 60 && passive_mob_can_mate(m, passive_mob_by_entity_id(e->target_entity_id));
         case PEX_MOB_TASK_TEMPT: {
             if (g_selected_hotbar_slot < 0 || g_selected_hotbar_slot >= 36) return 0;
             ItemStack *held = &g_inventory[g_selected_hotbar_slot];
@@ -6744,8 +6758,12 @@ static int passive_ai_task_continue(PassiveMob *m, PexMobAITaskEntry *e, int tar
             }
             return 1;
         }
-        case PEX_MOB_TASK_FOLLOW_PARENT:
-            return m->baby_age < 0 && passive_ai_target_valid(m, e->target_entity_id, e->range, 0);
+        case PEX_MOB_TASK_FOLLOW_PARENT: {
+            PassiveMob *t = passive_mob_by_entity_id(e->target_entity_id);
+            if (!t || t->death_time) return 0;
+            float d2 = passive_parent_distance2(m, t);
+            return d2 >= 9.f && d2 <= 256.f;
+        }
         case PEX_MOB_TASK_BEG: {
             if (g_selected_hotbar_slot < 0 || g_selected_hotbar_slot >= 36) return 0;
             ItemStack *held=&g_inventory[g_selected_hotbar_slot];
@@ -6981,12 +6999,14 @@ static void passive_ai_task_update(PassiveMob *m, PexMobAITaskEntry *e, int targ
         case PEX_MOB_TASK_FOLLOW_PARENT: {
             PassiveMob *t = passive_mob_by_entity_id(e->target_entity_id);
             if (!t) break;
-            passive_navigation_set_goal(m, t->x, t->y, t->z, e->speed);
-            passive_look_helper_set_look(m, t->x, t->y + t->height * 0.8f, t->z, 10.0f, 30.0f);
-            if (e->id == PEX_MOB_TASK_MATE) {
-                float dx = t->x - m->x, dz = t->z - m->z;
-                if (dx * dx + dz * dz < 2.25f) passive_mob_spawn_baby_from_parents(m, t);
+            if (e->id == PEX_MOB_TASK_FOLLOW_PARENT) {
+                if (--e->timer > 0) break;
+                e->timer = 10;
+            } else {
+                passive_look_helper_set_look(m, t->x, t->y + t->height * 0.8f, t->z, 10.0f, 30.0f);
+                if (++e->timer == 60) passive_mob_spawn_baby_from_parents(m, t);
             }
+            passive_navigation_set_goal(m, t->x, t->y, t->z, e->speed);
             break;
         }
         case PEX_MOB_TASK_TEMPT:

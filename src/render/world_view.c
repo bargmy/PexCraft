@@ -3383,6 +3383,18 @@ static DigParticle *alloc_effect_particle(int kind, float x, float y, float z) {
     return p;
 }
 
+static void add_heart_particle(float x, float y, float z) {
+    DigParticle *p = alloc_effect_particle(PARTICLE_HEART, x, y, z);
+    if (!p) return;
+    p->tile = 80;
+    p->max_age = 16;
+    p->base_scale = p->scale = 1.5f * (1.f + frand01());
+    particle_initial_motion(p, 0, 0, 0);
+    p->mx *= .01f;
+    p->my = .1f + p->my * .01f;
+    p->mz *= .01f;
+}
+
 static void spawn_food_particles(int id, int count) {
     float yaw = g_player_yaw * (float)M_PI / 180.0f;
     float pitch = g_player_pitch * (float)M_PI / 180.0f;
@@ -3655,6 +3667,15 @@ static void update_dig_particles(void) {
             continue;
         }
 
+        if (p->kind == PARTICLE_HEART) {
+            int grounded = 0;
+            move_centered_body(NULL,&p->x,&p->y,&p->z,&p->mx,&p->my,&p->mz,.1f,.1f,&grounded);
+            float drag = .86f * (p->y == p->prev_y ? 1.1f : 1.f) * (grounded ? .7f : 1.f);
+            p->mx *= drag;
+            p->my *= .86f;
+            p->mz *= drag;
+            continue;
+        }
         if (p->kind == PARTICLE_SPLASH) {
             int grounded=0;
             p->my-=.04f;
@@ -3818,7 +3839,7 @@ static void draw_dig_particles(float partial) {
                 float grow = 1.0f - (1.0f - life) * (1.0f - life);
                 q = 0.1f * p->scale * grow;
                 light = particle_light_125(light, p, partial);
-            } else if (p->kind == PARTICLE_CRIT || p->kind == PARTICLE_RED_DUST || p->kind == PARTICLE_SMOKE) {
+            } else if (p->kind == PARTICLE_HEART || p->kind == PARTICLE_CRIT || p->kind == PARTICLE_RED_DUST || p->kind == PARTICLE_SMOKE) {
                 float grow = (((float)p->age + partial) / (float)(p->max_age > 0 ? p->max_age : 1)) * 32.0f;
                 if (grow < 0.0f) grow = 0.0f; if (grow > 1.0f) grow = 1.0f;
                 q = 0.1f * p->base_scale * grow;

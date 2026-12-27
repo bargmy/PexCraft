@@ -2709,7 +2709,7 @@ typedef struct MeleeBurst {
 
 static MeleeBurst g_melee_bursts[16];
 
-typedef enum ParticleKind { PARTICLE_DIG = 0, PARTICLE_BUBBLE = 1, PARTICLE_SPLASH = 2, PARTICLE_PORTAL = 3, PARTICLE_CRIT = 4, PARTICLE_SMOKE = 5, PARTICLE_FLAME = 6, PARTICLE_EXPLODE = 7, PARTICLE_FOOD = 8, PARTICLE_SPELL = 9, PARTICLE_RED_DUST = 10 } ParticleKind;
+typedef enum ParticleKind { PARTICLE_DIG = 0, PARTICLE_BUBBLE = 1, PARTICLE_SPLASH = 2, PARTICLE_PORTAL = 3, PARTICLE_CRIT = 4, PARTICLE_SMOKE = 5, PARTICLE_FLAME = 6, PARTICLE_EXPLODE = 7, PARTICLE_FOOD = 8, PARTICLE_SPELL = 9, PARTICLE_RED_DUST = 10, PARTICLE_HEART = 11 } ParticleKind;
 
 typedef struct DigParticle {
     int active;
@@ -3508,6 +3508,7 @@ static void passive_mobs_write_to_file(FILE *f, const PassiveMob *mobs);
 static void add_bubble_particle(float x, float y, float z, float mx, float my, float mz);
 static DigParticle *alloc_effect_particle(int kind, float x, float y, float z);
 static void add_portal_particle(float x, float y, float z, float mx, float my, float mz);
+static void add_heart_particle(float x, float y, float z);
 static void add_splash_particle(float x, float y, float z, float mx, float my, float mz);
 static void update_liquids(void);
 static void update_infinite_world_streaming(void);

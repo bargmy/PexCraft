@@ -1818,6 +1818,77 @@ static void test_snow_generation(void) {
     assert(snow > 0 && snow < 256);
 }
 
+static void test_breeding_and_spawn_lists(void) {
+    PexSpawnEntry entry;
+    for (int biome=BIOME_HELL; biome<=BIOME_SKY; ++biome) {
+        assert(!passive_biome_weighted_spawn_entry(PEX_CAT_CREATURE,biome,&entry));
+        assert(!passive_biome_weighted_spawn_entry(PEX_CAT_WATER,biome,&entry));
+        assert(passive_biome_weighted_spawn_entry(PEX_CAT_MONSTER,biome,&entry));
+    }
+    assert(!passive_biome_weighted_spawn_entry(PEX_CAT_WATER,BIOME_MUSHROOM_ISLAND,&entry));
+    assert(!passive_biome_weighted_spawn_entry(PEX_CAT_WATER,BIOME_MUSHROOM_ISLAND_SHORE,&entry));
+    /* The platform becomes eligible when another section raises the bound. */
+    assert(!flat_get_block(8,208,8) && !flat_get_block(9,240,8));
+    flat_set_block_raw(8,208,8,BLOCK_STONE);
+    assert(passive_spawn_height(8,8)==208);
+    flat_set_block_raw(9,240,8,BLOCK_STONE);
+    assert(passive_spawn_height(8,8)==240);
+    assert(passive_spawn_initial_material_ok_125(PEX_CAT_MONSTER,8,209,8));
+    assert(passive_mob_air_spawn_base_ok(8,209,8));
+    flat_set_block_raw(9,240,8,0);
+    flat_set_block_raw(8,208,8,0);
+
+    int particles=g_opts.sf_particles;
+    g_opts.sf_particles=0;
+    PassiveMob *m=g_passive_mobs;
+    for (int k=0;k<4;k++) {
+        memset(g_passive_mobs,0,sizeof(g_passive_mobs));
+        int a=k&1 ? PASSIVE_MOB_MOOSHROOM : PASSIVE_MOB_COW;
+        int b=k&2 ? PASSIVE_MOB_MOOSHROOM : PASSIVE_MOB_COW;
+        passive_mob_init(m,a,2,120,2);
+        passive_mob_init(m+1,b,8,120,2);
+        m->baby_age=-1;
+        assert(passive_ai_find_parent(m,8)==((a==b || a==PASSIVE_MOB_COW) ? m[1].entity_id : -1));
+        m->baby_age=0;
+        ItemStack food=make_stack(ITEM_WHEAT,2,0);
+        int start=g_next_dig_particle;
+        assert(passive_mob_feed_for_love(m,&food));
+        assert(passive_mob_feed_for_love(m+1,&food));
+        assert(g_next_dig_particle==start+14 && !m[2].active);
+        DigParticle *heart=&g_dig_particles[start%MAX_DIG_PARTICLES];
+        assert(heart->kind==PARTICLE_HEART && heart->tile==80 && heart->max_age==16);
+        assert(passive_mob_find_love_mate(m,8)==(a==b ? 1 : -1));
+        if (a==b) {
+            m[1].y+=12;
+            assert(passive_mob_find_love_mate(m,8)<0);
+            m[1].y-=12;
+            for (int i=0;i<20;i++) passive_mob_tick_ai(m,0);
+            assert(m->ai_task_mask & PEX_AI_MATE);
+            m[1].love_time=0;
+            passive_mob_tick_ai(m,0);
+            assert(!(m->ai_task_mask & PEX_AI_MATE));
+            m[1].love_time=600;
+            if (k==0) m[1].x=3;
+        }
+        for (int i=0;i<60;i++) {
+            assert(!m[2].active);
+            passive_mob_tick_ai(m,0);
+            passive_mob_tick_ai(m+1,0);
+        }
+        if (a!=b) {
+            assert(!m[2].active && !m->baby_age && !m[1].baby_age);
+            for (int i=0;i<10;i++) passive_mob_tick_timers(m);
+            assert(m->love_time==590 && g_next_dig_particle==start+15);
+        } else {
+            assert(m[2].active && m[2].type==a && m[2].baby_age==-24000 && !m[3].active);
+            assert(m->baby_age==6000 && m[1].baby_age==6000 && !m->love_time && !m[1].love_time);
+            assert(g_next_dig_particle==start+21);
+        }
+    }
+    memset(g_passive_mobs,0,sizeof(g_passive_mobs));
+    g_opts.sf_particles=particles;
+}
+
 static void test_revenge_and_ocelots(void) {
     PassiveMob *m=g_passive_mobs;
     int difficulty=g_opts.difficulty;
@@ -4762,6 +4833,7 @@ int main(int argc, char **argv) {
 
     test_local_targeting();
     test_entity_boxes();
+    test_breeding_and_spawn_lists();
     test_revenge_and_ocelots();
     test_entity_movement();
     test_boat_riding();
