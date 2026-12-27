@@ -1896,7 +1896,7 @@ static void finish_prepared_world_entry(int loaded_state) {
     /* Do not top up saved passive mobs on every load; natural spawning refills slowly under cap. */
 
     g_chat_input[0] = 0;
-    g_chat_count = 0;
+    chat_clear();
     reset_player_damage_visuals();
     g_last_autosave_tick = g_ingame_ticks;
     g_save_message_ticks = 0;
@@ -2096,7 +2096,7 @@ static void world_quit_clear_session_state(void) {
     g_loaded_world_dir[0] = 0;
     g_loaded_world_name[0] = 0;
     g_chat_input[0] = 0;
-    g_chat_count = 0;
+    chat_clear();
     g_save_dirty = 0;
     g_save_message_ticks = 0;
     g_player_dead = 0;

@@ -8,6 +8,12 @@ static void pex_ui_text_input_begin_gui_rect(int x, int y, int w, int h);
 static void pex_ui_text_input_begin_for_current_field(void);
 static void create_world_update_folder(void);
 static int handle_local_chat_command(const char *text);
+static void chat_submit(void);
+static void chat_replace(const char *text);
+static void chat_key(int vk,int ctrl,int shift);
+static void chat_click(int x,int y);
+static int hud_chat_format_token_len(const unsigned char *p);
+static int hud_chat_visible_width(const char *text);
 static void handle_char(WPARAM ch);
 static void handle_text_input_utf8(const char *text);
 static void pex_virtual_keyboard_prepare(ScreenId return_screen);
@@ -143,6 +149,9 @@ static void set_screen(ScreenId s) {
         pex_menu_music_start_once();
     }
     if (s == SCREEN_CHAT) {
+        memset(&chat_edit,0,sizeof(chat_edit));
+        chat_edit.history_pos=chat_sent;
+        chat_edit.anchor=chat_edit.caret=(int)strlen(g_chat_input);
         if (pex_virtual_keyboard_enabled()) {
             pex_virtual_keyboard_prepare(SCREEN_CHAT);
             g_screen = SCREEN_VIRTUAL_KEYBOARD;
@@ -308,6 +317,7 @@ static void pex_virtual_keyboard_append(char ch) {
     if (!dst || cap < 2) return;
     size_t len = strlen(dst);
     if (g_virtual_keyboard_return_screen == SCREEN_SET_NAME && len >= 16) return;
+    if (dst==g_chat_input) { chat_replace((char[]){ch,0}); rebuild_screen(); return; }
     if (len + 1 >= cap) return;
     dst[len] = ch;
     dst[len + 1] = 0;
@@ -320,7 +330,8 @@ static void pex_virtual_keyboard_backspace(void) {
     char *dst = pex_virtual_keyboard_target(&cap);
     if (!dst) return;
     size_t len = strlen(dst);
-    if (len > 0) dst[len - 1] = 0;
+    if (dst==g_chat_input) chat_key(VK_BACK,0,0);
+    else if (len > 0) dst[len - 1] = 0;
     if (g_virtual_keyboard_return_screen == SCREEN_CREATE_WORLD && !g_create_more_options) create_world_update_folder();
     rebuild_screen();
 }
@@ -328,15 +339,10 @@ static void pex_virtual_keyboard_backspace(void) {
 static void pex_virtual_keyboard_done(void) {
     ScreenId ret = g_virtual_keyboard_return_screen;
     pex_ui_text_input_end();
-    set_screen(ret);
     if (ret == SCREEN_CHAT) {
-        if (strlen(g_chat_input) > 0) {
-            if (g_mp_connected) pex_net_send_chat(g_chat_input);
-            else if (!handle_local_chat_command(g_chat_input)) { char line[180]; snprintf(line, sizeof(line), "<Player> %s", g_chat_input); hud_add_chat(line); }
-        }
-        g_chat_input[0] = 0;
-        if (g_screen == SCREEN_CHAT) set_screen(SCREEN_INGAME);
-    }
+        g_screen=SCREEN_CHAT;
+        chat_submit();
+    } else set_screen(ret);
 }
 
 static void pex_virtual_keyboard_cancel(void) {
@@ -1906,6 +1912,14 @@ static int pex_title_build_info_click(int mx, int my) {
 }
 
 static void mouse_down(int mx, int my) {
+    if (g_screen==SCREEN_CHAT) {
+        if (g_sleep_ticks) g_sleep_consumed_attack=1;
+        Button leave=leave_bed_button();
+        if (g_sleep_ticks && !chat_edit.link[0] && button_hover(&leave,mx,my)) {
+            bed_wake(0);
+        } else chat_click(mx,my);
+        return;
+    }
     /* The sleep overlay shares SCREEN_INGAME. A press here belongs to
        the overlay even if it wakes the player before the next mining tick. */
     g_sleep_consumed_attack = g_screen == SCREEN_INGAME && g_sleep_ticks;
@@ -2327,7 +2341,7 @@ static int local_command_player(const char *name) {
 
 static int local_player_commands(int argc, char **argv, const char *text) {
     const char *cmd = argv[0];
-    char msg[256];
+    char msg[CHAT_INPUT_CAP+80];
     if (pex_chat_word_equals_ci(cmd,"help") || !strcmp(cmd,"?")) {
         hud_add_chat("/give [player] id [count] [damage]   /xp [player] points");
         hud_add_chat("/gamemode [player] 0|1   /time set|add ticks   /toggledownfall");
@@ -2409,7 +2423,7 @@ static int handle_local_chat_command(const char *text) {
     /* In multiplayer, slash commands belong to the server. Do not run any
        local cheat/debug command client-side. */
     if (g_mp_connected || pex_net_is_connecting()) return 0;
-    char cmd[256];
+    char cmd[CHAT_INPUT_CAP];
     snprintf(cmd, sizeof(cmd), "%s", text + 1);
     char *argv[8] = {0};
     int argc = 0;
@@ -2529,25 +2543,7 @@ static void handle_keydown(WPARAM vk) {
     if (g_screen == SCREEN_CONTROLS && g_waiting_key >= 0) { key_to_control((int)vk); return; }
 
     if (g_screen == SCREEN_CHAT) {
-        if (vk == VK_ESCAPE) { g_chat_input[0] = 0; set_screen(SCREEN_INGAME); return; }
-        if (vk == VK_RETURN) {
-            if (strlen(g_chat_input) > 0) {
-                if (g_mp_connected) {
-                    pex_net_send_chat(g_chat_input);
-                } else if (!handle_local_chat_command(g_chat_input)) {
-                    char line[180];
-                    snprintf(line, sizeof(line), "<Player> %s", g_chat_input);
-                    hud_add_chat(line);
-                }
-            }
-            g_chat_input[0] = 0;
-            if (g_screen == SCREEN_CHAT) set_screen(SCREEN_INGAME);
-            return;
-        }
-        if (vk == VK_BACK) {
-            pex_utf8_backspace(g_chat_input);
-            return;
-        }
+        chat_key((int)vk,key_down_vk(VK_CONTROL),key_down_vk(VK_SHIFT));
         return;
     }
 
@@ -2708,19 +2704,23 @@ static void handle_keydown(WPARAM vk) {
 static const unsigned char *pex_utf8_next_ptr(const unsigned char *p) {
     if (!p || !*p) return p;
     if (*p < 0x80u) return p + 1;
-    if ((*p & 0xE0u) == 0xC0u && p[1]) return p + 2;
-    if ((*p & 0xF0u) == 0xE0u && p[1] && p[2]) return p + 3;
-    if ((*p & 0xF8u) == 0xF0u && p[1] && p[2] && p[3]) return p + 4;
-    return p + 1;
+    /* Reject overlong sequences, surrogates and out-of-range scalars.
+       Consume one invalid byte so a following ASCII key is preserved. */
+    if (*p < 0xc2 || *p > 0xf4 || (p[1]&0xc0)!=0x80) return p+1;
+    if (*p < 0xe0) return p+2;
+    if ((*p==0xe0 && p[1]<0xa0) || (*p==0xed && p[1]>=0xa0) ||
+        (p[2]&0xc0)!=0x80) return p+1;
+    if (*p < 0xf0) return p+3;
+    if ((*p==0xf0 && p[1]<0x90) || (*p==0xf4 && p[1]>=0x90) ||
+        (p[3]&0xc0)!=0x80) return p+1;
+    return p+4;
 }
 
 static unsigned int pex_utf8_peek_cp(const unsigned char *p) {
     if (!p || !*p) return 0;
     if (*p < 0x80u) return *p;
-    if ((*p & 0xE0u) == 0xC0u && p[1]) return ((*p & 0x1Fu) << 6) | (p[1] & 0x3Fu);
-    if ((*p & 0xF0u) == 0xE0u && p[1] && p[2]) return ((*p & 0x0Fu) << 12) | ((p[1] & 0x3Fu) << 6) | (p[2] & 0x3Fu);
-    if ((*p & 0xF8u) == 0xF0u && p[1] && p[2] && p[3]) return ((*p & 0x07u) << 18) | ((p[1] & 0x3Fu) << 12) | ((p[2] & 0x3Fu) << 6) | (p[3] & 0x3Fu);
-    return 0xFFFDu;
+    if (pex_utf8_next_ptr(p)==p+1) return 0xFFFDu;
+    return font_utf8_next(&p);
 }
 
 static int pex_utf8_cp_printable_for_chat(unsigned int cp) {
@@ -2738,9 +2738,10 @@ static void pex_utf8_backspace(char *s) {
     s[len] = 0;
 }
 
+#include "chat.c"
+
 static void pex_chat_append_utf8_text(const char *text) {
     const unsigned char *p;
-    size_t len;
     if (!text || !*text) return;
     p = (const unsigned char *)text;
     if (g_suppress_next_chat_char) {
@@ -2751,19 +2752,7 @@ static void pex_chat_append_utf8_text(const char *text) {
             p = pex_utf8_next_ptr(p);
         g_suppress_next_chat_char = 0;
     }
-    len = strlen(g_chat_input);
-    while (*p && len + 1 < sizeof(g_chat_input)) {
-        const unsigned char *q = pex_utf8_next_ptr(p);
-        unsigned int cp = pex_utf8_peek_cp(p);
-        size_t bytes = (size_t)(q - p);
-        if (bytes == 0) break;
-        if (pex_utf8_cp_printable_for_chat(cp) && len + bytes < sizeof(g_chat_input)) {
-            memcpy(g_chat_input + len, p, bytes);
-            len += bytes;
-            g_chat_input[len] = 0;
-        }
-        p = q;
-    }
+    if (*p) chat_replace((const char *)p);
 }
 
 static void handle_text_input_utf8(const char *text) {
@@ -2776,7 +2765,7 @@ static void handle_text_input_utf8(const char *text) {
         if (text[1]) pex_chat_append_utf8_text(text + 1);
         return;
     }
-    if (g_screen == SCREEN_CHAT) {
+    if (g_screen == SCREEN_CHAT || (g_screen==SCREEN_VIRTUAL_KEYBOARD && g_virtual_keyboard_return_screen==SCREEN_CHAT)) {
         pex_chat_append_utf8_text(text);
         return;
     }
@@ -2820,12 +2809,7 @@ static void handle_char(WPARAM ch) {
             if (suppress) return;
         }
         if (ch == 13 || ch == 8 || ch == 27) return;
-        const char *allowed = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_'abcdefghijklmnopqrstuvwxyz{|}~";
-        if (strchr(allowed, (char)ch) && strlen(g_chat_input) < 100) {
-            size_t len = strlen(g_chat_input);
-            g_chat_input[len] = (char)ch;
-            g_chat_input[len + 1] = 0;
-        }
+        if (ch>=32 && ch<127) chat_replace((char[]){(char)ch,0});
         return;
     }
     if (g_screen == SCREEN_SET_NAME) {

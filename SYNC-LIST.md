@@ -134,6 +134,14 @@ Start with spawn and structure population. They affect how easily a player can r
 
 **Intentional PexCraft differences** include the debug world, sprint binding, extra Creative stacks, Cruelty achievement and independent boat camera yaw. Track these separately from missing behavior. Browser ports, multiplayer protocols and save-format compatibility are outside this single-player comparison.
 
+## Fancraft chat comparison
+
+The supplied Fancraft client leaves slash syntax to the server. PexCraft retains [local commands and offline chat](docs/commands.md). This comparison is separate from the single-player match counts.
+
+- Ran Fancraft’s compiled `ChatAllowedCharacters` and `ChatClickData` pattern with Java URI parsing. The [gameplay tests](tests/gameplay.c) match the filtered mixed-language sample and nine accepted or rejected address cases.
+- Checked the editor, history, completion, scroll increments and bed controls against `GuiTextField`, `GuiChat`, `GuiIngame` and `GuiSleepMP` source. The tests also decode a queued Java protocol 47 command containing repeated spaces and multibyte characters. This verifies client forwarding only.
+- PexCraft keeps Unicode scalar boundaries intact, joins wrapped links and rejects malformed UTF-8. Controller and clipboard support depend on the platform. Live server execution and visual parity remain unverified.
+
 ## How to maintain this list
 
 - Mark a row as matched only when the Java reference and PexCraft agree on a named output. Record the input range, any exclusions and a test or comparison report.

@@ -4,8 +4,12 @@ static void hud_push_chat_line(const char *text) {
     if (!text || !text[0]) return;
     memmove(&g_chat_lines[1], &g_chat_lines[0], sizeof(ChatLine) * (MAX_CHAT_LINES - 1));
     snprintf(g_chat_lines[0].text, sizeof(g_chat_lines[0].text), "%s", text);
-    g_chat_lines[0].age = 0;
+    g_chat_lines[0].age = g_chat_lines[0].continues = 0;
     if (g_chat_count < MAX_CHAT_LINES) g_chat_count++;
+    if (g_screen == SCREEN_CHAT && chat_edit.scroll) {
+        chat_scroll(1);
+        chat_edit.unread = 1;
+    }
 }
 
 static int hud_chat_format_token_len(const unsigned char *p) {
@@ -98,7 +102,7 @@ static void hud_add_chat(const char *msg) {
     pex_logf("chat: %s", msg);
 
     int max_width = g_gui_w - 8;
-    if (max_width > 318) max_width = 318;
+    if (max_width > 320) max_width = 320;
     if (max_width < 80) max_width = 80;
 
     char line[512];
@@ -181,6 +185,7 @@ static void hud_add_chat(const char *msg) {
             if (bytes <= 0 || used + (size_t)bytes > word_len) bytes = 1;
             if (line_len + (size_t)bytes >= sizeof(line)) {
                 hud_chat_emit_wrapped_line(line, &line_len);
+                g_chat_lines[0].continues = 1;
                 hud_chat_begin_wrapped_line(line, sizeof(line), &line_len, &format_state);
             }
             memcpy(line + line_len, word + used, (size_t)bytes);
@@ -190,6 +195,7 @@ static void hud_add_chat(const char *msg) {
                 line_len -= (size_t)bytes;
                 line[line_len] = 0;
                 hud_chat_emit_wrapped_line(line, &line_len);
+                g_chat_lines[0].continues = 1;
                 hud_chat_begin_wrapped_line(line, sizeof(line), &line_len, &format_state);
                 memcpy(line + line_len, word + used, (size_t)bytes);
                 line_len += (size_t)bytes;

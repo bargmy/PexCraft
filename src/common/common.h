@@ -41,6 +41,11 @@
 #include <signal.h>
 #include <stddef.h>
 
+#ifndef VK_HOME
+#define VK_HOME 0x24
+#define VK_END 0x23
+#define VK_DELETE 0x2e
+#endif
 #ifndef VK_PRIOR
 #define VK_PRIOR 0x21
 #endif
@@ -3104,12 +3109,27 @@ static int g_debug_task_info_shown = 0;
 static int g_mouse_grabbed = 0;
 static int g_cursor_hidden = 0;
 static int g_recentering_mouse = 0;
-static char g_chat_input[128] = "";
+/* 100 UTF-16 units can require 300 bytes on the wire. */
+#define CHAT_INPUT_CAP 301
+static char g_chat_input[CHAT_INPUT_CAP];
+static struct {
+    int caret, anchor, view, history_pos, scroll, unread, cycle, start, link_prefix;
+    char draft[CHAT_INPUT_CAP], prefix[CHAT_INPUT_CAP], link[528];
+} chat_edit;
+static char (*chat_history)[CHAT_INPUT_CAP];
+static int chat_sent, chat_capacity;
 static int g_suppress_next_chat_char = 0;
-#define MAX_CHAT_LINES 50
-typedef struct ChatLine { char text[256]; int age; } ChatLine;
+#define MAX_CHAT_LINES 100
+typedef struct ChatLine { char text[512]; int age, continues; } ChatLine;
 static ChatLine g_chat_lines[MAX_CHAT_LINES];
 static int g_chat_count = 0;
+static void chat_clear(void) {
+    g_chat_count = chat_sent = chat_capacity = 0;
+    free(chat_history);
+    chat_history = NULL;
+    memset(&chat_edit, 0, sizeof(chat_edit));
+    g_chat_input[0] = 0;
+}
 /* Java 1.2.5 GuiIngame recordPlaying state.  Set by record playback, drawn
    above the hotbar for 60 ticks; not a chat line. */
 static char g_record_playing_text[128] = "";
@@ -3189,6 +3209,7 @@ static int vk_to_lwjgl(int vk);
 static void init_font_widths(void);
 static void save_options(void);
 static void set_screen(ScreenId s);
+static int pex_virtual_keyboard_enabled(void);
 static int load_custom_skin_path(const char *path, int persist);
 static int choose_and_import_skin(void);
 static const char *tr(const char *en);

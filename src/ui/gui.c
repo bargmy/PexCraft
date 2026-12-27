@@ -801,6 +801,7 @@ static void draw_ingame_screen(void) {
     if (sleeping) {
         unsigned alpha = (unsigned)(sleeping * 220 / 100);
         draw_rect(0,0,g_gui_w,g_gui_h,(alpha << 24) | 0x101020);
+        if (g_screen==SCREEN_CHAT) draw_chat_lines(1);
         Button leave = leave_bed_button();
         draw_button(&leave);
         return;
@@ -1465,10 +1466,49 @@ static void draw_death_screen(void) {
 
 static void draw_chat_screen(void) {
     draw_ingame_screen();
-    char field[160];
-    snprintf(field, sizeof(field), "%s%s", g_chat_input, (g_ingame_ticks / 6 % 2 == 0) ? "_" : "");
-    draw_rect(2, g_gui_h - 14, g_gui_w - 2, g_gui_h - 2, (int)0x80000000u);
-    draw_text_chat_plain(field, 4, g_gui_h - 12, 14737632);
+    int end=chat_view_end(), start=chat_edit.view, y=g_gui_h-12;
+    char field[CHAT_INPUT_CAP];
+    memcpy(field,g_chat_input+start,end-start);
+    field[end-start]=0;
+    draw_rect(2,y-2,g_gui_w-2,y+10,(int)0x80000000u);
+    int caret=4+chat_width(start,chat_edit.caret);
+    int anchor=4+chat_width(start,chat_edit.anchor>end?end:chat_edit.anchor);
+    if (anchor!=caret) draw_rect(anchor<caret?anchor:caret,y-1,anchor<caret?caret:anchor,y+9,0x99004bd6u);
+    draw_text_chat_plain(field,4,y,14737632);
+    if (g_ingame_ticks/6%2==0) {
+        if (g_chat_input[chat_edit.caret] || chat_units(g_chat_input)>=100)
+            draw_rect(caret,y-1,caret+1,y+9,0xffd0d0d0u);
+        else draw_text_chat_plain("_",caret,y,14737632);
+    }
+    if (chat_edit.link[0]) {
+        draw_rect(0,0,g_gui_w,g_gui_h,0xc0000000u);
+        draw_centered_text(tr_key_default("chat.link.confirm","Open this link in your browser?"),
+                           g_gui_w/2,g_gui_h/2-68,0xffffff);
+        draw_centered_text(tr_key_default("chat.link.warning","Only open links you trust."),
+                           g_gui_w/2,g_gui_h/2+5,0xffcccc);
+        const unsigned char *p=(const unsigned char *)chat_edit.link;
+        for (int row=0; row<5 && *p; ++row) {
+            char line[sizeof(chat_edit.link)]="";
+            size_t n=0;
+            while (*p) {
+                const unsigned char *next=pex_utf8_next_ptr(p);
+                memcpy(line+n,p,next-p);
+                line[n+(next-p)]=0;
+                if (text_width_chat_plain(line)>g_gui_w-10-(row==4?18:0)) {
+                    line[n]=0;
+                    if (row==4 && n+4<=sizeof(line)) strcat(line,"...");
+                    break;
+                }
+                n+=next-p;
+                p=next;
+            }
+            draw_text_chat_plain(line,5,g_gui_h/2-50+row*10,0xffffff);
+        }
+        for (int i=0;i<3;i++) {
+            Button button=chat_link_button(i);
+            draw_button(&button);
+        }
+    }
 }
 
 

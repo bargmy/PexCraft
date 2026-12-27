@@ -1690,7 +1690,7 @@ static void pex_net_finish_world_download(void) {
     g_mp_world_ready = 1;
     g_mp_connect_progress = 100;
     if (g_screen != SCREEN_INGAME) {
-        g_chat_count = 0;
+        chat_clear();
         if (g_mp_join_backend == PEX_MP_JOIN_BACKEND_JAVA_PROTOCOL_47JE) hud_add_chat("Connected to Java 1.8.8 server.");
         else if (g_mp_join_backend != PEX_MP_JOIN_BACKEND_BEDROCK_PROTOCOL_81) hud_add_chat("Connected to PEXCraft server.");
         set_screen(SCREEN_INGAME);
@@ -4056,7 +4056,11 @@ static void pex_net_send_chat(const char *text) {
     PexNetChat chat;
     memset(&chat, 0, sizeof(chat));
     chat.player_id = g_mp_player_id;
-    snprintf(chat.text, sizeof(chat.text), "%s", text);
+    if (strlen(text)>=sizeof(chat.text)) {
+        hud_add_chat("Message too long for this server.");
+        return;
+    }
+    strcpy(chat.text,text);
     pex_net_send_packet(PEX_C2S_CHAT, &chat, sizeof(chat));
 }
 

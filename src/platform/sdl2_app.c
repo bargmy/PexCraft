@@ -109,6 +109,11 @@ static int sdl2_vk_from_key(SDL_Keysym keysym) {
         case SDLK_RETURN: return VK_RETURN;
         case SDLK_BACKSPACE: return VK_BACK;
         case SDLK_TAB: return VK_TAB;
+        case SDLK_HOME: return VK_HOME;
+        case SDLK_END: return VK_END;
+        case SDLK_DELETE: return VK_DELETE;
+        case SDLK_PAGEUP: return VK_PRIOR;
+        case SDLK_PAGEDOWN: return VK_NEXT;
         case SDLK_SLASH: case SDLK_KP_DIVIDE: return '/';
         case SDLK_LEFT: return VK_LEFT;
         case SDLK_RIGHT: return VK_RIGHT;
@@ -199,7 +204,8 @@ static void sdl2_handle_event(SDL_Event *e) {
             break;
         case SDL_MOUSEWHEEL:
             pex_input_focus_set(PEX_INPUT_FOCUS_MOUSE);
-            if (g_screen == SCREEN_CREATIVE) {
+            if (g_screen == SCREEN_CHAT) chat_wheel(e->wheel.y);
+            else if (g_screen == SCREEN_CREATIVE) {
                 if (e->wheel.y > 0) creative_scroll_by(-1);
                 else if (e->wheel.y < 0) creative_scroll_by(1);
             } else if (g_screen == SCREEN_LANGUAGE) {

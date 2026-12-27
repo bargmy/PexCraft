@@ -11203,6 +11203,10 @@ static int bed_exit(BedPosition bed, float *px, float *py, float *pz) {
 
 static void bed_wake(int rested) {
     g_sleep_ticks = 0;
+    if (g_screen==SCREEN_CHAT) {
+        g_chat_input[0]=0;
+        set_screen(SCREEN_INGAME);
+    }
     if (!rested || !bed_is_intact(g_sleep_bed)) return;
     g_home_bed = g_sleep_bed;
     g_world_time += 24000 - g_world_time % 24000;
@@ -11244,6 +11248,11 @@ static void use_local_bed(int x, int y, int z) {
     g_sleep_bed = bed;
     if (g_ridden_boat) toggle_boat_rider(g_ridden_boat);
     g_sleep_ticks = 1;
+    if (!pex_virtual_keyboard_enabled()) {
+        g_chat_input[0]=0;
+        g_suppress_next_chat_char=0;
+        set_screen(SCREEN_CHAT);
+    }
     g_right_use_button_down = 0;
     g_player_motion_x = g_player_motion_y = g_player_motion_z = 0;
     g_player_fall_distance = 0;

@@ -614,7 +614,8 @@ static void draw_text_mcpe_colored(const char *text, int x, int y, int argb) {
 
 static void draw_chat_lines(int force_visible) {
     glEnable(GL_BLEND);
-    for (int i = 0; i < g_chat_count && i < (force_visible ? 20 : 10); i++) {
+    int offset=force_visible ? chat_edit.scroll : 0;
+    for (int i = 0; i+offset < g_chat_count && i < (force_visible ? 20 : 10); i++) {
         int alpha = 255;
         if (!force_visible) {
             double fade = (double)g_chat_lines[i].age / 200.0;
@@ -627,8 +628,15 @@ static void draw_chat_lines(int force_visible) {
         }
         if (alpha <= 0) continue;
         int y = g_gui_h - 48 - pex_xinput_hud_bottom_offset() - i * 9;
-        draw_rect(2, y - 1, 322, y + 8, (alpha / 2) << 24);
-        draw_text_mcpe_colored(g_chat_lines[i].text, 2, y, (alpha << 24) | 0xFFFFFF);
+        draw_rect(3, y - 1, 327, y + 8, (alpha / 2) << 24);
+        draw_text_mcpe_colored(g_chat_lines[i+offset].text, 3, y, (alpha << 24) | 0xFFFFFF);
+    }
+    if (force_visible && g_chat_count>20) {
+        int bottom=g_gui_h-40-pex_xinput_hud_bottom_offset()-offset*180/g_chat_count;
+        int top=bottom-3600/g_chat_count;
+        unsigned alpha=offset ? 0xaa000000u : 0x60000000u;
+        draw_rect(0,top,2,bottom,alpha | (chat_edit.unread ? 0xcc3333 : 0x3333aa));
+        draw_rect(2,top,3,bottom,alpha | 0xcccccc);
     }
 }
 

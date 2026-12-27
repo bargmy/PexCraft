@@ -204,7 +204,7 @@ static void pex_net_poll(void) {
         g_mp_world_ready = 1;
         g_mp_connect_progress = 100;
         pex_net_set_status("Done!");
-        g_chat_count = 0;
+        chat_clear();
         hud_add_chat("Connected to Java 1.8.8 server.");
         set_screen(SCREEN_INGAME);
     }

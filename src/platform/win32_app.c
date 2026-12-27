@@ -225,7 +225,8 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpara
         case WM_MOUSEWHEEL:
             {
                 int delta = GET_WHEEL_DELTA_WPARAM(wparam);
-                if (g_screen == SCREEN_CREATIVE) {
+                if (g_screen == SCREEN_CHAT) chat_wheel(delta);
+                else if (g_screen == SCREEN_CREATIVE) {
                     if (delta > 0) creative_scroll_by(-1);
                     else if (delta < 0) creative_scroll_by(1);
                 } else if (g_screen == SCREEN_LANGUAGE) {
