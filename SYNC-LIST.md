@@ -45,7 +45,7 @@ The two Overworld samples use new Default worlds with seeds `123456` and `42`. E
 | [x] Sugar cane | Age 15 after 15 eligible ticks, growth on tick 16, delayed break after water removal and a direct neighbor update | Isolated plant test with sand physics disabled |
 | [x] Cactus | Same age progression, new tip breaks beside a cobweb on tick 16 | Same isolated test |
 
-**Whole-world comparison remains open.** After population, 817 of 5,308,416 block IDs differed across the two Overworld samples. A separate 625-chunk region around the twin villages had 582,769 differing IDs out of 20,480,000. The individual matches above do not establish identical spawn, mineshafts, interiors, fluid flow or decoration.
+**Whole-world comparison remains open.** The following counts are the pre-version-2 baseline. After population, 817 of 5,308,416 block IDs differed across the two Overworld samples. A separate 625-chunk region around the twin villages had 582,769 differing IDs out of 20,480,000. The individual matches above do not establish identical spawn, mineshafts, interiors, fluid flow or decoration.
 
 Evidence — [generation tests](tests/gameplay.c) (`test_mines_and_spawn`, `test_seed_regions`, `test_twin_villages`, `test_generation_reference`), [Java plant, loot and structure probes](docs/java-1.2.5-review.md).
 
@@ -91,10 +91,10 @@ Evidence — [lighting and face comparisons](docs/gameplay-repair-plan.md), [lig
 
 ### Confirmed differences and missing behavior
 
-| Open item | What differs today | What to compare after the fix |
+| Open item | Observed difference | What to compare after the fix |
 | --- | --- | --- |
 | [ ] Mineshafts | Older worlds retain fixed corridors. New worlds use branching layouts with approximate interior placement | Piece order, bounds, height, rails, supports, webs, chests and cave spider spawners for the same seeds |
-| [ ] Populated Overworld | Seeds 123456 and 42 have 215 and 602 differing block IDs respectively, plus 197 and 332 metadata-only differences | Compare IDs and metadata after each population stage, including writes across chunk edges |
+| [ ] Populated Overworld | Seeds 123456 and 42 had 215 and 602 differing block IDs respectively, plus 197 and 332 metadata-only differences | Compare IDs and metadata after each population stage, including writes across chunk edges |
 | [ ] Twin-village region | The wells and doors match, but only 41,021 of 42,240 mapped surface columns match in both top ID and height | Repeat seed 1523398331 at X −708…−445 and Z 146…305. Check underground differences separately |
 | [ ] Water and lava generation | The sampled worlds differ in flowing and stationary fluids, flow levels and some lava contacts | Compare spring placement, downward and sideways spread, hardening and update order |
 | [ ] Natural vegetation | The samples contain differences in tree blocks and leaf metadata despite matching isolated growth plots | Trace decoration order, neighboring trees and leaf flags |
@@ -134,9 +134,44 @@ Start with spawn and structure population. They affect how easily a player can r
 
 **Intentional PexCraft differences** include the debug world, sprint binding, extra Creative stacks, Cruelty achievement and independent boat camera yaw. Track these separately from missing behavior. Browser ports, multiplayer protocols and save-format compatibility are outside this single-player comparison.
 
+## Fancraft source audit · 27 December 2026
+
+Compared the supplied Fancraft client with PexCraft `b372db9`. The inventory covered 1,060 Java files under Fancraft’s `src` and 212 tracked PexCraft source, test and build files. The audit combined tree-wide searches, targeted code review and isolated Java and Linux C probes. Only the cases below were measured. No personal worlds were used.
+
+### Direct comparisons
+
+| Check | Result | Scope |
+| --- | --- | --- |
+| Mob registry | 25 of 25 IDs agree | Fancraft `EntityList` living mob IDs 50–63, 90–99 and 120 against [PexCraft mob definitions](src/game/mobs.c). This excludes nonliving entities and spawn egg availability. |
+| Mob dimensions and health | 23 of 23 agree | Constructor width and height rounded to three decimals and integer maximum health against base definitions. Excludes variable-size slimes and magma cubes. |
+| Enchantment IDs | All 21 agree | Scanned IDs 0–255 in `Enchantment.enchantmentsList` and [valid_enchantment_id](src/common/common.h). Effects and availability differ. |
+| Biome spawn lists | 61 of 69 ordered lists agree | Compared entity ID, weight and group limits before random selection for 23 biomes × 3 categories. Fancraft has empty land-animal and water lists in Hell and Sky, plus empty water lists in both mushroom biomes. PexCraft includes default entries in those six lists. Jungle and Jungle Hills place ocelots first instead of last. Actual spawn success also depends on terrain and later checks. |
+| Map palette | 29 of 124 indices agree | Compared `Block.blocksList[id].blockMaterial.materialMapColor.colorIndex` with [pex_map_top_block_color_index](src/game/inventory.c) for IDs 1–124. Stone is 11 versus 6, glass 0 versus 6 and gold ore 11 versus 30, Fancraft first. These are lookup differences, not counts of incorrect rendered pixels. |
+| Breeding | Both mixed orders differ | In love mode, Fancraft `EntityAnimal.func_48135_b` rejected cow × mooshroom in both directions and accepted two cows. Feeding two PexCraft adults wheat six blocks apart produced a mooshroom immediately in both mixed orders. Both same-species controls produced their own species. All four calves started at −24,000 ticks and both parents at 6,000. |
+
+### Recommended order of work
+
+| Priority | Confirmed difference | Verification target |
+| --- | --- | --- |
+| 1 | [Animal breeding](src/game/mobs.c) permits mixed pairs and can create a calf during feeding. Fancraft `EntityAIMate` waits for 60 task updates and emits hearts. | Test both mixed orders, same-species controls, interrupted courtship and parent following. The species helper also serves follow-parent AI. |
+| 1 | [Enchanting](src/game/inventory.c) has item data and effects but no local table screen or offer transaction. [Player damage](src/game/ingame_logic.c) omits the protection-enchantment step. Rare enchanted mob equipment uses a restricted roll. | Compare `ContainerEnchantment`, `EnchantmentHelper` and `EntityPlayer` for shelves, three offers, XP, weighted choices, armor damage reduction and reload. |
+| 1 | [Maps](src/game/inventory.c) count colors before choosing the dominant block, take the first non-air block and sum water depths. Fancraft `ItemMap` skips transparent map materials, chooses by block ID and averages depth. | Correct the 95 palette differences, then compare mixed columns, glass roofs, water shading and [held map markers](src/ui/gui.c). |
+| 1 | [Natural spawning](src/game/mobs.c) has the eight list differences above and caps initial Y sampling at 128. `SpawnerAnimals` raises the bound for tall occupied chunks. | Repeat all 69 lists and check eligible platforms above Y 128. |
+| 2 | [Nether generation](src/worldgen/level.c) calls `nether_place_bridge_debug`, a fixed crossing at Y 64, and lacks the `MapGenCavesHell` pass. The local spawn selector lacks the fortress-specific list. | Compare cave masks, branching pieces, wart rooms, blaze spawners and `MapGenNetherBridge` weights 10/10/3 for blazes, pig zombies and magma cubes. Preserve legacy terrain. |
+| 2 | [End spikes](src/worldgen/level.c) discard centers outside the current chunk and clip pillar edges. `BiomeEndDecorator` and `WorldGenSpikes` operate across boundaries. | Compare neighboring chunks in both generation orders, including bedrock caps and crystal positions. |
+| 2 | [Weather](src/game/fire.c) already schedules and saves rain and thunder. Fancraft `World` also triggers lightning, freezing and snow buildup. Rain ambience is missing from [local rendering](src/render/world_view.c). | Check exposed and roofed columns, light and temperature, pig conversion, charged creepers, fire, rain audio and reload. |
+| 2 | [End exit](src/game/dimension_logic.c) returns directly to the Overworld. Fancraft `EntityPlayerSP` opens `GuiWinGame`. | Check achievement timing, credits, Escape and safe return. |
+| 3 | [World creation](src/ui/screen_state_input.c) offers Survival and Creative. The menu reads Hardcore labels but [the writer](src/save/nbt_gzip_save.c) sets Hardcore to zero. | Compare creation, difficulty lock, persistence and death choices only in disposable worlds. |
+| 3 | [Desktop input](src/platform/sdl2_app.c) lacks middle-click pick block, F1 HUD toggle, F2 screenshot, F8 smooth camera and F3+A/F/S/T actions. Fancraft also binds attack, use, player list, pick block and zoom. | Compare `Minecraft.runTick`, `clickMiddleMouseButton` and `GameSettings`. Preserve PexCraft sprint and debug bindings. |
+| 3 | [Video options](src/settings/options.c) share the anaglyph flag with V-Sync. Fancraft `EntityRenderer` has separate stereo rendering and hold-to-zoom behavior. | Verify independent settings, field of view, stereo passes and persistence. |
+
+These priorities supplement the existing fishing, sign, painting, minecart, dragon egg, brewing and Overworld work. The older population counts above were measured before terrain version 2. Repeat those samples on fresh worlds before treating them as current totals.
+
+**Separate compatibility decisions.** Fancraft `NetClientHandler` uses Java protocol 29. PexCraft’s [Java backend](multiplayer/java/protocol_47je/protocol_47je.h) uses 47. Fancraft’s Anvil region files also differ from [PexCraft’s chunk saves](src/game/world_session.c). Treat protocol support and save conversion as separate projects. Keep existing backends and saves intact.
+
 ## Fancraft chat comparison
 
-The supplied Fancraft client leaves slash syntax to the server. PexCraft retains [local commands and offline chat](docs/commands.md). This comparison is separate from the single-player match counts.
+Tab completes player names only. Command and argument suggestions would be a PexCraft extension. The supplied Fancraft client leaves slash syntax to the server. PexCraft retains [local commands and offline chat](docs/commands.md). This comparison is separate from the single-player match counts.
 
 - Ran Fancraft’s compiled `ChatAllowedCharacters` and `ChatClickData` pattern with Java URI parsing. The [gameplay tests](tests/gameplay.c) match the filtered mixed-language sample and nine accepted or rejected address cases.
 - Checked the editor, history, completion, scroll increments and bed controls against `GuiTextField`, `GuiChat`, `GuiIngame` and `GuiSleepMP` source. The tests also decode a queued Java protocol 47 command containing repeated spaces and multibyte characters. This verifies client forwarding only.
