@@ -226,7 +226,9 @@ overflow on devices with smaller pthread/main-thread stack limits.
 ### Linux packages
 
 The Linux job in GitHub Actions keeps the portable ZIP and publishes a separate
-`pexcraft-linux-x64-packages` artifact. Extract the artifact and run
+`pexcraft-linux-x64-packages` artifact. Telegram also receives the ZIP, all
+three installers and `SHA256SUMS` as individual files. Extract the Actions
+artifact or save all three installers and the checksum file together, then run
 `sha256sum -c SHA256SUMS` in its directory. Install the package for your system.
 
 | System | Command |

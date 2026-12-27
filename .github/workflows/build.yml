@@ -1773,6 +1773,12 @@ jobs:
         with:
           pattern: telegram-*
           path: ${{ runner.temp }}/telegram-builds
+      - name: Collect Linux installers and checksums for Telegram
+        if: needs.linux.result == 'success'
+        uses: actions/download-artifact@v8
+        with:
+          name: pexcraft-linux-x64-packages
+          path: ${{ runner.temp }}/telegram-builds/telegram-Linux x64 packages
       - name: Send build album
         env:
           TOKEN: ${{ secrets.TOKEN }}
