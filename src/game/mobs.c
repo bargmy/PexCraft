@@ -2172,9 +2172,13 @@ static float living_hit_impulse(float x, float z, float *mx, float *my, float *m
 static void player_melee_bonus_impulse(PassiveMob *m, int level) {
     if (g_player_sprinting) ++level;
     if (level <= 0) return;
-    float yaw = g_player_yaw * (float)M_PI / 180.f;
-    m->mx -= sinf(yaw) * level * 0.5f;
-    m->mz += cosf(yaw) * level * 0.5f;
+    /* MathHelper indexes a 65536-entry sine table, truncating after
+       the quarter-turn offset for cosine, including at negative yaw. */
+    float index = (g_player_yaw * (float)M_PI / 180.f) * 10430.378f;
+    int sx = (int)index & 65535;
+    int cz = (int)(index + 16384.f) & 65535;
+    m->mx -= (float)sin(sx * M_PI / 32768.0) * level * 0.5f;
+    m->mz += (float)sin(cz * M_PI / 32768.0) * level * 0.5f;
     m->my += 0.1f;
     g_player_motion_x *= 0.6f;
     g_player_motion_z *= 0.6f;

@@ -1972,6 +1972,27 @@ static void test_entity_movement(void) {
     passive_mob_request_jump(&cow,"test");
     passive_mob_apply_physics(&cow,0,0);
     assert(fabsf(cow.y-121.42f)<.00002f && fabsf(cow.my-.3332f)<1e-6f);
+    /* An off-axis hit combines the radial impulse with the facing bonus.
+       The first travel tick uses ground drag, the next uses air drag. */
+    passive_mob_init(&cow,PASSIVE_MOB_COW,8.5f,121.f,8.5f);
+    cow.on_ground=1;
+    PexDamageSource hit=pex_damage_source_player();
+    hit.true_x=8.5f;
+    hit.true_z=7.5f;
+    assert(pex_mob_attack_entity_from(&cow,hit,1));
+    g_player_yaw=-30.f;
+    player_melee_bonus_impulse(&cow,1);
+    assert(fabsf(cow.mx-.24998616f)<.000001f);
+    assert(fabsf(cow.mz-.83299672f)<.000001f);
+    assert(fabsf(cow.my-.5f)<.000001f);
+    float first_z=cow.mz;
+    passive_mob_apply_physics(&cow,0,0);
+    assert(fabsf(cow.y-121.5f)<.00001f && !cow.on_ground);
+    assert(fabsf(cow.mz-first_z*.546f)<.00001f);
+    passive_mob_apply_physics(&cow,0,0);
+    assert(fabsf(cow.y-121.9116f)<.00002f);
+    assert(fabsf(cow.mz-first_z*.546f*.91f)<.00001f);
+    g_player_yaw=0;
     FlatVehicle boat={.active=1,.type=FLAT_VEHICLE_BOAT,.x=8.5f,.y=121.5f,.z=8.5f,.my=-.1f};
     flat_set_block_raw(8,121,8,BLOCK_STILL_WATER);
     flat_set_fluid(8,121,8,BLOCK_WATER,4);
