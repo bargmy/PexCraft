@@ -1489,7 +1489,9 @@ static void draw_create_world_screen(void) {
         char folder[160];
         const char *slash = strrchr(g_pending_world_dir, '\\');
         const char *name = slash ? slash + 1 : g_pending_world_dir;
-        snprintf(folder, sizeof(folder), "%s: %s", tr_key_default("selectWorld.resultFolder", "Will be saved in"), name && name[0] ? name : tr_key_default("selectWorld.newWorld", "New World"));
+        const char *label = tr_key_default("selectWorld.resultFolder", "Will be saved in:");
+        snprintf(folder, sizeof(folder), "%s %s", label,
+                 name && name[0] ? name : tr_key_default("selectWorld.newWorld", "New World"));
         draw_text(folder, g_gui_w / 2 - 100, 85, 10526880);
         if (g_pending_game_mode) {
             draw_text(tr_key_default("selectWorld.gameMode.creative.line1", "Unlimited blocks, instant mining"), g_gui_w / 2 - 100, 122, 10526880);
