@@ -156,6 +156,10 @@ int main(void) {
     g_flat_world_chunk_generated[cz][cx]=1;
     g_flat_chunk_world_cx[cz][cx]=g_flat_chunk_world_cz[cz][cx]=0;
     flat_begin_persistent_edit();
+    flat_set_block_raw(11,70,6,BLOCK_OBSIDIAN);
+    g_player_x=11.5f; g_player_y=70.62f; g_player_z=6.5f;
+    g_player_yaw=-37.25f; g_player_pitch=-51.25f;
+    long long saved_seed=g_world_seed;
     for (int x=4;x<=5;++x) {
         flat_set_block_raw(x,70,6,BLOCK_STONE);
         flat_set_block_raw(x,71,6,x==4 ? BLOCK_STONE_PRESSURE_PLATE : BLOCK_WOOD_PRESSURE_PLATE);
@@ -218,7 +222,16 @@ int main(void) {
     g_circuit_count=0;
     g_button_timers[0].active=g_pressure_plate_timers[0].active=0;
     g_ingame_ticks+=100;
+    g_player_x=g_player_y=g_player_z=0;
+    g_player_yaw=g_player_pitch=0;
     assert(load_current_world_state());
+    assert(flat_player_suffocation_block()==BLOCK_OBSIDIAN);
+    finish_prepared_world_entry(1);
+    assert(g_player_x==11.5f && g_player_y==70.62f && g_player_z==6.5f);
+    assert(g_player_yaw==-37.25f && g_player_pitch==-51.25f);
+    assert(g_player_health==17 && g_world_seed==saved_seed && g_screen==SCREEN_INGAME);
+    assert(flat_player_suffocation_block()==BLOCK_OBSIDIAN);
+    puts("Reload inside obsidian preserves location, rotation, health and seed");
     assert(g_inventory[0].id==ITEM_DIAMOND && g_inventory[0].count==7 && g_armor_inventory[3].id==BLOCK_PUMPKIN);
     assert(g_chest_tiles[2].brew_ticks==237 && g_chest_tiles[2].brew_ingredient==ITEM_SUGAR);
     assert(piston_count==1 && piston_moves[0].age==1 && flat_get_block(6,72,6)==BLOCK_PISTON_MOVING);

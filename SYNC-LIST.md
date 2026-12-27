@@ -80,6 +80,7 @@ Evidence — [block and circuit comparisons](docs/gameplay-repair-plan.md), [dim
 | --- | --- | --- |
 | [x] Title screen | Random threshold for swapping logo letters | Random draw below 0.0001 |
 | [x] Select World scrolling | Fancraft GuiSlot and GuiWorldSlot row positions, 18-pixel wheel steps, drags, short-list centering and scroll limit | 427×240 GUI, 11 synthetic worlds with fourth-row GL readback and clipped click targets, then two worlds |
+| [x] Rejoining inside a block | Preserve saved coordinates and rotation on world entry, including while suffocating. New worlds and respawns still select a spawn point. | [Save regression](tests/save_seed.c) reloads a living player inside obsidian and checks pose, health, seed and block after entry. |
 | [x] Inside-block textures | Fancraft normal-cube classification and side 2 texture indices for all 52 normal cubes | IDs 1–124. OpenGL tests confirm stone hides both backgrounds at 10% brightness and obsidian renders identically with a standalone or packed terrain sheet. The crop follows Fancraft ItemRenderer, including its unusual atlas offsets. |
 | [x] Light registry | Opacity, emission and neighbor brightness flags | IDs 0–124 with normal water |
 | [x] Light propagation | Settled sky and block light across a chunk boundary | 15 tunnel cells × 2 channels × 13 edits, all 390 values in each of two runs |

@@ -1884,10 +1884,9 @@ static void finish_prepared_world_entry(int loaded_state) {
         passive_mobs_reset();
         passive_mobs_spawn_initial();
         g_passive_mobs_need_initial_spawn = 0;
-    } else if (!g_player_dead &&
-        (flat_player_aabb_collides(g_player_x, g_player_y, g_player_z) || flat_player_suffocation_block())) {
-        reset_flat_player_spawn();
     }
+    /* A saved player may legitimately be inside a block. Keep the saved
+       pose and let normal push-out and suffocation run on the next ticks. */
 
     if (loaded_state && g_passive_mobs_need_initial_spawn) {
         passive_mobs_spawn_initial();
