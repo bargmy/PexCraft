@@ -263,7 +263,7 @@ static void sh_build(GenCanvas *cv,const StrongPiece *a,JavaRandom *r) {
             if (jr_next_float(r)<.1f) sh_set(cv,a,x,2,z,BLK_TORCH,x==1?1:2);
     } else if (k==SH_CHEST) {
         sh_fill(cv,a,3,1,2,3,1,4,BLK_STONE_BRICK);
-        sh_set(cv,a,3,2,3,BLK_CHEST,LOOT_LIBRARY);
+        sh_set(cv,a,3,2,3,BLK_CHEST,g_java_terrain>=2 ? LOOT_HALL : LOOT_LIBRARY);
     } else if (k==SH_PRISON) {
         sh_fill(cv,a,4,1,1,4,3,9,BLK_IRON_BARS);
         for (int z=1;z<=9;z+=2) if (z!=5)
@@ -285,7 +285,7 @@ static void sh_build(GenCanvas *cv,const StrongPiece *a,JavaRandom *r) {
             sh_set(cv,a,5,4,5,BLK_WATER,0);
         } else if (a->flags==2) {
             sh_fill(cv,a,1,3,1,9,3,3,BLK_WOOD_PLANKS);
-            sh_set(cv,a,3,4,2,BLK_CHEST,LOOT_LIBRARY);
+            sh_set(cv,a,3,4,2,BLK_CHEST,g_java_terrain>=2 ? LOOT_CROSS : LOOT_LIBRARY);
         }
     } else if (k==SH_CROSS) {
         for (int i=0;i<4;i++) if (a->flags&(1<<i)) {

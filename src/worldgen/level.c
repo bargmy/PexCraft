@@ -1074,7 +1074,14 @@ typedef struct VillageBox125 {
     int minX, minY, minZ, maxX, maxY, maxZ;
 } VillageBox125;
 
+typedef struct {
+    VillageBox125 box;
+    int type, direction, rails, spiders;
+} MinePiece;
+
 typedef struct TerrainProvider {
+    MinePiece *mines;
+    int mineCount, mineCapacity, strongholdPresent;
     VillageBox125 *villageBounds;
     int villageCount, villageCapacity;
     int javaTerrain;
@@ -1108,6 +1115,7 @@ static void terrain_provider_init(TerrainProvider *tp, int64_t seed) {
 static void terrain_provider_free(TerrainProvider *tp) {
     free(tp->q); free(tp->r); free(tp->s); free(tp->t); free(tp->d); free(tp->e); free(tp->f); free(tp->g); free(tp->h); free(tp->snow);
     free(tp->villageBounds);
+    free(tp->mines);
     free(tp->biomeManager.temp);
 }
 static double *qm_density(TerrainProvider *tp, int x, int y, int z, int xs, int ys, int zs) {
@@ -2487,7 +2495,7 @@ typedef struct { int x,y,z,found; WorldgenLootItem slots[27]; } DungeonQuery;
 
 /* Reserved local metadata distinguishes untouched generated chests from
    player placements. A saved inventory always takes precedence. */
-enum { LOOT_DUNGEON=8, LOOT_LIBRARY, LOOT_MINE, LOOT_SMITH };
+enum { LOOT_DUNGEON=8, LOOT_LIBRARY, LOOT_MINE, LOOT_SMITH, LOOT_HALL, LOOT_CROSS };
 enum { SPAWN_SKELETON=1, SPAWN_ZOMBIE, SPAWN_SPIDER, SPAWN_SILVERFISH, SPAWN_CAVE_SPIDER, SPAWN_BLAZE };
 
 static void dungeon_rolls(JavaRandom *r,WorldgenLootItem *slots) {
@@ -4056,6 +4064,9 @@ static void struct_place_simplified_mineshaft(GenCanvas *cv, long long seed, int
     if(jr_next_int_bound(&r,4)==0) struct_set(cv,cx-2,y+1,cz-2,BLK_MOB_SPAWNER,SPAWN_CAVE_SPIDER);
 }
 
+#include "structure_loot.inc"
+#include "mineshaft.inc"
+
 static int structure_chunk_in_canvas_reach(GenCanvas *cv, int chunkX, int chunkZ, int reachChunks) {
     int min = cv->minCx - reachChunks, max = cv->minCx + cv->chunks - 1 + reachChunks;
     int minz = cv->minCz - reachChunks, maxz = cv->minCz + cv->chunks - 1 + reachChunks;
@@ -4064,13 +4075,22 @@ static int structure_chunk_in_canvas_reach(GenCanvas *cv, int chunkX, int chunkZ
 
 static void worldgen_place_structure_range(TerrainProvider *tp, GenCanvas *cv, int minCx, int minCz, int maxCx, int maxCz) {
     tp->villageCount = 0;
+    tp->mineCount = 0;
+    tp->strongholdPresent = 0;
     if (!g_world_map_features) return;
     int sx[3], sz[3];
     worldgen_get_stronghold_coords((long long)tp->worldSeed, sx, sz);
-    for(int i=0;i<3;i++) if(structure_chunk_in_canvas_reach(cv,sx[i],sz[i],8)) struct_place_stronghold(cv,(long long)tp->worldSeed,sx[i],sz[i]);
+    for (int i=0;i<3;i++) if (structure_chunk_in_canvas_reach(cv,sx[i],sz[i],8)) {
+        tp->strongholdPresent=1;
+        struct_place_stronghold(cv,tp->worldSeed,sx[i],sz[i]);
+    }
     /* MapGenStructure.generate scans source chunks within range 8 for starts. */
     for(int x=minCx-8; x<=maxCx+8; ++x) for(int z=minCz-8; z<=maxCz+8; ++z) {
-        if(worldgen_mineshaft_can_spawn((long long)tp->worldSeed,x,z) && structure_chunk_in_canvas_reach(cv,x,z,4)) struct_place_simplified_mineshaft(cv,(long long)tp->worldSeed,x,z);
+        if (structure_chunk_in_canvas_reach(cv,x,z,tp->javaTerrain>=2 ? 7 : 4) &&
+            worldgen_mineshaft_can_spawn(tp->worldSeed,x,z)) {
+            if (tp->javaTerrain>=2) mine_collect(tp,cv,x,z);
+            else struct_place_simplified_mineshaft(cv,tp->worldSeed,x,z);
+        }
         if(worldgen_village_can_spawn((long long)tp->worldSeed,x,z) && structure_chunk_in_canvas_reach(cv,x,z,8)) struct_place_village_125(cv,tp,(long long)tp->worldSeed,x,z);
     }
 }
@@ -4137,6 +4157,18 @@ static void populate_with_loot(TerrainProvider *tp, GenCanvas *cv, int cx, int c
     int64_t s1=jr_next_long(r)/2LL*2LL+1LL, s2=jr_next_long(r)/2LL*2LL+1LL;
     jr_set_seed(r, ((int64_t)((uint64_t)(int64_t)cx*(uint64_t)s1 + (uint64_t)(int64_t)cz*(uint64_t)s2)) ^ tp->worldSeed);
 
+    if (tp->javaTerrain>=2 && g_world_map_features) {
+        mine_populate(tp,cv,baseX+8,baseZ+8,r,query);
+        if (tp->villageCount || tp->strongholdPresent) {
+            for (int x=baseX+8;x<=baseX+23;x++) for (int z=baseZ+8;z<=baseZ+23;z++)
+                for (int y=0;y<128;y++) {
+                    if (canvas_get(cv,x,y,z)!=BLK_CHEST) continue;
+                    int kind=canvas_get_meta(cv,x,y,z);
+                    if (kind==LOOT_SMITH || kind==LOOT_LIBRARY || kind==LOOT_HALL || kind==LOOT_CROSS)
+                        structure_chest_roll(r,kind,x,y,z,query);
+                }
+        }
+    }
     int villageGenerated = 0;
     if (tp->javaTerrain) {
         for (int i=0; i<tp->villageCount; ++i) {
@@ -4285,7 +4317,7 @@ static void recalc_light_and_height(unsigned char *blocks, unsigned char *sky, u
     }
 }
 
-int worldgen_generate_chunk_arrays(long long seed, int cx, int cz, unsigned char *blocks, unsigned char *data, unsigned char *heightmap, unsigned char *biome_array) {
+static int worldgen_chunk_query(long long seed, int cx, int cz, unsigned char *blocks, unsigned char *data, unsigned char *heightmap, unsigned char *biome_array, DungeonQuery *query) {
     if (!blocks || !data || !heightmap || !biome_array) return 0;
     memset(blocks, 0, 32768);
     memset(data, 0, 16384);
@@ -4320,7 +4352,7 @@ int worldgen_generate_chunk_arrays(long long seed, int cx, int cz, unsigned char
 
     for (int pz = cz - 1; pz <= cz; pz++) {
         for (int px = cx - 1; px <= cx; px++) {
-            qm_populate_canvas(tp, &cv, px, pz);
+            populate_with_loot(tp, &cv, px, pz,query);
         }
     }
 
@@ -4590,6 +4622,57 @@ static void nether_fill_blocks(NetherProvider *np, long long seed, int cx, int c
     if(jr_next_int_bound(&np->rand,1)==0) nether_place_flower(blocks,cx,cz,&np->rand,BLK_RED_MUSHROOM,baseX+jr_next_int_bound(&np->rand,16)+8,jr_next_int_bound(&np->rand,128),baseZ+jr_next_int_bound(&np->rand,16)+8);
 }
 
+int worldgen_generate_chunk_arrays(long long seed, int cx, int cz, unsigned char *blocks, unsigned char *data, unsigned char *heightmap, unsigned char *biome_array) {
+    return worldgen_chunk_query(seed,cx,cz,blocks,data,heightmap,biome_array,NULL);
+}
+
+static int spawn_biome(int id) {
+    return id==BIOME_FOREST || id==BIOME_PLAINS || id==BIOME_TAIGA ||
+           id==BIOME_TAIGA_HILLS || id==BIOME_FOREST_HILLS ||
+           id==BIOME_JUNGLE || id==BIOME_JUNGLE_HILLS;
+}
+
+static int worldgen_select_spawn(long long seed, int *out_x, int *out_z) {
+    BiomeManager bm={0};
+    biome_manager_init(&bm,seed);
+    JavaRandom r;
+    jr_set_seed(&r,seed);
+    int x=0,z=0;
+    biome_manager_find_biome_position(&bm,0,0,256,spawn_biome,&r,&x,&z);
+    free(bm.temp);
+    TerrainProvider *tp=calloc(1,sizeof(*tp));
+    GenCanvas cv={.chunks=1,.blocks=calloc(32768,1)};
+    if (!tp || !cv.blocks) {
+        free(tp);
+        free(cv.blocks);
+        return 0;
+    }
+    terrain_provider_init(tp,seed);
+    /* Spawn exploration requests raw chunks before the surrounding
+       chunks exist to trigger decoration, trees, and snow cover. */
+    for (int attempt=0;attempt<1000;attempt++) {
+        int cx=wg_floor_div16(x),cz=wg_floor_div16(z);
+        if (!attempt || cx!=cv.minCx || cz!=cv.minCz) {
+            cv.minCx=cx;
+            cv.minCz=cz;
+            generate_canvas_chunk(tp,&cv,cx,cz);
+        }
+        int y=63;
+        while (y<127 && cv.blocks[chunk_index(x&15,y+1,z&15)]) ++y;
+        if (cv.blocks[chunk_index(x&15,y,z&15)]==BLK_GRASS) break;
+        x+=jr_next_int_bound(&r,64);
+        x-=jr_next_int_bound(&r,64);
+        z+=jr_next_int_bound(&r,64);
+        z-=jr_next_int_bound(&r,64);
+    }
+    free(cv.blocks);
+    terrain_provider_free(tp);
+    free(tp);
+    *out_x=x;
+    *out_z=z;
+    return 1;
+}
+
 static void worldgen_generate_nether_chunk(long long seed, int cx, int cz, unsigned char *blocks, unsigned char *data, unsigned char *heightmap, unsigned char *biome_array) {
     memset(blocks, 0, 32768); memset(data, 0, 16384); memset(heightmap, 0, 256);
     if (biome_array) memset(biome_array, BIOME_HELL, 256);
@@ -4820,6 +4903,17 @@ int worldgen_trace_target(long long seed, const char *kind, int fromBlockX, int 
         if (!found) return 0;
         JavaRandom r = worldgen_structure_random(seed, bestCx, bestCz);
         int y = 18 + jr_next_int_bound(&r, 28);
+        if (g_java_terrain>=2) {
+            MineLayout m=mine_layout(seed,bestCx,bestCz);
+            if (!m.count) return 0;
+            VillageBox125 b=m.pieces[0].box;
+            free(m.pieces);
+            out->found=1; out->kind=3; out->chunkX=bestCx; out->chunkZ=bestCz;
+            out->blockX=(b.minX+b.maxX)/2; out->blockZ=(b.minZ+b.maxZ)/2;
+            out->footY=b.minY+1; out->surface=0;
+            snprintf(out->label,sizeof(out->label),"mineshaft");
+            return 1;
+        }
         out->found=1; out->kind=3; out->chunkX=bestCx; out->chunkZ=bestCz; out->blockX=(bestCx<<4)+8; out->blockZ=(bestCz<<4)+8; out->footY=y+2; out->surface=0;
         snprintf(out->label,sizeof(out->label),"mineshaft");
         return 1;
@@ -4946,7 +5040,16 @@ static void nbt_item_stack(BinBuf *b, const WorldgenLootItem *it) {
 static void nbt_chest_items(BinBuf *b, const unsigned char *blocks, long long seed, int cx, int cz, int x, int y, int z) {
     WorldgenLootItem items[16];
     int wx = (cx << 4) + x, wz = (cz << 4) + z;
-    int count = worldgen_make_loot(worldgen_chest_kind(blocks,x,y,z), seed, cx, cz, wx, y, wz, items);
+    int count=0;
+    if (g_java_terrain>=2) {
+        DungeonQuery q={.x=wx,.y=y,.z=wz};
+        unsigned char *buf=malloc(32768+16384+512);
+        if (buf) {
+            worldgen_chunk_query(seed,cx,cz,buf,buf+32768,buf+49152,buf+49408,&q);
+            free(buf);
+        }
+        for (int i=0;i<27 && count<16;i++) if (q.slots[i].id) items[count++]=q.slots[i];
+    } else count = worldgen_make_loot(worldgen_chest_kind(blocks,x,y,z), seed, cx, cz, wx, y, wz, items);
     nbt_tag(b, 9, "Items");
     bb_u8(b, 10);
     bb_u32be(b, (unsigned int)count);

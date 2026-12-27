@@ -5796,7 +5796,7 @@ static int chest_slots_have_items(const ItemStack *slots, int n) {
 
 static int generated_chest_fill(ChestTile *ct,int kind) {
     int x=ct->x,y=ct->y,z=ct->z,cx=wg_floor_div16(x),cz=wg_floor_div16(z);
-    if (kind==LOOT_DUNGEON) {
+    if (kind==LOOT_DUNGEON || g_java_terrain>=2) {
         /* Replay population once on first use to recover the exact loot RNG
            without sharing mutable tile arrays with generation workers. */
         DungeonQuery q={.x=x,.y=y,.z=z};
@@ -5846,7 +5846,7 @@ static int chest_alloc_tile(int x, int y, int z) {
     }
     else if (!g_mp_connected && flat_get_block(x,y,z)==BLOCK_CHEST) {
         int kind=flat_get_meta(x,y,z);
-        if (kind>=LOOT_DUNGEON && kind<=LOOT_SMITH && !generated_chest_fill(ct,kind)) {
+        if (kind>=LOOT_DUNGEON && kind<=LOOT_CROSS && !generated_chest_fill(ct,kind)) {
             ct->active=0;
             return -1;
         }
@@ -11751,8 +11751,17 @@ static int flat_column_spawn_y(int x, int z) {
 }
 
 static int flat_find_safe_spawn_limited(float *out_x, float *out_y, float *out_z, int require_sky, int max_radius) {
-    const int center_x = 0;
-    const int center_z = 0;
+    int center_x=0,center_z=0;
+    if (g_java_terrain>=2 && g_world_type && g_current_dimension==PEX_DIM_OVERWORLD) {
+        world_spawn_center(&center_x,&center_z);
+        int y=flat_column_spawn_y_checked(center_x,center_z,require_sky);
+        if (y!=-9999 && !flat_player_aabb_collides(center_x+.5f,y+1.62f,center_z+.5f)) {
+            *out_x=center_x+.5f;
+            *out_y=y+1.62f;
+            *out_z=center_z+.5f;
+            return 1;
+        }
+    }
 
     int best_x = 0, best_y = -9999, best_z = 0;
     int best_score = 0x7fffffff;

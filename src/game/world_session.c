@@ -275,9 +275,20 @@ static int read_world_seed_for_dir(const char *dir, long long *out_seed) {
     return 0;
 }
 
+static void world_spawn_center(int *x, int *z) {
+    *x=*z=0;
+    if (g_java_terrain<2 || !g_world_type) return;
+    int sx,sz;
+    if (read_level_int_tag_for_dir(g_loaded_world_dir,"SpawnX",&sx) &&
+        read_level_int_tag_for_dir(g_loaded_world_dir,"SpawnZ",&sz)) {
+        *x=sx;
+        *z=sz;
+    }
+}
+
 static int read_java_terrain_for_dir(const char *dir) {
     int version = 0;
-    return read_level_int_tag_for_dir(dir, "PexTerrainVersion", &version) && version == 1;
+    return read_level_int_tag_for_dir(dir, "PexTerrainVersion", &version) && version >= 1 && version <= 2 ? version : 0;
 }
 
 static int read_world_type_for_dir(const char *dir) {
@@ -1021,7 +1032,7 @@ static int save_snapshot_world_state(PexSaveSnapshot *ss) {
     char magic[8] = {'L','E','V','E','L','S','T','1'};
     /* v40 records the structure setting and uses Java terrain.
        Keep v39 for legacy saves, including after saving again. */
-    int version = ss->java_terrain && ss->world_type ? 40 : 39;
+    int version = ss->java_terrain && ss->world_type ? 39 + ss->java_terrain : 39;
     int w = FLAT_WORLD_SIZE;
     int h = FLAT_WORLD_HEIGHT;
     int y_min = FLAT_WORLD_Y_MIN;
@@ -1599,7 +1610,7 @@ static int load_current_world_state(void) {
     }
 
     int ok_magic =
-        (memcmp(magic, "LEVELST1", 8) == 0 && version >= 13 && version <= 40) ||
+        (memcmp(magic, "LEVELST1", 8) == 0 && version >= 13 && version <= 41) ||
         (memcmp(magic, "PXCFLAT4", 8) == 0 && version == 4) ||
         (memcmp(magic, "PXCFLAT6", 8) == 0 && version == 6) ||
         (memcmp(magic, "PXCFLAT7", 8) == 0 && version == 7) ||
@@ -1622,7 +1633,7 @@ static int load_current_world_state(void) {
         return 0;
     }
 
-    g_java_terrain = version >= 40;
+    g_java_terrain = version >= 40 ? version - 39 : 0;
     chest_clear_all_tiles();
     furnace_clear_all_tiles();
     passive_mobs_reset();
@@ -2210,7 +2221,7 @@ static void start_world_generation_in_dir(const char *world_dir, const char *wor
     if (g_pending_seed_set) g_worldgen.seed = g_pending_world_seed;
     else g_worldgen.seed = ((long long)time(NULL) << 32) ^ (long long)GetTickCount();
     g_world_seed = g_worldgen.seed;
-    g_java_terrain = 1;
+    g_java_terrain = g_pending_world_type ? 2 : 1;
     g_world_type = g_pending_world_type;
     g_game_mode = g_pending_game_mode ? 1 : 0;
     g_world_map_features = g_pending_map_features ? 1 : 0;
@@ -2267,7 +2278,10 @@ static void start_world_generation_in_dir(const char *world_dir, const char *wor
             write_session_lock(g_worldgen.world_dir);
             /* level.dat contains the seed and generator kind.  Terrain itself is
                generated from that metadata, and only gameplay-edited chunks are saved. */
-            write_level_dat(g_worldgen.world_dir, g_worldgen.world_name, g_worldgen.seed, 50, 5, 50, 0);
+            int spawn_x=50,spawn_z=50,spawn_y=5;
+            if (g_java_terrain>=2 && worldgen_select_spawn(g_world_seed,&spawn_x,&spawn_z))
+                spawn_y=64;
+            write_level_dat(g_worldgen.world_dir,g_worldgen.world_name,g_worldgen.seed,spawn_x,spawn_y,spawn_z,0);
             g_worldgen.existing_world = 1;
             snprintf(g_worldgen.title, sizeof(g_worldgen.title), "Loading level");
             snprintf(g_worldgen.status, sizeof(g_worldgen.status), "Building terrain");
@@ -2360,9 +2374,11 @@ static void worldgen_tick(void) {
             g_player_fall_distance = 0.0f;
             g_ingame_ticks = 0;
         g_world_time = 0;
-            g_player_x = g_player_prev_x = 0.5f;
-            g_player_y = g_player_prev_y = 5.62f;
-            g_player_z = g_player_prev_z = 0.5f;
+            int spawn_x,spawn_z;
+            world_spawn_center(&spawn_x,&spawn_z);
+            g_player_x = g_player_prev_x = spawn_x+.5f;
+            g_player_y = g_player_prev_y = g_java_terrain>=2 ? 65.62f : 5.62f;
+            g_player_z = g_player_prev_z = spawn_z+.5f;
             flat_center_origin_near(g_player_x, g_player_z);
         } else if (g_last_load_state_had_terrain) {
             /* Java 1.2.5 RenderGlobal.loadRenderers() only marks world renderers

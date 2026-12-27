@@ -514,9 +514,11 @@ static void player_respawn(void) {
         set_screen(SCREEN_INGAME);
         return;
     }
+    int spawn_x,spawn_z;
+    world_spawn_center(&spawn_x,&spawn_z);
     if (g_current_dimension != PEX_DIM_OVERWORLD || (!g_dimension_loading &&
-        !flat_chunk_generated_at_block(g_home_bed.valid ? g_home_bed.x : 0,
-                                       g_home_bed.valid ? g_home_bed.z : 0))) {
+        !flat_chunk_generated_at_block(g_home_bed.valid ? g_home_bed.x : spawn_x,
+                                       g_home_bed.valid ? g_home_bed.z : spawn_z))) {
         InterlockedExchange(&g_dimension_request, TRAVEL_RESPAWN);
         return;
     }
@@ -525,7 +527,7 @@ static void player_respawn(void) {
     if (!use_bed && g_home_bed.valid) {
         g_home_bed.valid = 0;
         hud_add_chat(tr_key_default("tile.bed.notValid","Your home bed was missing or obstructed"));
-        if (!flat_chunk_generated_at_block(0,0)) {
+        if (!flat_chunk_generated_at_block(spawn_x,spawn_z)) {
             InterlockedExchange(&g_dimension_request, TRAVEL_RESPAWN);
             return;
         }

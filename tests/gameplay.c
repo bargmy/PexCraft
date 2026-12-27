@@ -3779,7 +3779,84 @@ static void test_twin_villages(void) {
     free(cv.meta);
 }
 
+static void test_mines_and_spawn(void) {
+    int terrain=g_java_terrain, features=g_world_map_features;
+    long long seed=g_world_seed;
+    g_java_terrain=2;
+    g_world_map_features=1;
+    /* Compare all 27 slots, including overwrites, for 256 random seeds
+       per table in metadata order (library, mine, smith, hall, crossing). */
+    const unsigned loot_hashes[]={0x7b05eb01u,0x95c6a08du,0x9c88cc01u,0x7e45df01u,0xd3d5bd01u};
+    for (int kind=LOOT_LIBRARY;kind<=LOOT_CROSS;kind++) {
+        unsigned hash=1;
+        for (int i=0;i<256;i++) {
+            JavaRandom r;
+            jr_set_seed(&r,i);
+            WorldgenLootItem slots[27]={0};
+            structure_loot(&r,kind,slots);
+            for (int j=0;j<27;j++)
+                hash=hash*31u+slots[j].id*65536u+slots[j].count*256u+slots[j].damage;
+        }
+        assert(hash==loot_hashes[kind-LOOT_LIBRARY]);
+    }
+    /* Ordered six-coordinate bounds and world spawn from the local reference.
+       The last two layouts exercise forced starts, independent of eligibility. */
+    const struct { int seed,cx,cz,count,x,z; unsigned hash; } cases[]={
+        {42,9,5,110,-256,-124,0x44b99902u},
+        {123456,-22,31,118,243,41,0x1b697293u},
+        {1523398331,14,-8,122,-98,189,0x82c85492u}
+    };
+    for (int i=0;i<3;i++) {
+        int x,z;
+        assert(worldgen_select_spawn(cases[i].seed,&x,&z));
+        assert(x==cases[i].x && z==cases[i].z);
+        MineLayout m=mine_layout(cases[i].seed,cases[i].cx,cases[i].cz);
+        assert(m.count==cases[i].count);
+        unsigned hash=2166136261u;
+        for (int j=0;j<m.count;j++) {
+            VillageBox125 b=m.pieces[j].box;
+            int values[]={b.minX,b.minY,b.minZ,b.maxX,b.maxY,b.maxZ};
+            for (int k=0;k<6;k++) hash=(hash^(unsigned)values[k])*16777619u;
+        }
+        assert(hash==cases[i].hash);
+        free(m.pieces);
+    }
+    g_world_seed=42;
+    TerrainProvider *tp=malloc(sizeof(*tp));
+    GenCanvas cv={7,2,5,calloc(25,32768),calloc(25,32768)};
+    assert(tp && cv.blocks && cv.meta);
+    terrain_provider_init(tp,42);
+    for (int z=2;z<=6;z++) for (int x=7;x<=11;x++) generate_canvas_chunk(tp,&cv,x,z);
+    g_world_map_features=0;
+    worldgen_place_batch_structures(tp,&cv);
+    assert(!tp->mineCount);
+    g_world_map_features=1;
+    worldgen_place_batch_structures(tp,&cv);
+    assert(tp->mineCount);
+    DungeonQuery q={.x=149,.y=41,.z=54};
+    for (int z=2;z<6;z++) for (int x=7;x<11;x++) populate_with_loot(tp,&cv,x,z,&q);
+    assert(q.found && canvas_get(&cv,q.x,q.y,q.z)==BLK_CHEST);
+    assert(canvas_get_meta(&cv,q.x,q.y,q.z)==LOOT_MINE);
+    ChestTile chest={.x=q.x,.y=q.y,.z=q.z};
+    assert(generated_chest_fill(&chest,LOOT_MINE));
+    int occupied=0;
+    for (int i=0;i<27;i++) {
+        assert(chest.slots[i].id==q.slots[i].id && chest.slots[i].count==q.slots[i].count);
+        occupied+=q.slots[i].id!=0;
+    }
+    assert(occupied==5);
+    terrain_provider_free(tp);
+    free(tp);
+    free(cv.blocks);
+    free(cv.meta);
+    g_java_terrain=terrain;
+    g_world_map_features=features;
+    g_world_seed=seed;
+    puts("350 mine piece bounds, three spawn points and batch chest replay passed");
+}
+
 static void test_generation_reference(void) {
+    test_mines_and_spawn();
     test_seed_regions();
     test_twin_villages();
     test_chunk_loading();

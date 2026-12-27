@@ -444,8 +444,11 @@ static void dimension_prepare_destination(void) {
         nz = 0.f;
     } else if (dimension_spawn_arrival) {
         /* End -> Overworld: return to original overworld spawn */
-        nx = g_home_bed.valid && g_dimension_loading == TRAVEL_RESPAWN ? g_home_bed.x + .5f : .5f;
-        nz = g_home_bed.valid && g_dimension_loading == TRAVEL_RESPAWN ? g_home_bed.z + .5f : .5f;
+        int spawn_x,spawn_z;
+        world_spawn_center(&spawn_x,&spawn_z);
+        int use_bed=g_home_bed.valid && g_dimension_loading==TRAVEL_RESPAWN;
+        nx=(use_bed ? g_home_bed.x : spawn_x)+.5f;
+        nz=(use_bed ? g_home_bed.z : spawn_z)+.5f;
         ny = 65.62f;
     }
 

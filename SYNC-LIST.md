@@ -1,6 +1,6 @@
 # PexCraft sync list · Java Edition 1.2.5
 
-Reviewed 27 December 2026 against PexCraft `d5eb554`. The reference is the installed Java 1.2.5 client. The PexCraft comparisons cover local single-player on Linux SDL2.
+Reviewed 27 December 2026. Earlier measurements use PexCraft `d5eb554` and the installed Java 1.2.5 client. Terrain version 2 comparisons identify Fancraft as their reference. The PexCraft comparisons cover local single-player on Linux SDL2.
 
 A checked row means **the named values matched exactly for the stated inputs** in a recorded comparison. Some large comparisons use checksums of the listed data. A row covers only those fields and cases. For example, matching every door in two villages says nothing about the contents of their chests.
 
@@ -31,6 +31,9 @@ The two Overworld samples use new Default worlds with seeds `123456` and `42`. E
 | Match | Compared data | Scope |
 | --- | --- | --- |
 | [x] Biomes | Biome IDs | Both Overworld samples |
+| [x] Structure loot tables | Fancraft library, mine, smith, stronghold corridor and crossing rolls | 256 starting random seeds per table, all 27 slots including item counts and damage |
+| [x] World spawn X/Z | Fancraft reference seeds 42, 123456 and 1523398331 | (−256, −124), (243, 41), (−98, 189) before player safety checks |
+| [x] Mineshaft layouts | All 350 ordered piece bounds in three Fancraft layouts | Seed 42 at (9, 5) and two forced starts at (−22, 31) and (14, −8) |
 | [x] Raw terrain | Block arrays after base generation, surface replacement, caves and ravines | Both samples, before decoration |
 | [x] Ore placement | Gold, iron, coal, lapis, diamond and redstone ore IDs at each coordinate | Both samples after population, with other IDs masked out |
 | [x] Twin villages | All 18 lower door coordinates including Y, both well columns and a lava block at (−540, 61, 260) | Seed `1523398331`, structures enabled. Wells at X/Z (−652, 212) and (−508, 228) |
@@ -44,7 +47,7 @@ The two Overworld samples use new Default worlds with seeds `123456` and `42`. E
 
 **Whole-world comparison remains open.** After population, 817 of 5,308,416 block IDs differed across the two Overworld samples. A separate 625-chunk region around the twin villages had 582,769 differing IDs out of 20,480,000. The individual matches above do not establish identical spawn, mineshafts, interiors, fluid flow or decoration.
 
-Evidence — [generation tests](tests/gameplay.c) (`test_seed_regions`, `test_twin_villages`, `test_generation_reference`), [Java plant, loot and structure probes](docs/java-1.2.5-review.md).
+Evidence — [generation tests](tests/gameplay.c) (`test_mines_and_spawn`, `test_seed_regions`, `test_twin_villages`, `test_generation_reference`), [Java plant, loot and structure probes](docs/java-1.2.5-review.md).
 
 ## Block updates, circuits and travel
 
@@ -90,7 +93,7 @@ Evidence — [lighting and face comparisons](docs/gameplay-repair-plan.md), [lig
 
 | Open item | What differs today | What to compare after the fix |
 | --- | --- | --- |
-| [ ] Mineshafts | A fixed set of corridors, a crossing and a side room replaces branching generation | Piece order, bounds, height, rails, supports, webs, chests and cave spider spawners for the same seeds |
+| [ ] Mineshafts | Older worlds retain fixed corridors. New worlds use branching layouts with approximate interior placement | Piece order, bounds, height, rails, supports, webs, chests and cave spider spawners for the same seeds |
 | [ ] Populated Overworld | Seeds 123456 and 42 have 215 and 602 differing block IDs respectively, plus 197 and 332 metadata-only differences | Compare IDs and metadata after each population stage, including writes across chunk edges |
 | [ ] Twin-village region | The wells and doors match, but only 41,021 of 42,240 mapped surface columns match in both top ID and height | Repeat seed 1523398331 at X −708…−445 and Z 146…305. Check underground differences separately |
 | [ ] Water and lava generation | The sampled worlds differ in flowing and stationary fluids, flow levels and some lava contacts | Compare spring placement, downward and sideways spread, hardening and update order |
@@ -111,10 +114,10 @@ Start with spawn and structure population. They affect how easily a player can r
 
 | Area | Remaining Java comparison |
 | --- | --- |
-| [ ] World spawn | Record the world spawn and actual first player position separately across land, coast and island seeds |
+| [ ] World spawn | Verify first player position after decoration and safety checks across land, coast and island seeds |
 | [ ] Structure population | Trace random draws, clipping, ground height and generation order across chunks loaded in different sequences |
 | [ ] Stronghold interiors | Compare placed blocks, doors, stairs, libraries, portal rooms, liquid rejection and decoration after layout selection |
-| [ ] Loot and spawners | Check library, mineshaft and smith chest contents slot by slot, then spawner timing, activation and persistence |
+| [ ] Loot and spawners | Check actual populated chest positions and contents slot by slot across chunk loading orders, then spawner timing, activation and persistence |
 | [ ] Nether and End | Compare raw and populated chunks by seed, fortress pieces, islands, pillars and travel in both directions |
 | [ ] Enchanting | Check bookshelf obstruction, offered costs, eligibility, weights and combinations |
 | [ ] Inventory and brewing | Exercise full inventories, Shift-click conflicts, mixed bottles, interrupted batches and container closure |
