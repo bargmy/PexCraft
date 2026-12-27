@@ -2160,7 +2160,6 @@ static void traceplace_commit_teleport(int x, int feet_y, int z) {
     g_player_fall_distance = 0.0f;
     g_player_on_ground = 1;
     g_player_dead = 0;
-    g_suffocation_damage_timer = 0;
     g_distance_walked = g_prev_distance_walked = 0.0f;
     g_limb_swing = g_prev_limb_swing = 0.0f;
     g_limb_swing_amount = g_prev_limb_swing_amount = 0.0f;

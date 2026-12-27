@@ -11969,42 +11969,22 @@ static int psp_player_terrain_ready_or_hold(void) {
 }
 
 
-static int flat_block_is_visually_opaque_for_suffocation(int id) {
-    /* Entity.isEntityInsideOpaqueBlock uses Block.isVisuallyOpaque(), not
-       generic solidity.  Slabs, stairs, fences, chests, farmland and other
-       partial/non-cube blocks must never trigger the full-screen wall overlay. */
-    if (id <= 0 || block_is_liquid(id) || block_is_door_id(id)) return 0;
-    if (block_has_custom_collision(id)) return 0;
-    if (id == BLOCK_FARMLAND || id == BLOCK_DRAGON_EGG || id == BLOCK_PISTON_EXTENSION ||
-        id == BLOCK_PISTON_MOVING || id == BLOCK_GLASS || id == BLOCK_LEAVES ||
-        id == BLOCK_ICE) return 0;
-    return flat_light_opacity_for_id(id) >= 255;
+/* Entity.isEntityInsideOpaqueBlock probes a thin box around the eyes.
+   EntityPlayer.posY is 0.12 below the eye, unlike a mob's feet position. */
+static int eye_normal_cube_125(double x,double eye,double z,float width) {
+    for (int i=0;i<8;i++) {
+        int bx=(int)floor(x+((i&1)?.4f:-.4f)*width);
+        int by=(int)floor(eye+((i&2)?.05f:-.05f));
+        int bz=(int)floor(z+((i&4)?.4f:-.4f)*width);
+        int id=flat_get_block(bx,by,bz);
+        if (block_is_normal_cube_125(id)) return id;
+    }
+    return 0;
 }
 
 static int flat_player_suffocation_block(void) {
-    /* Source does an "inside opaque block" test and renders that block texture over
-       the screen.  Use the eye and upper-body samples for this flat renderer. */
-    float samples[4][3] = {
-        {g_player_x, g_player_y, g_player_z},
-        {g_player_x - 0.22f, g_player_y - 0.30f, g_player_z},
-        {g_player_x + 0.22f, g_player_y - 0.30f, g_player_z},
-        {g_player_x, g_player_y - 0.80f, g_player_z}
-    };
-
-    if (g_stream_remap_in_progress || g_ingame_ticks < g_stream_suffocation_grace_until_tick) return 0;
-    if (stream_generation_near_player_pending(1)) return 0;
-
-    for (int i = 0; i < 4; i++) {
-        int bx = (int)floorf(samples[i][0]);
-        int by = (int)floorf(samples[i][1]);
-        int bz = (int)floorf(samples[i][2]);
-        (void)by;
-        if (!flat_in_bounds(bx, FLAT_WORLD_Y_MIN, bz)) return 0;
-        if (!flat_chunk_generated_at_block(bx, bz)) return 0;
-        int id = flat_get_block(bx, (int)floorf(samples[i][1]), bz);
-        if (flat_block_is_visually_opaque_for_suffocation(id)) return id;
-    }
-    return 0;
+    if (g_sleep_ticks || g_stream_remap_in_progress) return 0;
+    return eye_normal_cube_125(g_player_x,(double)g_player_y+.12f,g_player_z,.6f);
 }
 
 static int g_falling_wakeups_accum = 0;
@@ -12210,7 +12190,6 @@ static void reset_player_at_spawn(float sx, float sy, float sz) {
     g_player_dead = 0;
     g_player_fire_ticks = 0;
     g_player_death_time = 0;
-    g_suffocation_damage_timer = 0;
     g_player_yaw = g_player_prev_yaw = 0.0f;
     g_player_pitch = g_player_prev_pitch = 0.0f;
 #if defined(PEX_PLATFORM_PSP) || defined(PEX_PLATFORM_WII)

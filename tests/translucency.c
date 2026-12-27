@@ -594,6 +594,30 @@ int main(void) {
             }
             assert(dead || lit>0);
         }
+        /* A wall must hide the scene even if fire left blending enabled. */
+        g_player_dead=g_player_fire_ticks=0;
+        g_player_x=g_player_z=8.5f; g_player_y=80.62f;
+        flat_set_block_raw(8,80,8,BLOCK_STONE);
+        unsigned char wall[2][32*32*4];
+        for (int bg=0;bg<2;bg++) {
+            glClearColor(bg,1-bg,0,1);
+            glClear(GL_COLOR_BUFFER_BIT);
+            glEnable(GL_BLEND);
+            draw_in_block_overlay();
+            glReadPixels(0,0,32,32,GL_RGBA,GL_UNSIGNED_BYTE,wall[bg]);
+        }
+        assert(!memcmp(wall[0],wall[1],sizeof(wall[0])));
+        int brightest=0;
+        for (int i=0;i<32*32;i++) {
+            int red=wall[0][i*4];
+            if (red>brightest) brightest=red;
+        }
+        assert(brightest>0 && brightest<=26);
+        flat_set_block_raw(8,80,8,BLOCK_GLASS);
+        assert(!player_wall_texture_block());
+        flat_set_block_raw(8,80,8,0);
+        glClearColor(0,0,0,1);
+        puts("Inside stone completely occludes both scene colors at 10% brightness");
         assert(try_release_texture(&tex_chest_entity,"item/chest.png",0));
         assert(try_release_texture(&tex_large_chest_entity,"item/largechest.png",0));
         glEnable(GL_DEPTH_TEST);

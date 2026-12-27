@@ -2972,16 +2972,7 @@ static int passive_mob_update_liquid_state(PassiveMob *m) {
 }
 
 static int passive_mob_inside_opaque_block_125(const PassiveMob *m) {
-    if (!m) return 0;
-    float ey = m->y + m->height * 0.85f;
-    float r = m->width * 0.35f;
-    const float sx[4] = {-1.0f, 1.0f, -1.0f, 1.0f};
-    const float sz[4] = {-1.0f, -1.0f, 1.0f, 1.0f};
-    for (int i = 0; i < 4; ++i) {
-        int id = flat_get_block((int)floorf(m->x + sx[i] * r), (int)floorf(ey), (int)floorf(m->z + sz[i] * r));
-        if (id > 0 && flat_block_is_solid(id) && id != BLOCK_GLASS && id != BLOCK_LEAVES) return 1;
-    }
-    return 0;
+    return m && eye_normal_cube_125(m->x,(double)m->y+m->height*.85f,m->z,m->width);
 }
 
 static int passive_mob_eye_in_water_125(const PassiveMob *m) {

@@ -2766,7 +2766,6 @@ static int g_player_death_time = 0;
 static int g_player_hurt_time = 0;
 static int g_player_max_hurt_time = 10;
 static float g_player_attacked_at_yaw = 0.0f;
-static int g_suffocation_damage_timer = 0;
 static float g_player_yaw = 0.0f, g_player_pitch = 0.0f;
 static float g_player_prev_yaw = 0.0f, g_player_prev_pitch = 0.0f;
 static int g_player_on_ground = 1;

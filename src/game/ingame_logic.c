@@ -740,6 +740,7 @@ static int java47_player_intersects_block(int block_id) {
 
 static int java47_normal_cube_at(int x, int y, int z) {
     int id = flat_get_block(x, y, z);
+    if (!g_mp_connected) return block_is_normal_cube_125(id);
     return id != 0 && flat_light_opacity_for_id(id) >= 255 && flat_block_is_solid(id);
 }
 
@@ -747,10 +748,10 @@ static int java47_open_block_space(int x, int y, int z) {
     return !java47_normal_cube_at(x, y, z) && !java47_normal_cube_at(x, y + 1, z);
 }
 
-static void java47_push_out_of_blocks_sample(double x, double y, double z) {
+static int java47_push_out_of_blocks_sample(double x, double y, double z) {
     int bx = (int)floor(x), by = (int)floor(y), bz = (int)floor(z);
     double local_x = x - (double)bx, local_z = z - (double)bz;
-    if (java47_open_block_space(bx, by, bz)) return;
+    if (java47_open_block_space(bx, by, bz)) return 0;
 
     int direction = -1;
     double nearest = 9999.0;
@@ -763,16 +764,27 @@ static void java47_push_out_of_blocks_sample(double x, double y, double z) {
     else if (direction == 1) g_player_motion_x = 0.1f;
     else if (direction == 4) g_player_motion_z = -0.1f;
     else if (direction == 5) g_player_motion_z = 0.1f;
+    return 1;
 }
 
-static void java47_player_push_out_of_blocks(void) {
+static int java47_player_push_out_of_blocks(void) {
     java47_player_precise_position_ensure();
+    int embedded=0;
     const double corner = (double)0.6f * 0.35;
     double y = g_java47_precise_feet_y + 0.5;
-    java47_push_out_of_blocks_sample(g_java47_precise_x - corner, y, g_java47_precise_z + corner);
-    java47_push_out_of_blocks_sample(g_java47_precise_x - corner, y, g_java47_precise_z - corner);
-    java47_push_out_of_blocks_sample(g_java47_precise_x + corner, y, g_java47_precise_z - corner);
-    java47_push_out_of_blocks_sample(g_java47_precise_x + corner, y, g_java47_precise_z + corner);
+    embedded |= java47_push_out_of_blocks_sample(g_java47_precise_x - corner, y, g_java47_precise_z + corner);
+    embedded |= java47_push_out_of_blocks_sample(g_java47_precise_x - corner, y, g_java47_precise_z - corner);
+    embedded |= java47_push_out_of_blocks_sample(g_java47_precise_x + corner, y, g_java47_precise_z - corner);
+    embedded |= java47_push_out_of_blocks_sample(g_java47_precise_x + corner, y, g_java47_precise_z + corner);
+    /* Push probes stop 0.09 blocks inside the body. Keep clipping motion
+       through the final sliver of overlap without applying another push. */
+    if (!embedded && !g_mp_connected) {
+        int x0=(int)floorf(g_player_x-.30f),x1=(int)ceilf(g_player_x+.30f)-1;
+        int z0=(int)floorf(g_player_z-.30f),z1=(int)ceilf(g_player_z+.30f)-1;
+        for (int x=x0;x<=x1;x++) for (int z=z0;z<=z1;z++)
+            if (!java47_open_block_space(x,(int)floor(y),z)) return 1;
+    }
+    return embedded;
 }
 
 /* Port of the collision order and both step candidates in 1.8.8
@@ -1142,6 +1154,13 @@ static void travel_boat_rider(float strafe,float forward,int water,int lava) {
     g_camera_yaw=g_camera_pitch=g_limb_swing_amount=0;
 }
 
+static void player_tick_suffocation(void) {
+    /* Let normal hurt resistance throttle repeated one-point hits. */
+    if (!g_mp_connected && g_ingame_ticks>=g_stream_suffocation_grace_until_tick &&
+        !stream_generation_near_player_pending(1) && flat_player_suffocation_block())
+        (void)player_attack_entity_from(pex_damage_source_simple(PEX_DAMAGE_IN_WALL),1);
+}
+
 static void ingame_tick(void) {
     player_capabilities_apply_game_mode();
     double prof_ingame_start = profile_begin();
@@ -1292,6 +1311,8 @@ static void ingame_tick(void) {
     int in_water = flat_player_in_water();
     int in_lava = flat_player_in_lava();
     if (!g_mp_connected) {
+        player_tick_suffocation();
+        if (g_player_dead) return;
         player_tick_air();
         if (g_player_dead) return;
     }
@@ -1323,6 +1344,7 @@ static void ingame_tick(void) {
     }
     if (g_sprint_toggle_timer > 0) g_sprint_toggle_timer--;
 
+    int embedded=0;
     /* EntityLivingBase.onLivingUpdate clears tiny residual velocity before
        reading movement input. Leaving sub-0.005 drift alive changes both the
        position threshold cadence and the horizontal deltas seen by movement
@@ -1343,6 +1365,11 @@ static void ingame_tick(void) {
             g_player_z != (float)g_java47_precise_z)
             g_java47_precise_position_valid = 0;
     }
+
+    if (!g_mp_connected && !g_ridden_boat && !g_sleep_ticks &&
+        g_mp_join_backend!=PEX_MP_JOIN_BACKEND_JAVA_PROTOCOL_47JE &&
+        !g_stream_remap_in_progress && !stream_generation_near_player_pending(1))
+        embedded=java47_player_push_out_of_blocks();
 
     float strafe = 0.0f;
     float forward = 0.0f;
@@ -1437,17 +1464,6 @@ static void ingame_tick(void) {
     else if (g_jump_ticks > 0) --g_jump_ticks;
 
     int swimming = (in_water || in_lava) && !g_creative_flying;
-
-    int suff_block = g_mp_connected ? 0 : flat_player_suffocation_block();
-    if (suff_block) {
-        g_suffocation_damage_timer++;
-        if (g_suffocation_damage_timer >= 20) {
-            g_suffocation_damage_timer = 0;
-            (void)player_attack_entity_from(pex_damage_source_simple(PEX_DAMAGE_IN_WALL), 1);
-        }
-    } else {
-        g_suffocation_damage_timer = 0;
-    }
 
     if (g_ridden_boat) {
         travel_boat_rider(strafe*.98f,forward*.98f,in_water,in_lava);
@@ -1560,10 +1576,11 @@ static void ingame_tick(void) {
             g_player_motion_z *= 0.4f;
         }
         if (java_in_web) g_player_motion_x = g_player_motion_y = g_player_motion_z = 0.0f;
-    } else if (swimming || player_near_boat() || (leaving_water && !in_ladder && !g_creative_flying) ||
+    } else if (embedded || swimming || player_near_boat() || (leaving_water && !in_ladder && !g_creative_flying) ||
                (!g_mp_connected && entity_block_contacts(g_player_x+g_player_motion_x,
                    g_player_y-1.62f,g_player_z+g_player_motion_z,.3f,1.8f,BLOCK_CACTUS))) {
-        /* Clip to the inset cactus face. Rejecting the entire horizontal
+        /* Axis clipping permits leaving a block already intersecting the body.
+           Clip to the inset cactus face. Rejecting the entire horizontal
            step can leave the player outside the block's damage region.
            Vertical clipping first also lets the player clear a bank on
            the first dry tick after leaving water. */

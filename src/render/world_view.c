@@ -11073,20 +11073,18 @@ static void draw_multiplayer_name_tags(const FlatFrustum *fr, int remote_player_
     glColor4f(1, 1, 1, 1);
 }
 
-static int overlay_tile_for_block(int id) {
-    if (id == BLOCK_WATER || id == BLOCK_STILL_WATER) return liquid_top_tile_for_block(id);
-    if (id == BLOCK_LAVA || id == BLOCK_STILL_LAVA) return liquid_top_tile_for_block(id);
-    if (id == BLOCK_GRASS) return 2;
-    if (id == BLOCK_STONE) return 1;
-    if (id == BLOCK_DIRT) return 2;
-    if (id == BLOCK_COBBLESTONE) return 16;
-    if (id == BLOCK_BEDROCK) return 17;
-    if (id == BLOCK_PLANKS) return 4;
-    if (id == BLOCK_LOG) return 20;
-    if (id == BLOCK_SAND) return 18;
-    if (id == BLOCK_GRAVEL) return 19;
-    if (id == BLOCK_FURNACE) return furnace_side_tile();
-    return 1;
+/* ItemRenderer uses a separate texture lookup after the eye test. Its
+   fallback probes are relative to the floored position, in last-hit order. */
+static int player_wall_texture_block(void) {
+    if (!flat_player_suffocation_block()) return 0;
+    int x=(int)floorf(g_player_x),y=(int)floorf(g_player_y),z=(int)floorf(g_player_z);
+    int id=flat_get_block(x,y,z);
+    if (block_is_normal_cube_125(id)) return id;
+    for (int i=0;i<8;i++) {
+        int near_id=flat_get_block(x-!(i&1),y-!(i&2),z-!(i&4));
+        if (block_is_normal_cube_125(near_id)) id=near_id;
+    }
+    return id;
 }
 
 static void draw_player_fire_overlay_125(void) {
@@ -11118,52 +11116,48 @@ static void draw_player_fire_overlay_125(void) {
     glColor4f(1, 1, 1, 1);
 }
 
-static void draw_in_block_overlay(void) {
-    int id = flat_player_suffocation_block();
-    int liquid_eye = flat_player_head_block();
-    if (!id && (liquid_eye == BLOCK_WATER || liquid_eye == BLOCK_STILL_WATER ||
-                liquid_eye == BLOCK_LAVA || liquid_eye == BLOCK_STILL_LAVA)) {
-        id = liquid_eye;
-    }
-    if (!id || !tex_terrain.id) return;
-
-    float u0, v0, u1, v1;
-    int water_overlay = (id == BLOCK_WATER || id == BLOCK_STILL_WATER) && tex_water_overlay.id;
-    if (water_overlay) {
-        float yaw = g_player_render_frame.yaw / 64.0f;
-        float pitch = g_player_render_frame.pitch / 64.0f;
-        u0 = 4.0f + yaw; v0 = 4.0f + pitch;
-        u1 = 0.0f + yaw; v1 = 0.0f + pitch;
-    } else {
-        terrain_tile_uv(overlay_tile_for_block(id), &u0, &v0, &u1, &v1);
-    }
-
-    glDisable(GL_FOG);
-    setup_gui_projection();
-    glDisable(GL_DEPTH_TEST);
-    glEnable(GL_TEXTURE_2D);
-    glBindTexture(GL_TEXTURE_2D, water_overlay ? tex_water_overlay.id : tex_terrain.id);
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    if (id == BLOCK_WATER || id == BLOCK_STILL_WATER) {
-        glColor4f(1.0f, 1.0f, 1.0f, 0.50f);
-    } else if (id == BLOCK_LAVA || id == BLOCK_STILL_LAVA) {
-        glColor4f(1.0f, 0.35f, 0.05f, 0.55f);
-    } else {
-        glColor4f(0.55f, 0.55f, 0.55f, 0.65f);
-    }
-
-    /* Source-style "inside block" overlay: a close textured quad over the view. */
+static void draw_eye_quad(float left,float top,float right,float bottom) {
     glBegin(GL_QUADS);
-    glTexCoord2f(u0, v1); glVertex2f(0.0f, (float)g_gui_h);
-    glTexCoord2f(u1, v1); glVertex2f((float)g_gui_w, (float)g_gui_h);
-    glTexCoord2f(u1, v0); glVertex2f((float)g_gui_w, 0.0f);
-    glTexCoord2f(u0, v0); glVertex2f(0.0f, 0.0f);
+    glTexCoord2f(left,bottom);  glVertex3f(-1,-1,-.5f);
+    glTexCoord2f(right,bottom); glVertex3f( 1,-1,-.5f);
+    glTexCoord2f(right,top);    glVertex3f( 1, 1,-.5f);
+    glTexCoord2f(left,top);     glVertex3f(-1, 1,-.5f);
     glEnd();
-
-    glColor4f(1, 1, 1, 1);
 }
 
+static void draw_in_block_overlay(void) {
+    int id=player_wall_texture_block();
+    int water=flat_player_head_in_water() && tex_water_overlay.id;
+    if (!id && !water) return;
+    glDisable(GL_FOG);
+    setup_player_projection(1);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_ALPHA_TEST);
+    glEnable(GL_TEXTURE_2D);
+    if (id && tex_terrain.id) {
+        int tile=block_texture_resolve(id,0,2);
+        if (tile<0) world_face_style(id,2,&tile);
+        /* Fancraft addresses the atlas in 256ths, with a two-texel margin.
+           Blending stays off even though the source color has half alpha. */
+        float u=(tile%16)/256.f,v=(tile/16)/256.f;
+        glBindTexture(GL_TEXTURE_2D,tex_terrain.id);
+        glDisable(GL_BLEND);
+        glColor4f(.1f,.1f,.1f,.5f);
+        draw_eye_quad(u+17.99f/256,v-2.f/256,u-2.f/256,v+17.99f/256);
+    }
+    if (water) {
+        float u=-g_player_render_frame.yaw/64.f,v=g_player_render_frame.pitch/64.f;
+        float light=flat_light_brightness((int)floorf(g_player_x),(int)floorf(g_player_y),(int)floorf(g_player_z));
+        glBindTexture(GL_TEXTURE_2D,tex_water_overlay.id);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+        glColor4f(light,light,light,.5f);
+        draw_eye_quad(u+4,v,u,v+4);
+        glDisable(GL_BLEND);
+    }
+    glColor4f(1,1,1,1);
+    glEnable(GL_ALPHA_TEST);
+}
 
 #if defined(PEX_PLATFORM_PSP) && defined(PEX_PSP_FAST_WORLD) && PEX_PSP_FAST_WORLD
 /* PSP emergency world renderer.

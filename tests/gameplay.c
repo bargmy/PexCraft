@@ -4914,6 +4914,56 @@ int main(int argc, char **argv) {
     assert(flat_get_block(7, 60, 9) == BLOCK_STONE);
     assert(block_is_water(flat_get_block(4, 60, 12)) && flat_get_level(4, 60, 12) == 8);
 
+    /* The downward lava flow just replaced the water around the player. */
+    int prev_mode=g_game_mode;
+    g_player_x=7.5f; g_player_z=9.5f; g_player_y=60.62f;
+    assert(flat_player_suffocation_block()==BLOCK_STONE);
+    assert(player_wall_texture_block()==BLOCK_STONE);
+    g_player_health=20; g_hearts_life=0;
+    g_game_mode=1;
+    player_tick_suffocation();
+    assert(g_player_health==20);
+    g_game_mode=0;
+    for (int tick=0;tick<=10;tick++) {
+        if (g_hearts_life) --g_hearts_life;
+        player_tick_suffocation();
+        assert(g_player_health==(tick<10?19:18));
+    }
+    g_player_health=20; g_hearts_life=g_player_hurt_time=0;
+    g_game_mode=prev_mode;
+    player_capabilities_apply_game_mode();
+    g_player_y=61.1f;
+    assert(!flat_player_suffocation_block()); /* only the torso intersects */
+    g_player_y=60.92f;
+    assert(flat_player_suffocation_block()==BLOCK_STONE);
+    g_player_y=60.94f;
+    assert(!flat_player_suffocation_block());
+    g_player_y=60.62f; g_player_z=10.23f;
+    assert(flat_player_suffocation_block()==BLOCK_STONE);
+    g_player_z=10.25f;
+    assert(!flat_player_suffocation_block());
+    g_player_z=9.5f;
+    g_sleep_ticks=1;
+    assert(!flat_player_suffocation_block());
+    g_sleep_ticks=0;
+    g_java47_precise_position_valid=0;
+    g_player_motion_x=g_player_motion_z=0;
+    assert(java47_player_push_out_of_blocks());
+    assert(g_player_motion_x==.1f);
+    java47_player_move_entity(g_player_motion_x,0,g_player_motion_z,0,0);
+    assert(fabsf(g_player_x-7.6f)<.0001f);
+    g_player_x=8.24f;
+    g_player_motion_x=.035f;
+    assert(java47_player_push_out_of_blocks() && g_player_motion_x==.035f);
+    java47_player_move_entity(g_player_motion_x,0,0,0,0);
+    assert(g_player_x>8.27f);
+    g_player_x=8.31f;
+    assert(!java47_player_push_out_of_blocks());
+    g_java47_precise_position_valid=0;
+    g_player_motion_x=g_player_motion_z=0;
+    g_player_x=5.5f; g_player_y=61.62f; g_player_z=5.5f;
+    puts("Lava-formed stone, eye bounds, wall damage and escape passed");
+
     /* Isolate the budget fixture from pending ticks in the pool above. */
     fluid_reset();
     /* One evaporating cell leaves an odd budget for the falling sources. */

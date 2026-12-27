@@ -80,6 +80,7 @@ Evidence — [block and circuit comparisons](docs/gameplay-repair-plan.md), [dim
 | --- | --- | --- |
 | [x] Title screen | Random threshold for swapping logo letters | Random draw below 0.0001 |
 | [x] Select World scrolling | Fancraft GuiSlot and GuiWorldSlot row positions, 18-pixel wheel steps, drags, short-list centering and scroll limit | 427×240 GUI, 11 synthetic worlds with fourth-row GL readback and clipped click targets, then two worlds |
+| [x] Inside-block textures | Fancraft normal-cube classification and side 2 texture indices for all 52 normal cubes | IDs 1–124. Separate OpenGL test confirms stone hides both test backgrounds at 10% brightness. |
 | [x] Light registry | Opacity, emission and neighbor brightness flags | IDs 0–124 with normal water |
 | [x] Light propagation | Settled sky and block light across a chunk boundary | 15 tunnel cells × 2 channels × 13 edits, all 390 values in each of two runs |
 | [x] Face visibility | Draw or cull decision | 67 terrain and liquid IDs × 125 neighbors × 6 faces × 2 leaf modes, 100,500 decisions at default metadata |
