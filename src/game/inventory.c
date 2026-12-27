@@ -8032,6 +8032,35 @@ static void drop_block_no_particles(int x, int y, int z, int drop_ok) {
     if (drop_ok && id != BLOCK_SNOW_LAYER) drop_harvest_at(x,y,z,id,meta,NULL);
 }
 
+static int vine_supported_faces(int x,int y,int z,int faces) {
+    static const int dx[]={0,-1,0,1}, dz[]={1,0,-1,0};
+    int above=flat_get_block(x,y+1,z);
+    int inherited=above==BLOCK_VINE ? flat_get_meta(x,y+1,z) : 0;
+    for (int i=0;i<4;i++) {
+        int bit=1<<i;
+        if (!(faces&bit) || (inherited&bit)) continue;
+        int a=x+dx[i],c=z+dz[i];
+        /* A streamed-out neighbor cannot prove a vine has lost support. */
+        if (!flat_chunk_generated_at_block(a,c)) continue;
+        if (!vine_supports_attachment(flat_get_block(a,y,c))) faces&=~bit;
+    }
+    return faces || vine_supports_attachment(above) ? faces : -1;
+}
+
+static void update_vine_column(int x,int y,int z) {
+    for (;y>=FLAT_WORLD_Y_MIN && flat_get_block(x,y,z)==BLOCK_VINE;y--) {
+        int old=flat_get_meta(x,y,z)&15;
+        int faces=vine_supported_faces(x,y,z,old);
+        if (faces==old) break;
+        if (faces<0) {
+            /* Removal notifies the next vine through flat_set_block. */
+            flat_set_block(x,y,z,0);
+            break;
+        }
+        flat_set_meta_raw(x,y,z,faces);
+    }
+}
+
 /* Java notifies the six face neighbors. Water beside a cane root is
    diagonal to the cane itself, so draining it alone does not break it. */
 static void update_column_plant_neighbors(int x,int y,int z) {
@@ -8039,6 +8068,7 @@ static void update_column_plant_neighbors(int x,int y,int z) {
     for (int i=0;i<6;i++) {
         int a=x+dirs[i][0], b=y+dirs[i][1], c=z+dirs[i][2];
         int id=flat_get_block(a,b,c);
+        if (id==BLOCK_VINE) update_vine_column(a,b,c);
         if ((id==BLOCK_CACTUS && !cactus_can_stay_at(a,b,c)) ||
             (id==BLOCK_REEDS && !reeds_can_stay_at(a,b,c)))
             drop_block_no_particles(a,b,c,1);
@@ -11057,8 +11087,9 @@ static int placement_supported(int id, int x, int y, int z, int below, int face)
         case BLOCK_STONE_PRESSURE_PLATE: case BLOCK_WOOD_PRESSURE_PLATE:
             return block_is_normal_cube_125(below) || below == BLOCK_FENCE;
         case BLOCK_VINE:
-            if (face == 1) return block_is_normal_cube_125(flat_get_block(x,y+1,z));
-            return face >= 2 && ladder_supported(x,y,z,face);
+            if (face==1) return vine_supports_attachment(flat_get_block(x,y+1,z));
+            return face>=2 && face<=5 && vine_supports_attachment(
+                flat_get_block(x+(face==4)-(face==5),y,z+(face==2)-(face==3)));
         default: return 1;
     }
 }

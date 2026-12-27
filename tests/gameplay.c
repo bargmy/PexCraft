@@ -4036,6 +4036,39 @@ static void test_support_and_monsters(void) {
     int cx=flat_local_chunk_x(0), cz=flat_local_chunk_z(0);
     g_flat_world_chunk_generated[cz][cx]=1;
     g_flat_chunk_world_cx[cz][cx]=g_flat_chunk_world_cz[cz][cx]=0;
+    for (int id=0;id<=124;id++)
+        assert(vine_supports_attachment(id)==(block_is_normal_cube_125(id) ||
+               id==BLOCK_LEAVES || id==BLOCK_TNT || id==BLOCK_ICE ||
+               id==BLOCK_GLOWSTONE || id==BLOCK_END_PORTAL_FRAME));
+    static unsigned char jungle[32768];
+    GenCanvas canvas={.chunks=1,.blocks=jungle};
+    canvas_set(&canvas,8,90,9,BLOCK_VINE);
+    assert(!canvas_vine_can_place_side(&canvas,8,90,8,2));
+    canvas_set(&canvas,8,90,9,BLOCK_LEAVES);
+    assert(canvas_vine_can_place_side(&canvas,8,90,8,2));
+    /* A hanging face inherits only the matching face above. */
+    flat_set_block(8,104,9,BLOCK_LEAVES);
+    flat_set_block(7,104,8,BLOCK_LOG);
+    for (int y=104;y>=100;y--) {
+        flat_set_block_raw(8,y,8,BLOCK_VINE);
+        flat_set_meta_raw(8,y,8,3);
+    }
+    flat_set_block(7,104,8,0);
+    for (int y=104;y>=100;y--) assert(flat_get_meta(8,y,8)==1);
+    flat_set_block(8,104,9,0);
+    for (int y=104;y>=100;y--) assert(!flat_get_block(8,y,8));
+    flat_set_block(8,105,8,BLOCK_STONE);
+    flat_set_block_raw(8,104,8,BLOCK_VINE);
+    flat_set_block(8,104,9,BLOCK_GLASS);
+    assert(flat_get_block(8,104,8)==BLOCK_VINE);
+    flat_set_block(8,105,8,0);
+    assert(!flat_get_block(8,104,8));
+#if defined(__linux__)
+    unsigned long long rss,peak;
+    get_app_memory_mb(&rss,&peak);
+    assert(rss>0 && peak>=rss);
+    printf("Process memory %llu MB, peak %llu MB\n",rss,peak);
+#endif
     int rails[]={BLOCK_RAILS,BLOCK_POWERED_RAIL,BLOCK_DETECTOR_RAIL};
     int dx[]={1,-1,0,0}, dz[]={0,0,-1,1};
     for (int r=0;r<3;r++) for (int i=0;i<4;i++) {
@@ -4290,6 +4323,34 @@ static void test_dimension_decorators(void) {
             assert((get_block_local(blocks,x&15,81,z&15)==BLK_BEDROCK)==(!x && z==-16));
         }
     }
+    /* Seed 21 has 21 caps, three outside the old +/-96 search window.
+       Seed before the far chunks arrive, then save after destroying one. */
+    long long previous_seed=g_world_seed;
+    int previous_dim=g_current_dimension;
+    g_current_dimension=PEX_DIM_END;
+    g_world_seed=21;
+    passive_dragon_crystals_seed_125();
+    assert(passive_dragon_crystal_count_active_125()==21);
+    int distant=0;
+    for (int i=0;i<21;i++) {
+        PexDragonCrystalRuntime125 *c=&g_dragon_crystals_125[i];
+        assert(c->px==c->x+.5f && c->py==c->y && c->pz==c->z+.5f);
+        distant+=abs(c->x)>96 || abs(c->z)>96;
+    }
+    assert(distant==3);
+    g_dragon_crystals_125[0].active=0;
+    FILE *fight=tmpfile();
+    assert(fight);
+    passive_dragon_crystal_state_write_binary_125(fight);
+    rewind(fight);
+    passive_dragon_crystal_state_read_binary_125(fight,41);
+    fclose(fight);
+    passive_dragon_crystals_seed_125();
+    assert(passive_dragon_crystal_count_active_125()==20);
+    memset(g_dragon_crystals_125,0,sizeof(g_dragon_crystals_125));
+    g_dragon_crystals_seeded_125=0;
+    g_world_seed=previous_seed;
+    g_current_dimension=previous_dim;
     g_java_terrain=2;
     end_fill_blocks(&ep,0,-1,blocks);
     assert(get_block_local(blocks,0,81,0)!=BLK_BEDROCK);

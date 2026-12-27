@@ -20,6 +20,18 @@ static void get_app_memory_mb(unsigned long long *used_mb, unsigned long long *p
     *used_mb = 0;
     *peak_mb = 0;
 
+#if defined(__linux__)
+    FILE *status=fopen("/proc/self/status","r");
+    if (!status) return;
+    char line[256];
+    unsigned long long kb;
+    while (fgets(line,sizeof(line),status)) {
+        if (sscanf(line,"VmRSS: %llu kB",&kb)==1) *used_mb=kb/1024;
+        if (sscanf(line,"VmHWM: %llu kB",&kb)==1) *peak_mb=kb/1024;
+        if (*used_mb && *peak_mb) break;
+    }
+    fclose(status);
+#else
     static int resolved = 0;
     static PexGetProcessMemoryInfoFn fn = NULL;
     if (!resolved) {
@@ -37,6 +49,7 @@ static void get_app_memory_mb(unsigned long long *used_mb, unsigned long long *p
         *used_mb = (unsigned long long)(pmc.WorkingSetSize / (1024ULL * 1024ULL));
         *peak_mb = (unsigned long long)(pmc.PeakWorkingSetSize / (1024ULL * 1024ULL));
     }
+#endif
 }
 
 
@@ -775,7 +788,10 @@ static void draw_hud(void) {
             get_app_memory_mb(&used_mb, &peak_mb);
             last_memory_update = memory_now;
         }
-        snprintf(line, sizeof(line), "Memory usage %lluMB/%lluMB", used_mb, peak_mb);
+        if (used_mb && peak_mb)
+            snprintf(line, sizeof(line), "Memory %llu MB (peak %llu MB)", used_mb, peak_mb);
+        else
+            snprintf(line, sizeof(line), "Memory unavailable");
         draw_text(line, 2, y, 14737632); y += 10;
 
         snprintf(line, sizeof(line), "Frame %.1fms avg %.1fms p50 %.1f p95 %.1f p99 %.1f",

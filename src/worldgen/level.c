@@ -2232,11 +2232,26 @@ static void canvas_place_waterlily(GenCanvas *cv, JavaRandom *r, int x, int y, i
         if(yy>0 && yy<128 && canvas_get(cv,xx,yy,zz)==0 && cv_is_water_id(canvas_get(cv,xx,yy-1,zz))) canvas_set(cv,xx,yy,zz,BLK_LILY_PAD);
     }
 }
+/* BlockVine checks normal rendering and movement blocking, not opacity.
+   Shared by the standalone terrain generator and live neighbor updates. */
+static int vine_supports_attachment(int id) {
+    static const unsigned char support[125]={
+        [1]=1,[2]=1,[3]=1,[4]=1,[5]=1,[7]=1,[12]=1,[13]=1,[14]=1,[15]=1,
+        [16]=1,[17]=1,[18]=1,[19]=1,[21]=1,[22]=1,[23]=1,[24]=1,[25]=1,
+        [35]=1,[41]=1,[42]=1,[43]=1,[45]=1,[46]=1,[47]=1,[48]=1,[49]=1,
+        [52]=1,[56]=1,[57]=1,[58]=1,[61]=1,[62]=1,[73]=1,[74]=1,[79]=1,
+        [80]=1,[82]=1,[84]=1,[86]=1,[87]=1,[88]=1,[89]=1,[91]=1,[95]=1,
+        [97]=1,[98]=1,[99]=1,[100]=1,[103]=1,[110]=1,[112]=1,[120]=1,
+        [121]=1,[123]=1,[124]=1
+    };
+    return (unsigned)id<sizeof(support) && support[id];
+}
+
 static int canvas_vine_can_place_side(GenCanvas *cv, int x, int y, int z, int side) {
-    if(side == 2) return cv_opaque_id(canvas_get(cv,x,y,z+1));
-    if(side == 3) return cv_opaque_id(canvas_get(cv,x,y,z-1));
-    if(side == 4) return cv_opaque_id(canvas_get(cv,x+1,y,z));
-    if(side == 5) return cv_opaque_id(canvas_get(cv,x-1,y,z));
+    if(side == 2) return vine_supports_attachment(canvas_get(cv,x,y,z+1));
+    if(side == 3) return vine_supports_attachment(canvas_get(cv,x,y,z-1));
+    if(side == 4) return vine_supports_attachment(canvas_get(cv,x+1,y,z));
+    if(side == 5) return vine_supports_attachment(canvas_get(cv,x-1,y,z));
     return 0;
 }
 static int canvas_vine_meta_for_side(int side) {
@@ -4849,12 +4864,18 @@ static void end_place_spike(unsigned char *blocks, int cx, int cz, JavaRandom *r
 /* The +8 decoration offset and four-block maximum radius limit the
    contributors to this chunk and its west, north and northwest neighbors.
    Sample pristine terrain so generation order cannot truncate a foundation. */
+static int end_spike_candidate(int sx,int sz,int *x,int *z,JavaRandom *r) {
+    jr_set_seed(r,(int64_t)((uint64_t)sx*341873128712ULL+(uint64_t)sz*132897987541ULL));
+    if (jr_next_int_bound(r,5)) return 0;
+    *x=sx*16+8+jr_next_int_bound(r,16);
+    *z=sz*16+8+jr_next_int_bound(r,16);
+    return 1;
+}
+
 static void end_spike_from(EndProvider *ep,int sx,int sz,int cx,int cz,unsigned char *blocks) {
     JavaRandom r;
-    jr_set_seed(&r,(int64_t)((uint64_t)sx*341873128712ULL+(uint64_t)sz*132897987541ULL));
-    if (jr_next_int_bound(&r,5)) return;
-    int x=sx*16+8+jr_next_int_bound(&r,16);
-    int z=sz*16+8+jr_next_int_bound(&r,16);
+    int x,z;
+    if (!end_spike_candidate(sx,sz,&x,&z,&r)) return;
     int height=6+jr_next_int_bound(&r,32);
     int radius=1+jr_next_int_bound(&r,4);
     int x0=cx*16,z0=cz*16;

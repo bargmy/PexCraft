@@ -118,7 +118,7 @@ static float pex_clamp_float(float v, float lo, float hi) {
 
 static int g_passive_dragon_killed_125 = 0;
 
-#define PEX_DRAGON_CRYSTAL_MAX_125 16
+#define PEX_DRAGON_CRYSTAL_MAX_125 128
 typedef struct PexDragonCrystalRuntime125 {
     int active;
     int x, y, z;
@@ -4815,25 +4815,50 @@ static int passive_dragon_find_index_125(const PassiveMob *dragon) {
     return (idx >= 0 && idx < MAX_PASSIVE_MOBS) ? (int)idx : -1;
 }
 
+static void dragon_crystal_add(int index,int x,int y,int z) {
+    g_dragon_crystals_125[index]=(PexDragonCrystalRuntime125){
+        .active=1,.x=x,.y=y+1,.z=z,.px=x+.5f,.py=y+1,.pz=z+.5f,
+        .health=5,.inner_rotation=rand()%100000,.beam_dragon_index=-1
+    };
+}
+
 static void passive_dragon_crystals_seed_125(void) {
     if (g_dragon_crystals_seeded_125 || g_current_dimension != PEX_DIM_END || g_passive_dragon_killed_125) return;
-    /* Version 3 can place a cap in either half of the receiving chunk. */
-    int count = 0;
-    for (int x = -96; x <= 96 && count < PEX_DRAGON_CRYSTAL_MAX_125; ++x)
-    for (int z = -96; z <= 96 && count < PEX_DRAGON_CRYSTAL_MAX_125; ++z) {
-        if (g_java_terrain<3 && ((x&15)<8 || (z&15)<8)) continue;
-        if (!flat_chunk_has_render_data_at_block(x,z)) continue;
-        for (int y = 127; y >= 7; --y) {
-            if (flat_get_block(x,y,z) != BLOCK_BEDROCK || flat_get_block(x,y-1,z) != BLOCK_OBSIDIAN) continue;
-            PexDragonCrystalRuntime125 *c = &g_dragon_crystals_125[count++];
-            memset(c,0,sizeof(*c));
-            c->active = 1;
-            c->x = x; c->y = y+1; c->z = z;
-            c->px = x+0.5f; c->py = y+1; c->pz = z+0.5f;
-            c->health = 5;
-            c->inner_rotation = rand()%100000;
-            c->beam_dragon_index = -1;
-            break;
+    int count=0;
+    if (g_java_terrain>=3) {
+        /* Entering from the east often leaves the far side of the island unloaded.
+           Replay candidate chunks without loading them into the player's world. */
+        EndProvider *ep=malloc(sizeof(*ep));
+        unsigned char *blocks=malloc(32768);
+        if (!ep || !blocks) { free(ep); free(blocks); return; }
+        end_provider_init(ep,g_world_seed);
+        for (int sx=-12;sx<=11;sx++) for (int sz=-12;sz<=11;sz++) {
+            JavaRandom rng;
+            int x,z;
+            if (!end_spike_candidate(sx,sz,&x,&z,&rng)) continue;
+            int loaded=flat_chunk_generated_at_block(x,z);
+            if (!loaded) end_fill_blocks(ep,floor_div16(x),floor_div16(z),blocks);
+            for (int y=127;y>=7;y--) {
+                int id=loaded ? flat_get_block(x,y,z) : get_block_local(blocks,x&15,y,z&15);
+                if (id!=BLOCK_BEDROCK) continue;
+                int below=loaded ? flat_get_block(x,y-1,z) : get_block_local(blocks,x&15,y-1,z&15);
+                if (below==BLOCK_OBSIDIAN && count<PEX_DRAGON_CRYSTAL_MAX_125)
+                    dragon_crystal_add(count++,x,y,z);
+                break;
+            }
+        }
+        end_provider_free(ep);
+        free(ep);
+        free(blocks);
+    } else {
+        /* Original terrain used only the upper half of each chunk. */
+        for (int x=-96;x<=96 && count<16;x++) for (int z=-96;z<=96 && count<16;z++) {
+            if ((x&15)<8 || (z&15)<8 || !flat_chunk_generated_at_block(x,z)) continue;
+            for (int y=127;y>=7;y--) {
+                if (flat_get_block(x,y,z)!=BLOCK_BEDROCK || flat_get_block(x,y-1,z)!=BLOCK_OBSIDIAN) continue;
+                dragon_crystal_add(count++,x,y,z);
+                break;
+            }
         }
     }
     g_dragon_crystals_seeded_125 = 1;
@@ -4852,7 +4877,7 @@ static PexDragonCrystalRuntime125 *passive_dragon_nearest_crystal_125(PassiveMob
     float best_d2 = range * range;
     for (int i = 0; i < PEX_DRAGON_CRYSTAL_MAX_125; ++i) {
         PexDragonCrystalRuntime125 *c = &g_dragon_crystals_125[i];
-        if (!c->active || c->health <= 0) continue;
+        if (!c->active || c->health <= 0 || !flat_chunk_generated_at_block(c->x,c->z)) continue;
         float dx = c->px - dragon->x;
         float dy = c->py - (dragon->y + dragon->height * 0.5f);
         float dz = c->pz - dragon->z;
@@ -4921,7 +4946,7 @@ static int passive_dragon_crystal_segment_hit_125(float x0, float y0, float z0,
     PexDragonCrystalRuntime125 *best_c = NULL;
     for (int i = 0; i < PEX_DRAGON_CRYSTAL_MAX_125; ++i) {
         PexDragonCrystalRuntime125 *c = &g_dragon_crystals_125[i];
-        if (!c->active || c->health <= 0) continue;
+        if (!c->active || c->health <= 0 || !flat_chunk_generated_at_block(c->x,c->z)) continue;
         float radius = 1.f + padding;
         FlatAABB b = {c->px-radius,c->py-radius,c->pz-radius,
                       c->px+radius,c->py+radius,c->pz+radius};
@@ -9463,7 +9488,7 @@ static void passive_dragon_crystals_draw_125(float partial) {
     passive_fast_set_tint(1,1,1);
     for (int i = 0; i < PEX_DRAGON_CRYSTAL_MAX_125; ++i) {
         PexDragonCrystalRuntime125 *c = &g_dragon_crystals_125[i];
-        if (!c->active) continue;
+        if (!c->active || !flat_chunk_generated_at_block(c->x,c->z)) continue;
         float age = c->inner_rotation + partial;
         float bob = 0.5f + 0.5f*sinf(age*0.2f);
         glPushMatrix();
