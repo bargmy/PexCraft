@@ -35,6 +35,15 @@ rpmbuild -bb --define "_topdir $tmp/rpm" --define "_sourcedir $root" \
     --define "build_version $PEX_VERSION" packaging/linux/pexcraft.spec
 cp "$tmp"/rpm/RPMS/x86_64/*.rpm "$tmp/packages/"
 cp packaging/linux/PKGBUILD "$tmp/"
+# makepkg queries installed packages for .BUILDINFO even with --nodeps.
+# Ubuntu runners have pacman tools but no initialized system database.
+mkdir "$tmp/pacman-db"
+export PACMAN="$tmp/pacman"
+cat >"$PACMAN" <<'SH'
+#!/bin/sh
+exec pacman --config "${PACMAN_CONF:-/etc/pacman.conf}" --dbpath "$0-db" "$@"
+SH
+chmod +x "$PACMAN"
 cp "${MAKEPKG_CONF:-/etc/makepkg.conf}" "$tmp/makepkg.conf"
 echo "PKGEXT='.pkg.tar.zst'" >> "$tmp/makepkg.conf"
 (cd "$tmp" && makepkg --config "$tmp/makepkg.conf" --nodeps --nosign --noconfirm)
@@ -47,7 +56,7 @@ rpmkeys -K ./*.rpm
 rpm -qpR ./*.rpm | grep 'libSDL2-2.0.so.0'
 mkdir "$tmp/rpm-check" "$tmp/arch-check"
 rpm2cpio ./*.rpm | (cd "$tmp/rpm-check" && cpio -idm --quiet)
-pacman -Qp ./*.pkg.tar.zst
+"$PACMAN" -Qp ./*.pkg.tar.zst
 bsdtar -xf ./*.pkg.tar.zst -C "$tmp/arch-check" usr
 for format in deb rpm arch; do
     test -x "$tmp/$format-check/usr/bin/pexcraft"
