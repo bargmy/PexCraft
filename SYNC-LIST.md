@@ -82,9 +82,58 @@ Evidence — [block and circuit comparisons](docs/gameplay-repair-plan.md), [dim
 
 Evidence — [lighting and face comparisons](docs/gameplay-repair-plan.md), [lighting review](docs/java-1.2.5-review.md), [debris and light fixtures](tests/gameplay.c).
 
+## Unsynced with Java 1.2.5
+
+**Confirmed** means a comparison found a difference or the current implementation lacks part of the interaction. **Needs comparison** means the available evidence cannot establish equality. An unchecked item in that second group is an investigation, not a confirmed bug.
+
+### Confirmed differences and missing behavior
+
+| Open item | What differs today | What to compare after the fix |
+| --- | --- | --- |
+| [ ] Mineshafts | A fixed set of corridors, a crossing and a side room replaces branching generation | Piece order, bounds, height, rails, supports, webs, chests and cave spider spawners for the same seeds |
+| [ ] Populated Overworld | Seeds 123456 and 42 have 215 and 602 differing block IDs respectively, plus 197 and 332 metadata-only differences | Compare IDs and metadata after each population stage, including writes across chunk edges |
+| [ ] Twin-village region | The wells and doors match, but only 41,021 of 42,240 mapped surface columns match in both top ID and height | Repeat seed 1523398331 at X −708…−445 and Z 146…305. Check underground differences separately |
+| [ ] Water and lava generation | The sampled worlds differ in flowing and stationary fluids, flow levels and some lava contacts | Compare spring placement, downward and sideways spread, hardening and update order |
+| [ ] Natural vegetation | The samples contain differences in tree blocks and leaf metadata despite matching isolated growth plots | Trace decoration order, neighboring trees and leaf flags |
+| [ ] Chest minecarts | Placement, rendering and break drops exist. Storage interaction is missing | Open, transfer, save, reload and break a loaded cart |
+| [ ] Furnace minecarts | The cart exists without the full coal-fueling and propulsion behavior | Fuel duration, push direction, slopes, collisions and reload |
+| [ ] Fishing | Rod registration and durability exist. The local cast-to-catch sequence is incomplete | Casting, hook movement, bites, catches, reeling entities and durability |
+| [ ] Signs | Posts and wall signs can be placed. Text editing is incomplete | Enter, render, save and reload four lines on both types |
+| [ ] Paintings | The item exists without complete wall placement | Motif fit, orientation, overlap, support loss and drops |
+| [ ] Dragon egg | The egg appears after the dragon fight. Its teleport interaction is incomplete | Attack and use, destination selection, particles and falling after support loss |
+| [ ] Brewing interface | The progress display is custom even though potion transformations match | Compare slot positions, progress and bubble animation at fixed brewing ticks |
+
+Evidence — [world generator](src/worldgen/level.c), [interactions and vehicles](src/game/inventory.c), [vehicle rendering](src/render/world_view.c), [dragon fight](src/game/mobs.c), [Java review](docs/java-1.2.5-review.md). The population, fluid and vegetation rows overlap. Their counts cannot be added.
+
+### Needs comparison
+
+Start with spawn and structure population. They affect how easily a player can reproduce a reported seed. Keep controlled tests separate from comparisons of a whole running world.
+
+| Area | Remaining Java comparison |
+| --- | --- |
+| [ ] World spawn | Record the world spawn and actual first player position separately across land, coast and island seeds |
+| [ ] Structure population | Trace random draws, clipping, ground height and generation order across chunks loaded in different sequences |
+| [ ] Stronghold interiors | Compare placed blocks, doors, stairs, libraries, portal rooms, liquid rejection and decoration after layout selection |
+| [ ] Loot and spawners | Check library, mineshaft and smith chest contents slot by slot, then spawner timing, activation and persistence |
+| [ ] Nether and End | Compare raw and populated chunks by seed, fortress pieces, islands, pillars and travel in both directions |
+| [ ] Enchanting | Check bookshelf obstruction, offered costs, eligibility, weights and combinations |
+| [ ] Inventory and brewing | Exercise full inventories, Shift-click conflicts, mixed bottles, interrupted batches and container closure |
+| [ ] Achievements | Check every unlock event, prerequisite and statistic independently of the matching achievement table |
+| [ ] Growth and weather | Compare random-tick selection, growth under cover, storms, lightning, freezing and snow buildup |
+| [ ] Redstone and gravity | Exercise simultaneous updates, long circuits, overlapping pistons, moving entities and unloaded chunk boundaries |
+| [ ] Boats and swimming | Repeat the controlled motion tests with live input, currents, crowded collisions, camera interpolation and wake timing |
+| [ ] Rail travel | Compare passenger motion over curves, slopes, powered rails, collisions and long routes |
+| [ ] Mob AI and combat | Trace spawning, despawning, navigation, sight, pursuit, pushing, attack timing and dragon hitboxes |
+| [ ] Movement and picking | Compare sneak transitions, sprinting, view bobbing, partial-block selection and third-person camera clipping |
+| [ ] End travel | Check Eye trajectories beyond the tolerance-based sample, portal activation and streamed round trips |
+| [ ] Lighting and atmosphere | Compare final rendered smooth lighting, held and dropped items, entities, particles, sky, fog and underwater visibility |
+| [ ] Effects and maps | Check particle lifetimes and motion, End portal animation, map colors and markers, sound triggers, pitch and volume |
+
+**Intentional PexCraft differences** include the debug world, sprint binding, extra Creative stacks, Cruelty achievement and independent boat camera yaw. Track these separately from missing behavior. Browser ports, multiplayer protocols and save-format compatibility are outside this single-player comparison.
+
 ## How to maintain this list
 
-- Add a row only when the Java reference and PexCraft agree on a named output. Record the input range, any exclusions and a test or comparison report.
+- Mark a row as matched only when the Java reference and PexCraft agree on a named output. Record the input range, any exclusions and a test or comparison report.
 - Keep approximate results separate. Boat steering, swimming and Eye of Ender trajectories use numerical tolerances. Passing those tests does not establish exact equality.
 - Recheck affected rows when their implementation changes. The [gameplay suite](tests/gameplay.c) retains many reference values. Historical external comparisons require separate Java probes.
 - Keep browser ports, multiplayer, custom saves and PexCraft-only behavior outside this Java 1.2.5 list.
