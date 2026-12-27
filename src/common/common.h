@@ -2594,6 +2594,7 @@ static int reserve_pending_drops(int required) {
 static FlatVehicle g_vehicles[MAX_VEHICLE_ENTITIES];
 /* Local rider only. The network backend owns its mounts. */
 static FlatVehicle *g_ridden_boat;
+static double g_boat_rider_yaw_pending;
 static JukeboxTile g_jukebox_tiles[MAX_JUKEBOX_TILES];
 static PexPotionEffectState g_player_potion_effects[PEX_POTION_MAX];
 static PexMapData g_map_data[MAX_MAP_DATA];

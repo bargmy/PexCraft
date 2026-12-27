@@ -132,7 +132,7 @@ Start with spawn and structure population. They affect how easily a player can r
 | [ ] Lighting and atmosphere | Compare final rendered smooth lighting, held and dropped items, entities, particles, sky, fog and underwater visibility |
 | [ ] Effects and maps | Check particle lifetimes and motion, End portal animation, map colors and markers, sound triggers, pitch and volume |
 
-**Intentional PexCraft differences** include the debug world, sprint binding, extra Creative stacks, Cruelty achievement and independent boat camera yaw. Track these separately from missing behavior. Browser ports, multiplayer protocols and save-format compatibility are outside this single-player comparison.
+**Intentional PexCraft differences** include the debug world, sprint binding, extra Creative stacks and the Cruelty achievement. Track these separately from missing behavior. Browser ports, multiplayer protocols and save-format compatibility are outside this single-player comparison.
 
 ## Fancraft source audit · 27 December 2026
 
@@ -147,6 +147,7 @@ Compared the supplied Fancraft client with PexCraft `b372db9`. The inventory cov
 | Enchantment IDs | All 21 agree | Scanned IDs 0–255 in `Enchantment.enchantmentsList` and [valid_enchantment_id](src/common/common.h). Effects and availability differ. |
 | Biome spawn lists | 69 of 69 ordered lists agree after fixes | Repeated the comparison of entity IDs, weights and group limits for 23 biomes × 3 categories. Removed extra animals and squid from Hell and Sky, removed squid from both mushroom biomes and moved ocelots to the end of both jungle monster lists. The original audit matched 61 lists. |
 | Map palette | 29 of 124 indices agree | Compared `Block.blocksList[id].blockMaterial.materialMapColor.colorIndex` with [pex_map_top_block_color_index](src/game/inventory.c) for IDs 1–124. Stone is 11 versus 6, glass 0 versus 6 and gold ore 11 versus 30, Fancraft first. These are lookup differences, not counts of incorrect rendered pixels. |
+| Boat camera | All 10 sampled turns and remount agree | Fancraft `Entity.updateRidden` with an `EntityBoat` and [PexCraft riding tests](tests/gameplay.c). The view follows half the accumulated turn, capped at 10° per tick, after movement and held-item updates. Includes wraparound, reversal, residual turn and remount reset. |
 | Breeding | Mixed pairs rejected in both orders after fixes | [AI tests](tests/gameplay.c) cover cows and mooshrooms, interrupted courtship, birth on update 60, heart particles, calf age −24,000 and parent cooldown 6,000. Fancraft checks exact species for mating. Parent following accepts subclasses, so a cow calf can follow a mooshroom but the reverse fails. |
 
 ### Recommended order of work

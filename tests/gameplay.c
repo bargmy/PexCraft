@@ -2151,6 +2151,38 @@ static void test_boat_riding(void) {
     ingame_right_click();
     assert(g_ridden_boat==v && fabsf(g_player_y-v->y-.82f)<.00002f);
     assert(fabsf(g_player_x-v->x-.4f)<.00002f);
+    /* Fancraft Entity.updateRidden with a real EntityBoat, starting at 350 degrees. */
+    const float hull[]={10,30,50,50,50,30,10,-10,-10,-10};
+    const float view[]={45,55,65,75,85,80,70,60,50,42.5f};
+    g_player_yaw=35;
+    v->yaw=350;
+    for (int i=0;i<10;++i) {
+        v->prev_yaw=v->yaw;
+        v->yaw=hull[i];
+        follow_boat_turn(v);
+        assert(g_player_yaw==view[i]);
+    }
+    toggle_boat_rider(v);
+    toggle_boat_rider(v);
+    v->prev_yaw=v->yaw;
+    follow_boat_turn(v);
+    assert(g_player_yaw==42.5f);
+    /* Let the view turn without mouse correction. Movement uses the
+       heading from before this tick's turn, just like the held item. */
+    FlatVehicle initial=*v;
+    v->prev_yaw=v->yaw=g_player_yaw=g_render_arm_yaw=0;
+    v->mz=.1f;
+    g_gamepad_vk_state['W']=1;
+    ingame_tick();
+    assert(g_player_yaw==-10 && g_render_arm_yaw==0 && g_player_motion_x==0);
+    ingame_tick();
+    assert(g_player_yaw==-20 && g_player_prev_yaw==-10 && g_render_arm_yaw==-5 && g_player_motion_x>0);
+    ingame_tick();
+    assert(g_player_yaw==-30 && v->mx>0);
+    toggle_boat_rider(v);
+    *v=initial;
+    v->prev_yaw=v->yaw=g_player_yaw=0;
+    toggle_boat_rider(v);
     g_gamepad_vk_state['W']=1;
     ingame_tick();
     assert(g_player_motion_z>0 && !g_player_on_ground);
@@ -2172,9 +2204,12 @@ static void test_boat_riding(void) {
         flat_set_fluid(x,140,z,BLOCK_STILL_WATER,0);
     for (int i=2;i<200;++i) {
         float last_z=v->z;
+        /* Hold a fixed world heading for the existing forced-input physics trace. */
+        g_player_yaw=0;
         ingame_tick();
+        if (v->yaw<v->prev_yaw-19.f) assert(g_player_yaw==-10.f);
         assert(v->active && g_ridden_boat==v && v->z>last_z);
-        assert(g_player_yaw==0 && v->x==8.5f && fabsf(v->y-141.2f)<.25f);
+        assert(g_player_prev_yaw==0 && v->x==8.5f && fabsf(v->y-141.2f)<.25f);
         player_render_capture_current(&rider);
         assert(rider.ridden_hull.z==v->z && rider.ridden_hull.prev_z==last_z);
     }
@@ -2186,8 +2221,8 @@ static void test_boat_riding(void) {
     int old_back=g_opts.keys[2], old_sneak=g_opts.keys[5];
     g_opts.keys[2]='S';
     g_opts.keys[5]=16;
-    g_player_yaw=90;
     for (int i=0;i<34;++i) {
+        g_player_yaw=90;
         float mx=v->mx,mz=v->mz, yaw=v->yaw;
         float expected_x=(mx+.2f*g_player_motion_x)*.99f;
         float expected_z=(mz+.2f*g_player_motion_z)*.99f;
@@ -2195,7 +2230,7 @@ static void test_boat_riding(void) {
         if (i==20) g_gamepad_vk_state['S']=1;
         ingame_tick();
         assert(fabsf(v->mx-expected_x)<.00001f && fabsf(v->mz-expected_z)<.00001f);
-        assert(g_player_yaw==90 && fabsf(v->yaw-yaw)<=20.001f);
+        assert(g_player_prev_yaw==90 && fabsf(g_player_yaw-90)<=10.f && fabsf(v->yaw-yaw)<=20.001f);
         assert(fabsf(hypotf(g_player_x-v->x,g_player_z-v->z)-.4f)<.00001f);
         assert(v->mz>0 && (i==0 ? v->mz>mz : v->mz<mz));
         if (i>0 && i<=16) assert(v->mx<mx);
@@ -2215,7 +2250,8 @@ static void test_boat_riding(void) {
     for (int chunk=1;chunk<=3;++chunk)
         g_flat_world_chunk_generated[flat_local_chunk_z(chunk*16)][flat_local_chunk_x(8)]=0;
     v->z=8.5f; v->mz=0; g_player_motion_z=0;
-    seat_boat_rider(v);
+    toggle_boat_rider(v);
+    toggle_boat_rider(v);
     g_player_yaw=90;
     ingame_tick();
     ingame_tick();

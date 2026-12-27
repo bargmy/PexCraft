@@ -29,7 +29,7 @@ An isolated Java 1.2.5 world ran the original plant methods (`ago`, `aer`) and n
 
 Regression tests cover the three-block natural limit, blocked growth, harvesting the middle segment and receiving both drops, delayed support loss, cactus farming, player contact from above and beside, and destruction of dropped items. Rendering checks cover untinted cane sheets and full cactus tiles with inset sides. These tests exercise selected block ticks. Actual time to grow depends on random selection and the active simulation radius.
 
-The earlier boat work compared a controlled Java lake trace through 200 powered ticks, 16 turning ticks, four coasting ticks and 14 reverse ticks. Existing tests also exercise player and mob pushes, currents, collisions, wake particles, independent camera yaw and hull depth. Remaining comparisons include crowded collisions, live camera interpolation, random splash sequences and third-person obstruction near partial blocks.
+The earlier boat work compared a controlled Java lake trace through 200 powered ticks, 16 turning ticks, four coasting ticks and 14 reverse ticks. Existing tests also exercise player and mob pushes, currents, collisions, wake particles, Fancraft rider camera rotation and hull depth. Remaining comparisons include crowded collisions, live camera interpolation, random splash sequences and third-person obstruction near partial blocks.
 
 ## December 25 follow-up
 

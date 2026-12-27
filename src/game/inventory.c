@@ -9639,6 +9639,7 @@ static void seat_boat_rider(const FlatVehicle *v) {
 }
 
 static void toggle_boat_rider(FlatVehicle *v) {
+    g_boat_rider_yaw_pending=0;
     g_player_motion_x=g_player_motion_y=g_player_motion_z=0;
     g_player_fall_distance=0;
     if (v==g_ridden_boat) {

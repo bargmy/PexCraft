@@ -1120,10 +1120,16 @@ static int player_near_boat(void) {
     return 0;
 }
 
-/* The rider produces new motion each tick. The hull consumes a fifth of
-   that motion on its next update. Hull yaw follows the negative travel
-   vector and is not the player look angle. Feeding it back into the
-   controls makes sustained forward input spiral. */
+/* Apply the hull turn after computing this tick's movement from the
+   rider's view. The remaining turn carries over even if the hull stops. */
+static void follow_boat_turn(const FlatVehicle *v) {
+    double pending = g_boat_rider_yaw_pending + (v->yaw - v->prev_yaw);
+    pending -= 360.0 * floor((pending + 180.0) / 360.0);
+    double step = fmax(-10.0, fmin(10.0, pending * .5));
+    g_boat_rider_yaw_pending = pending - step;
+    g_player_yaw = (float)(g_player_yaw + step);
+}
+
 static void travel_boat_rider(float strafe,float forward,int water,int lava) {
     float a=g_player_yaw*(float)M_PI/180.f;
     float drag=water ? .8f : lava ? .5f : .91f;
@@ -1711,6 +1717,7 @@ finish_player_travel:
        around. */
     g_render_arm_pitch += (g_player_pitch - g_render_arm_pitch) * 0.5f;
     g_render_arm_yaw += (g_player_yaw - g_render_arm_yaw) * 0.5f;
+    if (g_ridden_boat && g_ridden_boat->type == FLAT_VEHICLE_BOAT) follow_boat_turn(g_ridden_boat);
     passive_mobs_apply_riding();
     {
         int riding_pig = 0;
