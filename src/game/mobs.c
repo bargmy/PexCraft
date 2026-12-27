@@ -889,14 +889,9 @@ static void passive_mob_drop_itemstack_125(PassiveMob *m, ItemStack st) {
 
 static ItemStack passive_make_random_enchanted_equipment_125(int item_id) {
     ItemStack st = make_stack(item_id, 1, 0);
-    /* Port hook for EntityLiving.dropRareDrop(enchanted=1). Java calls
-       EnchantmentHelper.func_48441_a(rand, stack, 5). Full enchant tables are
-       outside normal-mob stability, but this stores real ItemStack enchant
-       pairs so rare drops can carry enchant NBT-shaped data. */
-    if (item_id == ITEM_SWORD_GOLD || item_id == ITEM_BOW || item_id == ITEM_SWORD_IRON || item_id == ITEM_SHOVEL_IRON) {
-        int lvl = 1 + (rand() % 2);
-        item_stack_set_enchant_125(&st, (item_id == ITEM_BOW) ? 48 : 16, lvl); /* Power or Sharpness */
-    }
+    JavaRandom rng;
+    jr_set_seed(&rng,((int64_t)rand()<<32) | rand());
+    enchant_roll(&rng,&st,5);
     return st;
 }
 

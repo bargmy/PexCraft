@@ -3150,6 +3150,7 @@ static Texture tex_bg, tex_gui, tex_font, tex_terrain, tex_black, tex_pack, tex_
 static Texture tex_font_glyph[256];
 static unsigned char font_glyph_widths[65536];
 static int font_glyph_widths_loaded = 0;
+static Texture tex_enchant, tex_table_book, tex_runes, tex_map_icons;
 static Texture tex_icons, tex_inventory, tex_allitems, tex_workbench, tex_furnace_gui, tex_chest_gui, tex_dispenser_gui, tex_items, tex_achievement, tex_stat_slot, tex_steve, tex_xinput;
 static Texture tex_armor[5][2];
 static Texture tex_mob_pig, tex_mob_sheep, tex_mob_sheep_fur, tex_mob_cow, tex_mob_chicken, tex_mob_saddle;

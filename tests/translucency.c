@@ -665,6 +665,23 @@ int main(void) {
         assert(!memcmp(logo[0],logo[1],4096) && memcmp(logo[0],logo[2],4096));
         puts("Normal and rare title lettering passed");
     }
+    /* Read the last batch of unexplored pixels with the normal GUI cutoff. */
+    g_render_w=g_render_h=32;
+    g_gui_w=g_gui_h=128;
+    g_gui_w_d=g_gui_h_d=128;
+    setup_gui_projection();
+    glMatrixMode(GL_PROJECTION); glLoadIdentity();
+    glOrtho(96,128,128,96,1000,3000);
+    glMatrixMode(GL_MODELVIEW);
+    g_third_person_view=g_selected_hotbar_slot=0;
+    g_inventory[0]=make_stack(ITEM_MAP,1,0);
+    g_map_data[0]=(PexMapData){.active=1,.scale=3};
+    draw_held_map_overlay();
+    unsigned char checkers[8];
+    glReadPixels(0,0,2,1,GL_RGBA,GL_UNSIGNED_BYTE,checkers);
+    assert(checkers[0]<checkers[4] && checkers[4]<224 && checkers[0]>195);
+    assert(glIsEnabled(GL_ALPHA_TEST) && glIsEnabled(GL_TEXTURE_2D));
+    puts("Held map checkerboard and GUI alpha cutoff passed");
     flat_lighting_worker_shutdown();
     SDL_GL_DeleteContext(context);
     SDL_DestroyWindow(window);

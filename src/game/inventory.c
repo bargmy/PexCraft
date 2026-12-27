@@ -6404,6 +6404,8 @@ static ItemStack crafting_output_for_grid(const ItemStack *grid, int gw, int gh)
     return empty;
 }
 
+#include "enchanting.c"
+
 static ItemStack workbench_crafting_output(void) {
     return crafting_output_for_grid(g_workbench_grid, 3, 3);
 }
@@ -6500,7 +6502,9 @@ static int inventory_slot_at(int mx, int my) {
     int rx = mx - inv_x;
     int ry = my - inv_y;
 
-    if (g_screen == SCREEN_WORKBENCH) {
+    if (g_screen == SCREEN_WORKBENCH && g_enchant.active) {
+        if (rx>=24 && rx<42 && ry>=46 && ry<64) return 300;
+    } else if (g_screen == SCREEN_WORKBENCH) {
         for (int row = 0; row < 3; row++) for (int col = 0; col < 3; col++) {
             int sx = 30 + col * 18;
             int sy = 17 + row * 18;
@@ -6674,6 +6678,11 @@ static void inventory_close_local(ScreenId screen) {
 }
 
 static void inventory_mouse_click(int mx, int my, int button) {
+    int enchanting=g_screen==SCREEN_WORKBENCH && g_enchant.active;
+    if (enchanting) {
+        int x=mx-(g_gui_w-176)/2-60, y=my-(g_gui_h-166)/2-14;
+        if (x>=0 && x<108 && y>=0 && y<57) { enchant_select(y/19); return; }
+    }
     int sync_chest_after = (g_mp_connected && g_screen == SCREEN_CHEST);
     int container_h = (g_screen == SCREEN_CHEST && g_open_chest_rows == 6) ? 222 : 166;
     int inv_x = (g_gui_w - 176) / 2;
@@ -6693,7 +6702,12 @@ static void inventory_mouse_click(int mx, int my, int button) {
     if (slot < 0) return;
 
     if (!g_mp_connected && key_down_vk(VK_SHIFT)) {
-        inventory_shift_click(slot);
+        if (enchanting) {
+            if (slot==300 && inventory_transfer(g_workbench_grid,9,36,1,0)) {
+                enchant_refresh();
+                g_save_dirty=1;
+            }
+        } else inventory_shift_click(slot);
         return;
     }
     if (slot == 104 || slot == 309) {
@@ -6720,7 +6734,7 @@ static void inventory_mouse_click(int mx, int my, int button) {
         stack_clear(s);
     } else {
         if (!inventory_slot_accepts_stack(slot, &g_carried_stack)) return;
-        int limit = armor_slot_touched || (brewing_open() && slot>=200 && slot<203) ? 1 : stack_limit_for_id(g_carried_stack.id);
+        int limit = (enchanting && slot==300) || armor_slot_touched || (brewing_open() && slot>=200 && slot<203) ? 1 : stack_limit_for_id(g_carried_stack.id);
         if (stack_empty(s) || stack_same_item(s, &g_carried_stack)) {
             int used = stack_empty(s) ? 0 : s->count;
             int move = button == 0 ? g_carried_stack.count : 1;
@@ -6742,6 +6756,7 @@ static void inventory_mouse_click(int mx, int my, int button) {
         int taken = pex_slot_before.count - remaining;
         if (taken > 0) pex_achievement_on_furnace_taken(pex_slot_before.id, taken);
     }
+    if (enchanting && slot==300) enchant_refresh();
     if (armor_slot_touched) armor_sync_player_armor();
     if (g_mp_connected && pex_net_send_inventory_click(slot, button, 0, &pex_slot_before)) sync_chest_after = 0;
     if (sync_chest_after) pex_net_send_chest_update();
@@ -7058,7 +7073,7 @@ static int ingame_has_context_use_target(void) {
     if (g_mp_connected && key_down_vk(g_opts.keys[5])) return 0;
 
     int target_id = flat_get_block(hit.bx, hit.by, hit.bz);
-    if (target_id == BLOCK_CRAFTING_TABLE ||
+    if (target_id == BLOCK_ENCHANTMENT_TABLE || target_id == BLOCK_CRAFTING_TABLE ||
         target_id == BLOCK_FURNACE || target_id == BLOCK_FURNACE_LIT ||
         target_id == BLOCK_CHEST || target_id == BLOCK_DISPENSER || block_is_door_id(target_id) ||
         target_id == BLOCK_STONE_BUTTON || target_id == BLOCK_LEVER) return 1;
@@ -9064,29 +9079,18 @@ static void player_potion_update_tick(void) {
 }
 
 static int pex_map_top_block_color_index(int id) {
-    switch (id) {
-        case 0: return 0;
-        case BLOCK_GRASS: return 1;
-        case BLOCK_SAND: case BLOCK_SANDSTONE: case BLOCK_GLOWSTONE: return 2;
-        case BLOCK_WOOL: return 3;
-        case BLOCK_FIRE: case BLOCK_TNT: case BLOCK_REDSTONE_LAMP_ON: return 4;
-        case BLOCK_ICE: return 5;
-        case BLOCK_IRON_BLOCK: case BLOCK_IRON_ORE: case BLOCK_STONE: case BLOCK_COBBLESTONE: case BLOCK_STONE_BRICK: return 6;
-        case BLOCK_LEAVES: case BLOCK_TALL_GRASS: case BLOCK_VINE: case BLOCK_CACTUS: return 7;
-        case BLOCK_SNOW_BLOCK: case BLOCK_SNOW_LAYER: return 8;
-        case BLOCK_CLAY: return 9;
-        case BLOCK_DIRT: case BLOCK_FARMLAND: return 10;
-        case BLOCK_WATER: case BLOCK_STILL_WATER: return 12;
-        case BLOCK_LOG: case BLOCK_PLANKS: case BLOCK_CHEST: case BLOCK_CRAFTING_TABLE: case BLOCK_FENCE: case BLOCK_FENCE_GATE: return 13;
-                case BLOCK_LAPIS_BLOCK: case BLOCK_LAPIS_ORE: return 23;
-        case BLOCK_BRICK: case BLOCK_NETHERRACK: case BLOCK_NETHER_BRICK: return 28;
-        case BLOCK_GOLD_BLOCK: case BLOCK_GOLD_ORE: return 30;
-        case BLOCK_DIAMOND_BLOCK: case BLOCK_DIAMOND_ORE: return 24;
-        default:
-            if (block_is_water(id)) return 12;
-            if (id == BLOCK_LAVA || id == BLOCK_STILL_LAVA) return 4;
-            return 6;
-    }
+    /* Material map colors indexed by release block ID, including transparent materials. */
+    static const unsigned char palette[] = {
+         0,11, 1,10,11,13, 7,11,12,12, 4, 4, 2, 2,11,11,
+        11,13, 7, 3, 0,11,11,11,11,13, 3, 0, 0,11, 3, 7,
+         7,11,11, 3,11, 7, 7, 7, 7, 6, 6,11,11,11, 4,13,
+        11,11, 0, 0,11,13,13, 0,11, 6,13, 7,10,11,11,13,
+        13, 0, 0,11,13, 0,11, 6,13,11,11, 0, 0, 0, 8, 5,
+         8, 7, 9, 7,13,13, 7,11, 2, 0, 0, 7, 0, 0, 0,13,
+        13, 9,11,13,13, 6, 0, 7, 7, 7, 7,13,11,11, 1, 7,
+        11,11,11, 7,11, 6, 6, 0, 0,11, 7, 0, 0,
+    };
+    return (unsigned)id<ARRAY_COUNT(palette) ? palette[id] : 6;
 }
 
 static PexMapData *pex_map_find(int id, int create) {
@@ -9121,35 +9125,44 @@ static int pex_map_column_color(PexMapData *m, int mx, int mz, double *last_heig
     int scale = 1 << (m->scale & 7);
     int wx0 = (m->x_center / scale + mx - 64) * scale;
     int wz0 = (m->z_center / scale + mz - 64) * scale;
-    int counts[32]; memset(counts, 0, sizeof(counts));
-    double avg_h = 0.0;
-    int liquid_depth = 0;
-    if (m->dimension == PEX_DIM_NETHER) {
-        /* Java int overflow in ItemMap's ceiling pattern is intentional. */
-        uint32_t n = (uint32_t)wx0 + (uint32_t)wz0 * 231871u;
-        n = n*n*31287121u + n*11u;
-        counts[(n >> 20) & 1 ? 11 : 10] = 10;
-        avg_h = 100;
-    } else for (int dx = 0; dx < scale; ++dx) for (int dz = 0; dz < scale; ++dz) {
-        int wx = wx0 + dx, wz = wz0 + dz;
-        int top_y = FLAT_WORLD_Y_MIN;
-        int top_id = 0;
-        for (int y = FLAT_WORLD_Y_MAX; y >= FLAT_WORLD_Y_MIN; --y) {
-            int id = flat_get_block(wx, y, wz);
-            if (id != 0) { top_y = y; top_id = id; break; }
+    int counts[256]={0};
+    double avg_h=0;
+    int liquid_depth=0;
+    if (m->dimension==PEX_DIM_NETHER || m->dimension==PEX_DIM_END) {
+        uint32_t n=(uint32_t)wx0+(uint32_t)wz0*231871u;
+        n=n*n*31287121u+n*11u;
+        counts[(n>>20)&1 ? BLOCK_STONE : BLOCK_DIRT]=10;
+        avg_h=100;
+    } else for (int dx=0;dx<scale;dx++) for (int dz=0;dz<scale;dz++) {
+        int x=wx0+dx, z=wz0+dz;
+        /* The height map ends just above the highest light blocker. A
+           single plant on that surface can still supply the map color. */
+        int y=FLAT_WORLD_Y_MAX;
+        while (y>=0 && !flat_light_opacity_for_id(flat_get_block(x,y,z))) --y;
+        int id=0;
+        if (y>=0) {
+            if (y<FLAT_WORLD_Y_MAX) ++y;
+            for (;y>=0;y--) {
+                id=flat_get_block(x,y,z);
+                if (pex_map_top_block_color_index(id)) break;
+            }
+            if (y<0) id=0;
+            if (block_is_liquid(id)) {
+                /* ItemMap counts the terminating block below the liquid too. */
+                int h=y, below;
+                do {
+                    below=flat_get_block(x,h--,z);
+                    ++liquid_depth;
+                } while (h>0 && block_is_liquid(below));
+            }
         }
-        if (block_is_water(top_id)) {
-            int y = top_y - 1;
-            while (y >= FLAT_WORLD_Y_MIN && block_is_water(flat_get_block(wx, y, wz))) { liquid_depth++; y--; }
-        }
-        avg_h += (double)top_y / (double)(scale * scale);
-        int c = pex_map_top_block_color_index(top_id);
-        if (c < 0) c = 0;
-        if (c > 31) c = 31;
-        counts[c]++;
+        avg_h+=(double)(y+1)/(scale*scale);
+        counts[(unsigned char)id]++;
     }
-    int best = 0, bestn = -1;
-    for (int i = 0; i < 32; ++i) if (counts[i] > bestn) { bestn = counts[i]; best = i; }
+    int dominant=0;
+    for (int i=1;i<256;i++) if (counts[i]>counts[dominant]) dominant=i;
+    int best=pex_map_top_block_color_index(dominant);
+    liquid_depth/=scale*scale;
     double slope = (avg_h - *last_height) * 4.0 / (double)(scale + 4) + (((mx + mz) & 1) ? 0.2 : -0.2);
     int shade = 1;
     if (slope > 0.6) shade = 2;
@@ -9170,19 +9183,24 @@ static void pex_map_update_data(PexMapData *m) {
     int px = ((int)floorf(g_player_x) - m->x_center) / scale + 64;
     int pz = ((int)floorf(g_player_z) - m->z_center) / scale + 64;
     int radius = 128 / scale;
-    if (m->dimension == PEX_DIM_NETHER) radius /= 2;
+    if (m->dimension == PEX_DIM_NETHER || m->dimension == PEX_DIM_END) radius /= 2;
     if (radius < 1) radius = 1;
     m->tick++;
     int mx = (m->tick & 15);
     for (; mx < 128; mx += 16) {
-        if (mx < px - radius || mx > px + radius) continue;
+        if (mx <= px - radius || mx >= px + radius) continue;
         double last_h = 0.0;
         for (int mz = pz - radius - 1; mz < pz + radius; ++mz) {
-            if (mz < 0 || mz >= 128) continue;
+            if (mz < -1 || mz >= 128) continue;
             int dx = mx - px, dz = mz - pz;
-            if (dx * dx + dz * dz >= radius * radius) continue;
             unsigned char color = (unsigned char)pex_map_column_color(m, mx, mz, &last_h);
-            m->colors[mx + mz * 128] = color;
+            int distance=dx*dx+dz*dz;
+            if (mz<0 || distance>=radius*radius ||
+                (distance>(radius-2)*(radius-2) && !((mx+mz)&1))) continue;
+            if (m->colors[mx+mz*128]!=color) {
+                m->colors[mx+mz*128]=color;
+                g_save_dirty=1;
+            }
         }
     }
 }
@@ -11320,6 +11338,10 @@ static void ingame_right_click_impl(int *clicked_block) {
             return;
         }
         if (use_simple_block(target_id, hit.bx, hit.by, hit.bz, hit.face, held)) return;
+        if (target_id == BLOCK_ENCHANTMENT_TABLE && !g_mp_connected) {
+            enchant_open(hit.bx,hit.by,hit.bz);
+            return;
+        }
         if (target_id == BLOCK_CRAFTING_TABLE) {
             if (g_mp_connected) pex_net_send_block_interact(hit.bx, hit.by, hit.bz, hit.face);
             set_screen(SCREEN_WORKBENCH);

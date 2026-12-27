@@ -414,6 +414,169 @@ static void test_repair_boundaries(void) {
     flat_set_block(8,90,8,0);
 }
 
+static void test_enchanting_and_maps(void) {
+    /* Fancraft EnchantmentHelper, 1024 seeds per item, three offers then a roll. */
+    const int ids[]={261,283,278,310,313,303,267};
+    const uint64_t expected[]={0x43079035f01f5b80ULL,0x6b5f2240707c420bULL,0x529eaabea918174eULL,
+        0x93e25093fbd6b475ULL,0x39ad0b2c18191d29ULL,0xdd8dea5b0cd6c915ULL,0x6de473f5ae6e468dULL};
+    for (int i=0;i<ARRAY_COUNT(ids);i++) {
+        uint64_t hash=0;
+        for (int k=0;k<1024;k++) {
+            JavaRandom rng;
+            jr_set_seed(&rng,k);
+            ItemStack s=make_stack(ids[i],1,0);
+            for (int j=0;j<3;j++) hash=hash*31+enchant_cost(&rng,j,k%33);
+            enchant_roll(&rng,&s,1+k%50);
+            for (int n=0;n<PEX_ITEMSTACK_ENCHANT_MAX && s.enchant_level[n];n++) {
+                hash=hash*31+s.enchant_id[n];
+                hash=hash*31+s.enchant_level[n];
+            }
+            hash=hash*31+99;
+        }
+        assert(hash==expected[i]);
+    }
+    g_player_dead=g_game_mode=g_mp_connected=g_current_dimension=0;
+    g_screen=SCREEN_INGAME;
+    g_player_x=g_player_z=8.5f;
+    g_player_y=202;
+    g_player_pitch=90;
+    g_player_yaw=0;
+    g_selected_hotbar_slot=0;
+    stack_clear(g_inventory);
+    memset(g_workbench_grid,0,sizeof(g_workbench_grid));
+    flat_set_block_raw(8,200,8,BLOCK_ENCHANTMENT_TABLE);
+    flat_set_block_raw(10,200,10,BLOCK_BOOKSHELF);
+    flat_set_block_raw(9,201,10,BLOCK_BOOKSHELF);
+    flat_set_block_raw(10,201,9,BLOCK_BOOKSHELF);
+    assert(enchant_shelves(8,200,8)==3);
+    flat_set_block_raw(9,201,9,BLOCK_GLASS);
+    assert(enchant_shelves(8,200,8)==0);
+    flat_set_block_raw(9,201,9,0);
+    ingame_right_click();
+    assert(g_screen==SCREEN_WORKBENCH && g_enchant.active);
+    int x=(g_gui_w-176)/2, y=(g_gui_h-166)/2;
+    g_carried_stack=make_stack(BLOCK_STONE,3,0);
+    inventory_mouse_click(x+25,y+47,0);
+    assert(g_carried_stack.count==2 && g_workbench_grid[0].count==1 && !g_enchant.cost[0]);
+    inventory_mouse_click(x+25,y+47,0);
+    assert(g_carried_stack.count==2 && g_workbench_grid[0].count==1);
+    stack_clear(&g_carried_stack);
+    inventory_mouse_click(x+25,y+47,0);
+    assert(g_carried_stack.count==1 && stack_empty(g_workbench_grid));
+    g_carried_stack=make_stack(ITEM_SWORD_GOLD,1,0);
+    inventory_mouse_click(x+25,y+47,0);
+    int cost=g_enchant.cost[2];
+    assert(cost>0 && g_enchant.cost[0] && g_enchant.cost[1]);
+    g_player_xp_level=cost-1;
+    inventory_mouse_click(x+61,y+53,0);
+    assert(!item_stack_has_enchants_125(g_workbench_grid) && g_player_xp_level==cost-1);
+    g_player_xp_level=cost+3;
+    inventory_mouse_click(x+61,y+53,0);
+    assert(item_stack_has_enchants_125(g_workbench_grid) && g_player_xp_level==3);
+    assert(!g_enchant.cost[2] && !enchant_select(2));
+    inventory_mouse_click(x+25,y+47,0);
+    FILE *f=tmpfile();
+    assert(f);
+    pex_write_item_stack_125(f,&g_carried_stack);
+    rewind(f);
+    ItemStack loaded={0};
+    assert(pex_read_item_stack_125(f,&loaded,41) && stack_same_item(&loaded,&g_carried_stack));
+    fclose(f);
+    g_carried_stack=make_stack(ITEM_BOW,1,0);
+    inventory_mouse_click(x+25,y+47,0);
+    g_game_mode=1;
+    g_player_xp_level=0;
+    assert(enchant_select(0) && !g_player_xp_level);
+    memset(g_drops,0,sizeof(g_drops));
+    ItemStack enchanted_bow=g_workbench_grid[0];
+    flat_set_block_raw(8,200,8,0);
+    enchant_tick();
+    assert(g_drops[0].active && stack_same_item(&g_drops[0].stack,&enchanted_bow));
+    PassiveMob mob={0};
+    ItemStack rare=passive_make_random_enchanted_equipment_125(ITEM_SWORD_GOLD);
+    assert(item_stack_has_enchants_125(&rare));
+    passive_mob_drop_itemstack_125(&mob,rare);
+    assert(g_drops[1].active && stack_same_item(&g_drops[1].stack,&rare));
+    memset(g_drops,0,sizeof(g_drops));
+    assert(!g_enchant.active && g_screen==SCREEN_INGAME && stack_empty(g_workbench_grid));
+    g_game_mode=0;
+    flat_set_block_raw(10,200,10,0);
+    flat_set_block_raw(9,201,10,0);
+    flat_set_block_raw(10,201,9,0);
+
+    memset(g_armor_inventory,0,sizeof(g_armor_inventory));
+    for (int i=0;i<4;i++) {
+        g_armor_inventory[i]=make_stack(313-i,1,0);
+        assert(item_stack_set_enchant_125(g_armor_inventory+i,i+1,4));
+    }
+    assert(protection_points(pex_damage_source_simple(PEX_DAMAGE_FALL))==22);
+    assert(protection_points(pex_damage_source_simple(PEX_DAMAGE_EXPLOSION))==11);
+    assert(protection_points(pex_damage_source_simple(PEX_DAMAGE_FIREBALL))==22);
+    assert(protection_points(pex_damage_source_simple(PEX_DAMAGE_GENERIC))==0);
+    assert(item_stack_set_enchant_125(g_armor_inventory,0,4));
+    assert(!protection_points(pex_damage_source_simple(PEX_DAMAGE_OUT_OF_WORLD)));
+    PexDamageSource fall=pex_damage_source_simple(PEX_DAMAGE_FALL);
+    assert(protection_points(fall)==25);
+    for (int i=0;i<100;i++) {
+        g_player_damage_remainder=4;
+        int reduced=apply_enchanted_protection(25,fall);
+        assert(reduced>=5 && reduced<=12 && g_player_damage_remainder==4);
+    }
+    g_hearts_life=g_player_damage_remainder=0;
+    g_player_health=20;
+    assert(player_attack_entity_from(fall,25));
+    assert(g_player_health>=8 && g_player_health<=15);
+    g_player_health=20;
+    g_player_hurt_time=g_hearts_life=g_player_damage_remainder=0;
+    memset(g_armor_inventory,0,sizeof(g_armor_inventory));
+
+    /* Material map color indices from the supplied Release client, IDs 1–124. */
+    static const unsigned char palette[]={
+        11,1,10,11,13,7,11,12,12,4,4,2,2,11,11,11,
+        13,7,3,0,11,11,11,11,13,3,0,0,11,3,7,7,
+        11,11,3,11,7,7,7,7,6,6,11,11,11,4,13,11,
+        11,0,0,11,13,13,0,11,6,13,7,10,11,11,13,13,
+        0,0,11,13,0,11,6,13,11,11,0,0,0,8,5,8,
+        7,9,7,13,13,7,11,2,0,0,7,0,0,0,13,13,
+        9,11,13,13,6,0,7,7,7,7,13,11,11,1,7,11,
+        11,11,7,11,6,6,0,0,11,7,0,0,
+    };
+    for (int i=0;i<ARRAY_COUNT(palette);i++) assert(pex_map_top_block_color_index(i+1)==palette[i]);
+
+    /* Fancraft ItemMap on synthetic 8x8 plots with a glass roof. */
+    const int colors[][2]={{41,41},{50,49},{49,48},{48,48}};
+    PexMapData map={.active=1,.scale=3};
+    for (int mode=0;mode<4;mode++) {
+        for (int xx=0;xx<8;xx++) for (int z=0;z<16;z++) {
+            flat_set_block_raw(xx,201,z,BLOCK_GLASS);
+            for (int h=190;h<=200;h++) {
+                int depth=mode==1 || (mode==2 && xx<4) ? 2 : 10;
+                int id=mode ? (h>200-depth ? BLOCK_STILL_WATER : BLOCK_STONE) :
+                    (xx<4 ? BLOCK_DIRT : (xx+z)%2 ? BLOCK_COBBLESTONE : BLOCK_STONE);
+                flat_set_block_raw(xx,h,z,id);
+            }
+        }
+        double height=201;
+        for (int z=0;z<2;z++) assert(pex_map_column_color(&map,64,64+z,&height)==colors[mode][z]);
+        assert(height==201);
+    }
+    for (int xx=0;xx<8;xx++) for (int z=0;z<16;z++) for (int h=190;h<=201;h++) flat_set_block_raw(xx,h,z,0);
+    float px,pz;
+    int rotation;
+    g_player_x=4; g_player_z=-8; g_player_yaw=90;
+    assert(map_marker(&map,&px,&pz,&rotation) && px==64.5f && pz==63.5f && rotation==4);
+    g_player_x=513;
+    assert(!map_marker(&map,&px,&pz,&rotation));
+    g_player_x=g_player_z=0;
+    g_current_dimension=map.dimension=PEX_DIM_NETHER;
+    for (int i=0;i<16;i++) pex_map_update_data(&map);
+    assert(map.colors[64+70*128] && map.colors[64+71*128]);
+    assert(!map.colors[65+71*128] && !map.colors[64+72*128]);
+    g_current_dimension=0;
+    assert(pex_map_gui_color(42)==0xb76a2f && pex_map_gui_color(54)==0x685332);
+    puts("Enchanting offers, weighted rolls, protection, table transactions and map samples passed");
+}
+
 static void test_bow_enchantments(void) {
     memset(g_inventory,0,sizeof(g_inventory));
     memset(g_projectiles,0,sizeof(g_projectiles));
@@ -4903,6 +5066,7 @@ int main(int argc, char **argv) {
     assert(g_projectiles[0].arrow_knockback==2);
     test_bow_enchantments();
     test_harvest_and_melee();
+    test_enchanting_and_maps();
     test_survival_modifiers();
     const char *assets = getenv("PEX_TEST_ASSETS");
     if (assets) {

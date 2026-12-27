@@ -312,7 +312,7 @@ static void draw_profile_debug_panel(void) {
 static int pex_map_gui_color(unsigned char v) {
     static const int base[32] = {
         0x000000, 0x7FB238, 0xF7E9A3, 0xA7A7A7, 0xFF0000, 0xA0A0FF, 0xA7A7A7, 0x007C00,
-        0xFFFFFF, 0xA4A8B8, 0x976D4D, 0x707070, 0x4040FF, 0x8F7748, 0xFFFCF5, 0xD87F33,
+        0xFFFFFF, 0xA4A8B8, 0xB76A2F, 0x707070, 0x4040FF, 0x685332, 0xFFFCF5, 0xD87F33,
         0xB24CD8, 0x6699D8, 0xE5E533, 0x7FCC19, 0xF27FA5, 0x4C4C4C, 0x999999, 0x4C7F99,
         0x7F3FB2, 0x334CB2, 0x664C33, 0x667F33, 0x993333, 0x191919, 0xFAEE4D, 0x5CDBD5
     };
@@ -320,7 +320,7 @@ static int pex_map_gui_color(unsigned char v) {
     int shade = v & 3;
     int c = base[idx];
     if (idx == 0) return 0x000000;
-    int mult = shade == 0 ? 180 : (shade == 1 ? 220 : (shade == 2 ? 255 : 135));
+    int mult = shade == 0 ? 180 : (shade == 2 ? 255 : 220);
     int r = ((c >> 16) & 255) * mult / 255;
     int g = ((c >> 8) & 255) * mult / 255;
     int b = (c & 255) * mult / 255;
@@ -373,37 +373,70 @@ static void draw_record_playing_overlay(void) {
     draw_text_no_shadow(g_record_playing_text, x, y, color);
 }
 
+static int map_marker(const PexMapData *m, float *x, float *z, int *rotation) {
+    int scale=1<<(m->scale&7);
+    float dx=(g_player_x-m->x_center)/scale, dz=(g_player_z-m->z_center)/scale;
+    if (m->dimension!=g_current_dimension || fabsf(dx)>64 || fabsf(dz)>64) return 0;
+    *x=64+(int8_t)(int)(2*dx+.5)*.5f;
+    *z=64+(int8_t)(int)(2*dz+.5)*.5f;
+    *rotation=(int)(g_player_yaw*16.f/360.f+.5)&15;
+    if (m->dimension<0) {
+        unsigned n=(unsigned)(m->tick>0 ? m->tick-1 : 0)/10;
+        *rotation=((n*n*0x209a771u+n*121u)>>15)&15;
+    }
+    return 1;
+}
+
 static void draw_held_map_overlay(void) {
     if (g_third_person_view) return;
     ItemStack *held = &g_inventory[g_selected_hotbar_slot];
     if (stack_empty(held) || held->id != ITEM_MAP) return;
     PexMapData *m = pex_map_find(held->damage, 0);
     if (!m || !m->active) return;
-    int x0 = g_gui_w / 2 - 68;
-    int y0 = g_gui_h / 2 - 68;
+    int x0 = g_gui_w / 2 - 64;
+    int y0 = g_gui_h / 2 - 64;
     draw_rect(x0 - 4, y0 - 4, x0 + 132, y0 + 132, 0xFFB69D73);
     draw_rect(x0, y0, x0 + 128, y0 + 128, 0xFFE0D8B0);
+    /* Unexplored pixels use alpha 16 or 24, below the GUI cutoff. */
+    glDisable(GL_ALPHA_TEST);
+    glDisable(GL_TEXTURE_2D);
+    if (g_loggy_enabled) g_loggy_gui_quads+=128*128;
     for (int z = 0; z < 128; ++z) {
+        /* Bound immediate batches for the low-memory PSP renderer. */
+        if (!(z&15)) glBegin(GL_QUADS);
         for (int x = 0; x < 128; ++x) {
             unsigned char v = m->colors[x + z * 128];
-            if (v == 0) continue;
-            draw_rect(x0 + x, y0 + z, x0 + x + 1, y0 + z + 1, 0xFF000000 | pex_map_gui_color(v));
+            int color=v<4 ? (((x+z)&1) ? 0x18000000 : 0x10000000) : (0xFF000000 | pex_map_gui_color(v));
+            set_color_int(color);
+            glVertex3f(x0+x,y0+z+1,0);
+            glVertex3f(x0+x+1,y0+z+1,0);
+            glVertex3f(x0+x+1,y0+z,0);
+            glVertex3f(x0+x,y0+z,0);
         }
+        if ((z&15)==15) glEnd();
     }
-    int scale = 1 << (m->scale & 7);
-    int px = ((int)floorf(g_player_x) - m->x_center) / scale + 64;
-    int pz = ((int)floorf(g_player_z) - m->z_center) / scale + 64;
-    if (m->dimension == g_current_dimension && px >= 0 && px < 128 && pz >= 0 && pz < 128) {
-        float yaw = g_player_yaw * (float)M_PI / 180.0f;
-        int fx = (int)roundf(-sinf(yaw) * 4.0f);
-        int fz = (int)roundf(cosf(yaw) * 4.0f);
-        int rx = (int)roundf(cosf(yaw) * 2.0f);
-        int rz = (int)roundf(sinf(yaw) * 2.0f);
-        draw_rect(x0 + px - 1, y0 + pz - 1, x0 + px + 2, y0 + pz + 2, 0xFF000000);
-        draw_rect(x0 + px + fx - 1, y0 + pz + fz - 1, x0 + px + fx + 2, y0 + pz + fz + 2, 0xFFFFFFFF);
-        draw_rect(x0 + px + rx - 1, y0 + pz + rz - 1, x0 + px + rx + 1, y0 + pz + rz + 1, 0xFFFFFFFF);
-        draw_rect(x0 + px - rx - 1, y0 + pz - rz - 1, x0 + px - rx + 1, y0 + pz - rz + 1, 0xFFFFFFFF);
+    glEnable(GL_TEXTURE_2D);
+    glEnable(GL_ALPHA_TEST);
+    float px,pz;
+    int rotation;
+    if (map_marker(m,&px,&pz,&rotation)) {
+        glPushMatrix();
+        glTranslatef(x0+px,y0+pz,0);
+        glRotatef(rotation*22.5f,0,0,1);
+        glTranslatef(-.5f,.5f,0);
+        if (tex_map_icons.id) {
+            glScalef(1,-1,1);
+            draw_textured_rect_part_scaled(&tex_map_icons,-4,-4,8,8,0,0,64,64,0xFFFFFF);
+        } else {
+            draw_rect(-2,-3,2,1,0xFF202020);
+            draw_rect(-1,-2,1,4,0xFFFFFFFF);
+        }
+        glPopMatrix();
     }
+    char label[32];
+    snprintf(label,sizeof(label),"map_%d",m->id);
+    draw_text_no_shadow(label,x0,y0,0);
+
 }
 
 static void draw_xinput_hud_tile(int tile, int x, int y) {
@@ -1105,6 +1138,23 @@ static void draw_item_tooltip_for_slot(int slot, int mx, int my) {
     line_count += pex_java47_slot_lore(slot, lines + line_count,
                                       (int)(sizeof(lines) / sizeof(lines[0])) - line_count);
 
+    char enchant_lines[PEX_ITEMSTACK_ENCHANT_MAX][96];
+    static const char *names[]={
+        "Protection","Fire Protection","Feather Falling","Blast Protection","Projectile Protection",
+        "Respiration","Aqua Affinity","Sharpness","Smite","Bane of Arthropods","Knockback",
+        "Fire Aspect","Looting","Efficiency","Silk Touch","Unbreaking","Fortune","Power","Punch","Flame","Infinity"
+    };
+    static const char *ranks[]={"","I","II","III","IV","V"};
+    for (int i=0;i<PEX_ITEMSTACK_ENCHANT_MAX && line_count<10;i++) {
+        int level=st->enchant_level[i];
+        if (level<=0) continue;
+        for (int j=0;j<ARRAY_COUNT(enchant_rules);j++) if (enchant_rules[j].id==st->enchant_id[i]) {
+            if (level<=5) snprintf(enchant_lines[i],96,"%s %s",names[j],ranks[level]);
+            else snprintf(enchant_lines[i],96,"%s %d",names[j],level);
+            lines[line_count++]=enchant_lines[i];
+            break;
+        }
+    }
     append_item_extra_tooltip_lines(st, lines, &line_count, potion_lines, 8);
 
     int max_damage = item_max_damage(st->id);
@@ -1329,23 +1379,98 @@ static void draw_player_inventory_stacks(int x, int y) {
     draw_player_inventory_stacks_at(x, y, 84, 142);
 }
 
+static void draw_enchant_book(int x,int y) {
+    float open=g_enchant.open_prev+(g_enchant.open-g_enchant.open_prev)*g_frame_partial;
+    float phase=g_enchant.page_prev+(g_enchant.page-g_enchant.page_prev)*g_frame_partial;
+    if (!tex_table_book.id) {
+        ItemStack book=make_stack(ITEM_BOOK,1,0);
+        draw_item_stack_gui(&book,x-8,y-8);
+        return;
+    }
+    glPushMatrix();
+    glTranslatef(x-6*(1-open),y,0);
+    glRotatef(20,1,0,0);
+    for (int side=-1;side<=1;side+=2) {
+        glPushMatrix();
+        glRotatef((1-open)*90+side*open*18,0,1,0);
+        int left=side<0 ? -15 : 0;
+        draw_textured_rect_part_scaled(&tex_table_book,left,-12,15,24,side<0?0:64,0,24,80,0xffffff);
+        if (open>.05f)
+            draw_textured_rect_part_scaled(&tex_table_book,side<0?-13:0,-10,13,20,side<0?4:52,88,20,64,0xffffff);
+        glPopMatrix();
+    }
+    if (open>.05f) {
+        float turn=phase-floorf(phase);
+        glPushMatrix();
+        glRotatef(18+144*turn,0,1,0);
+        draw_textured_rect_part_scaled(&tex_table_book,0,-10,13,20,96,80,20,64,0xffffff);
+        glPopMatrix();
+    } else draw_textured_rect_part_scaled(&tex_table_book,-7,-12,15,24,0,0,24,80,0xffffff);
+    glPopMatrix();
+}
+
+static void draw_enchant_panel(int x,int y) {
+    if (tex_enchant.id) draw_textured_rect_tex(&tex_enchant,x,y,0,0,176,166,0xffffff);
+    else {
+        draw_rect(x,y,x+176,y+166,0xffc6c6c6);
+        draw_rect(x+24,y+46,x+42,y+64,0xff888888);
+        for (int i=0;i<36;i++) {
+            int sx=x+7+i%9*18, sy=y+(i<9 ? 141 : 83+(i/9-1)*18);
+            draw_rect(sx,sy,sx+17,sy+17,0xff888888);
+        }
+    }
+    draw_text_no_shadow(tr_key_default("container.enchant","Enchant"),x+12,y+6,0x404040);
+    draw_enchant_book(x+33,y+30);
+    draw_item_stack_gui(g_workbench_grid,x+25,y+47);
+    JavaRandom names;
+    jr_set_seed(&names,g_enchant.name_seed);
+    for (int i=0;i<3;i++) {
+        int cost=g_enchant.cost[i], bx=x+60, by=y+14+i*19;
+        int enabled=cost && (g_player_xp_level>=cost || player_is_creative());
+        int hover=enabled && g_mouse_x>=bx && g_mouse_x<bx+108 && g_mouse_y>=by && g_mouse_y<by+19;
+        if (tex_enchant.id) draw_textured_rect_tex(&tex_enchant,bx,by,0,!enabled?185:hover?204:166,108,19,0xffffff);
+        else draw_rect(bx,by,bx+108,by+18,!enabled?0xff888888:hover?0xffffe7a0:0xffdbc495);
+        if (!cost) continue;
+        int color=hover ? 0xffff80 : enabled ? 0x685e4a : 0x342f25;
+        int words=3+jr_next_int_bound(&names,2), offset=0, line=0;
+        for (int w=0;w<words;w++) {
+            int len=3+jr_next_int_bound(&names,4);
+            if (offset+len*6>88) { line=1; offset=0; }
+            for (int j=0;j<len;j++) {
+                int c='a'+jr_next_int_bound(&names,26);
+                if (tex_runes.id)
+                    draw_textured_rect_part_scaled(&tex_runes,bx+2+offset,by+2+line*8,8,8,(c%16)*16,(c/16)*16,16,16,color);
+                else draw_text_no_shadow((char[]){(char)c,0},bx+2+offset,by+2+line*8,color);
+                offset+=6;
+            }
+            offset+=4;
+        }
+        char label[12];
+        snprintf(label,sizeof(label),"%d",cost);
+        draw_text(label,bx+106-text_width(label),by+9,enabled?0x80ff20:0x407f10);
+    }
+}
+
 static void draw_workbench_screen(void) {
     draw_ingame_world_view(0);
     draw_gradient(0, 0, g_gui_w, g_gui_h, -1072689136, -804253680);
     int x = (g_gui_w - 176) / 2;
     int y = (g_gui_h - 166) / 2;
-    if (tex_workbench.id) draw_textured_rect_tex(&tex_workbench, x, y, 0, 0, 176, 166, 0xFFFFFF);
-    else draw_rect(x, y, x + 176, y + 166, 0xFFc6c6c6);
+    if (g_enchant.active) draw_enchant_panel(x,y);
+    else {
+        if (tex_workbench.id) draw_textured_rect_tex(&tex_workbench, x, y, 0, 0, 176, 166, 0xFFFFFF);
+        else draw_rect(x, y, x + 176, y + 166, 0xFFc6c6c6);
 
-    draw_text_no_shadow(tr_key_default("container.crafting", "Crafting"), x + 28, y + 6, 4210752);
-    for (int row = 0; row < 3; row++) for (int col = 0; col < 3; col++) {
-        int slot = col + row * 3;
-        draw_item_stack_gui(&g_workbench_grid[slot], x + 30 + col * 18, y + 17 + row * 18);
+        draw_text_no_shadow(tr_key_default("container.crafting", "Crafting"), x + 28, y + 6, 4210752);
+        for (int row = 0; row < 3; row++) for (int col = 0; col < 3; col++) {
+            int slot = col + row * 3;
+            draw_item_stack_gui(&g_workbench_grid[slot], x + 30 + col * 18, y + 17 + row * 18);
+        }
+
+        ItemStack out = workbench_crafting_output();
+        draw_item_stack_gui(&out, x + 124, y + 35);
+
     }
-
-    ItemStack out = workbench_crafting_output();
-    draw_item_stack_gui(&out, x + 124, y + 35);
-
     draw_text_no_shadow(tr_key_default("container.inventory", "Inventory"), x + 8, y + 72, 4210752);
     draw_player_inventory_stacks(x, y);
     draw_hovered_item_tooltip();

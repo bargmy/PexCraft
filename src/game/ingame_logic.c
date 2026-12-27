@@ -418,6 +418,7 @@ static int player_attack_entity_from(PexDamageSource source, int amount) {
     int raw_amount = incoming;
     if (!g_mp_connected && !source.unblockable) incoming = armor_apply_damage_reduction(incoming);
     incoming = player_apply_potion_damage_reduction(incoming, &g_player_damage_remainder);
+    if (!g_mp_connected && incoming>0) incoming=apply_enchanted_protection(incoming,source);
     if (incoming <= 0 && raw_amount > 0) {
         player_health_damage_hearts();
         g_player_hurt_time = g_player_max_hurt_time;
@@ -1170,6 +1171,7 @@ static void ingame_tick(void) {
     if (g_player_hurt_time > 0) g_player_hurt_time--;
     prof_part = profile_begin();
     update_dropped_items();
+    if (g_screen==SCREEN_WORKBENCH && g_enchant.active) enchant_tick();
     update_vehicles();
     update_projectiles();
     update_xp_orbs();

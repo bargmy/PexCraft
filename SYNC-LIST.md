@@ -119,7 +119,7 @@ Start with spawn and structure population. They affect how easily a player can r
 | [ ] Stronghold interiors | Compare placed blocks, doors, stairs, libraries, portal rooms, liquid rejection and decoration after layout selection |
 | [ ] Loot and spawners | Check actual populated chest positions and contents slot by slot across chunk loading orders, then spawner timing, activation and persistence |
 | [ ] Nether and End | Compare raw and populated chunks by seed, fortress pieces, islands, pillars and travel in both directions |
-| [ ] Enchanting | Check bookshelf obstruction, offered costs, eligibility, weights and combinations |
+| [ ] Enchanting visuals | Compare book geometry, page turns and generated rune phrases against the animated Java screen |
 | [ ] Inventory and brewing | Exercise full inventories, Shift-click conflicts, mixed bottles, interrupted batches and container closure |
 | [ ] Achievements | Check every unlock event, prerequisite and statistic independently of the matching achievement table |
 | [ ] Growth and weather | Compare random-tick selection, growth under cover, storms, lightning, freezing and snow buildup |
@@ -130,7 +130,7 @@ Start with spawn and structure population. They affect how easily a player can r
 | [ ] Movement and picking | Compare sneak transitions, sprinting, view bobbing, partial-block selection and third-person camera clipping |
 | [ ] End travel | Check Eye trajectories beyond the tolerance-based sample, portal activation and streamed round trips |
 | [ ] Lighting and atmosphere | Compare final rendered smooth lighting, held and dropped items, entities, particles, sky, fog and underwater visibility |
-| [ ] Effects and maps | Check particle lifetimes and motion, End portal animation, map colors and markers, sound triggers, pitch and volume |
+| [ ] Effects and maps | Check particle lifetimes and motion, End portal animation, first-person map pose and marker motion during travel, sound triggers, pitch and volume |
 
 **Intentional PexCraft differences** include the debug world, sprint binding, extra Creative stacks and the Cruelty achievement. Track these separately from missing behavior. Browser ports, multiplayer protocols and save-format compatibility are outside this single-player comparison.
 
@@ -144,9 +144,11 @@ Compared the supplied Fancraft client with PexCraft `b372db9`. The inventory cov
 | --- | --- | --- |
 | Mob registry | 25 of 25 IDs agree | Fancraft `EntityList` living mob IDs 50–63, 90–99 and 120 against [PexCraft mob definitions](src/game/mobs.c). This excludes nonliving entities and spawn egg availability. |
 | Mob dimensions and health | 23 of 23 agree | Constructor width and height rounded to three decimals and integer maximum health against base definitions. Excludes variable-size slimes and magma cubes. |
-| Enchantment IDs | All 21 agree | Scanned IDs 0–255 in `Enchantment.enchantmentsList` and [valid_enchantment_id](src/common/common.h). Effects and availability differ. |
+| Enchantment IDs | All 21 agree | Scanned IDs 0–255 in `Enchantment.enchantmentsList` and [valid_enchantment_id](src/common/common.h). |
 | Biome spawn lists | 69 of 69 ordered lists agree after fixes | Repeated the comparison of entity IDs, weights and group limits for 23 biomes × 3 categories. Removed extra animals and squid from Hell and Sky, removed squid from both mushroom biomes and moved ocelots to the end of both jungle monster lists. The original audit matched 61 lists. |
-| Map palette | 29 of 124 indices agree | Compared `Block.blocksList[id].blockMaterial.materialMapColor.colorIndex` with [pex_map_top_block_color_index](src/game/inventory.c) for IDs 1–124. Stone is 11 versus 6, glass 0 versus 6 and gold ore 11 versus 30, Fancraft first. These are lookup differences, not counts of incorrect rendered pixels. |
+| Map palette | 124 of 124 indices agree after fixes | Compared [block colors](src/game/inventory.c) with the Fancraft material table for IDs 1–124. The initial audit matched 29. [Regression tests](tests/gameplay.c) check all 124. |
+| Map sampling | All eight sampled colors agree | Fancraft ItemMap and PexCraft on glass-roofed 8×8 plots with competing block IDs and three water depth patterns gave 41/41, 50/49, 49/48 and 48/48. Tests also cover visibility, rotation, half-pixel position and no-sky edge dithering. The [held map](src/ui/gui.c) remains a flat overlay. |
+| Enchanting | Seven matching hashes across 7,168 seeded cases | Compared three offers and a weighted roll per seed against Fancraft EnchantmentHelper for bows, swords, tools and armor. [Table tests](tests/gameplay.c) cover shelf obstruction, eligibility, XP, Creative, close drops and serialization. [Protection](src/game/enchanting.c) runs after potions. [Rare equipment](src/game/mobs.c) uses the same weighted rolls at level 5. |
 | Boat camera | All 10 sampled turns and remount agree | Fancraft `Entity.updateRidden` with an `EntityBoat` and [PexCraft riding tests](tests/gameplay.c). The view follows half the accumulated turn, capped at 10° per tick, after movement and held-item updates. Includes wraparound, reversal, residual turn and remount reset. |
 | Breeding | Mixed pairs rejected in both orders after fixes | [AI tests](tests/gameplay.c) cover cows and mooshrooms, interrupted courtship, birth on update 60, heart particles, calf age −24,000 and parent cooldown 6,000. Fancraft checks exact species for mating. Parent following accepts subclasses, so a cow calf can follow a mooshroom but the reverse fails. |
 
@@ -154,8 +156,6 @@ Compared the supplied Fancraft client with PexCraft `b372db9`. The inventory cov
 
 | Priority | Confirmed difference | Verification target |
 | --- | --- | --- |
-| 1 | [Enchanting](src/game/inventory.c) has item data and effects but no local table screen or offer transaction. [Player damage](src/game/ingame_logic.c) omits the protection-enchantment step. Rare enchanted mob equipment uses a restricted roll. | Compare `ContainerEnchantment`, `EnchantmentHelper` and `EntityPlayer` for shelves, three offers, XP, weighted choices, armor damage reduction and reload. |
-| 1 | [Maps](src/game/inventory.c) count colors before choosing the dominant block, take the first non-air block and sum water depths. Fancraft `ItemMap` skips transparent map materials, chooses by block ID and averages depth. | Correct the 95 palette differences, then compare mixed columns, glass roofs, water shading and [held map markers](src/ui/gui.c). |
 | 2 | [Natural spawning](src/game/mobs.c) now raises the exclusive Y bound from 128 to the base of the highest occupied section. Java tracks allocated sections, which can remain after clearing their blocks. | Compare cleared tall sections and actual spawn rates under matched light, terrain and population caps. |
 | 2 | [Nether generation](src/worldgen/level.c) calls `nether_place_bridge_debug`, a fixed crossing at Y 64, and lacks the `MapGenCavesHell` pass. The local spawn selector lacks the fortress-specific list. | Compare cave masks, branching pieces, wart rooms, blaze spawners and `MapGenNetherBridge` weights 10/10/3 for blazes, pig zombies and magma cubes. Preserve legacy terrain. |
 | 2 | [End spikes](src/worldgen/level.c) discard centers outside the current chunk and clip pillar edges. `BiomeEndDecorator` and `WorldGenSpikes` operate across boundaries. | Compare neighboring chunks in both generation orders, including bedrock caps and crystal positions. |

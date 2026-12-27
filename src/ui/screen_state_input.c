@@ -82,6 +82,7 @@ static void set_screen(ScreenId s) {
     if (!g_mp_connected && s==SCREEN_INGAME && (old_screen==SCREEN_INVENTORY ||
         old_screen==SCREEN_WORKBENCH || old_screen==SCREEN_FURNACE || old_screen==SCREEN_CHEST))
         inventory_close_local(old_screen);
+    if (old_screen == SCREEN_WORKBENCH && s != old_screen) g_enchant.active=0;
     if (old_screen == SCREEN_FURNACE && s != SCREEN_FURNACE) furnace_close_open_inventory();
     if (old_screen == SCREEN_CHEST && s != SCREEN_CHEST) chest_close_open_inventory();
     g_screen = s;
