@@ -387,15 +387,24 @@ static int map_marker(const PexMapData *m, float *x, float *z, int *rotation) {
     return 1;
 }
 
-static void draw_map_sheet(const ItemStack *held) {
+static int map_lit_color(int rgb,float r,float g,float b) {
+    return 0xff000000u | ((int)(((rgb>>16)&255)*r+.5f)<<16) |
+           ((int)(((rgb>>8)&255)*g+.5f)<<8) | (int)((rgb&255)*b+.5f);
+}
+
+static void draw_map_sheet(const ItemStack *held,float r,float g,float b) {
+    int white=map_lit_color(0xffffff,r,g,b);
     PexMapData *m = pex_map_find(held->damage, 0);
     if (tex_map_bg.id)
-        draw_textured_rect_part_scaled(&tex_map_bg,-7,-7,142,142,0,0,256,256,0xffffff);
+        draw_textured_rect_part_scaled(&tex_map_bg,-7,-7,142,142,0,0,256,256,white);
     else {
-        draw_rect(-7,-7,135,135,0xFFB69D73);
-        draw_rect(0,0,128,128,0xFFE0D8B0);
+        draw_rect(-7,-7,135,135,map_lit_color(0xb69d73,r,g,b));
+        draw_rect(0,0,128,128,map_lit_color(0xe0d8b0,r,g,b));
     }
     if (!m || !m->active) return;
+    /* Apply the same light as the arms once per palette entry. */
+    int palette[128];
+    for (int i=0;i<128;i++) palette[i]=map_lit_color(pex_map_gui_color(i),r,g,b);
     glPushMatrix();
     glTranslatef(0,0,-.01f);
     /* Unexplored pixels use alpha 16 or 24, below the GUI cutoff. */
@@ -407,7 +416,7 @@ static void draw_map_sheet(const ItemStack *held) {
         if (!(z&15)) glBegin(GL_QUADS);
         for (int x = 0; x < 128; ++x) {
             unsigned char v = m->colors[x + z * 128];
-            int color=v<4 ? (((x+z)&1) ? 0x18000000 : 0x10000000) : (0xFF000000 | pex_map_gui_color(v));
+            int color=v<4 ? (((x+z)&1) ? 0x18000000 : 0x10000000) : palette[v&127];
             set_color_int(color);
             glVertex3f(x,z+1,0);
             glVertex3f(x+1,z+1,0);
@@ -427,10 +436,10 @@ static void draw_map_sheet(const ItemStack *held) {
         glTranslatef(-.5f,.5f,0);
         if (tex_map_icons.id) {
             glScalef(1,-1,1);
-            draw_textured_rect_part_scaled(&tex_map_icons,-4,-4,8,8,0,0,64,64,0xFFFFFF);
+            draw_textured_rect_part_scaled(&tex_map_icons,-4,-4,8,8,0,0,64,64,white);
         } else {
-            draw_rect(-2,-3,2,1,0xFF202020);
-            draw_rect(-1,-2,1,4,0xFFFFFFFF);
+            draw_rect(-2,-3,2,1,map_lit_color(0x202020,r,g,b));
+            draw_rect(-1,-2,1,4,white);
         }
         glPopMatrix();
     }

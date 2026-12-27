@@ -141,6 +141,9 @@ int main(void) {
         world_spawn_center(&sx,&sz);
         assert(sx==(mode>=2 ? -256 : 0) && sz==(mode>=2 ? -124 : 0));
         assert(read_java_terrain_for_dir("staging/terrain")==mode);
+        int rain=mode&1, thunder=(mode>>1)&1;
+        g_local_downfall=rain;
+        local_weather=(LocalWeather){rain,123,thunder,456,.25f,.75f};
         PexSaveSnapshot *ss=pex_save_snapshot_metadata(1);
         assert(ss && save_snapshot_world_state(ss));
         pex_save_snapshot_free(ss);
@@ -148,6 +151,9 @@ int main(void) {
         g_world_map_features=1;
         assert(load_current_world_state() && g_java_terrain==mode);
         if (mode) assert(!g_world_map_features);
+        assert(g_local_downfall==rain && local_weather.thunder==thunder);
+        assert(local_weather.rain_time==123 && local_weather.thunder_time==456);
+        assert(local_weather.rain_strength==rain && local_weather.thunder_strength==(rain && thunder));
     }
     g_load_state_skip_terrain_rebuild=0;
     strcpy(g_loaded_world_dir,"world");
@@ -157,6 +163,9 @@ int main(void) {
     g_flat_chunk_world_cx[cz][cx]=g_flat_chunk_world_cz[cz][cx]=0;
     flat_begin_persistent_edit();
     flat_set_block_raw(11,70,6,BLOCK_OBSIDIAN);
+    flat_set_block_raw(9,240,8,BLOCK_STONE);
+    flat_set_block_raw(9,240,8,0);
+    assert(passive_spawn_height(8,8)==240);
     g_player_x=11.5f; g_player_y=70.62f; g_player_z=6.5f;
     g_player_yaw=-37.25f; g_player_pitch=-51.25f;
     long long saved_seed=g_world_seed;
@@ -225,6 +234,7 @@ int main(void) {
     g_player_x=g_player_y=g_player_z=0;
     g_player_yaw=g_player_pitch=0;
     assert(load_current_world_state());
+    assert(passive_spawn_height(8,8)==128);
     assert(flat_player_suffocation_block()==BLOCK_OBSIDIAN);
     finish_prepared_world_entry(1);
     assert(g_player_x==11.5f && g_player_y==70.62f && g_player_z==6.5f);

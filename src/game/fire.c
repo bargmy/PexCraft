@@ -363,6 +363,10 @@ static void weather_chunk(int a,int b) {
 static void add_splash_particle(float,float,float,float,float,float);
 static void add_smoke_particle(float,float,float,float,float,float,float);
 
+static int weather_fancy_rain(void) {
+    return g_opts.sf_rain==SF_FANCY || (g_opts.sf_rain==SF_DEFAULT && g_opts.fancy_graphics);
+}
+
 static void weather_rain_effects(void) {
     if (!g_opts.sf_weather || g_opts.sf_rain==SF_OFF || !g_opts.sf_rain_splash ||
         local_weather.rain_strength<=0 || g_opts.sf_particles==2) return;
@@ -370,7 +374,7 @@ static void weather_rain_effects(void) {
     jr_set_seed(&r,(int64_t)g_ingame_ticks*0x12a7ce5f);
     int cx=(int)floorf(g_player_x),cy=(int)floorf(g_player_y),cz=(int)floorf(g_player_z);
     float strength=local_weather.rain_strength;
-    if (g_opts.sf_rain==SF_FAST || (g_opts.sf_rain==SF_DEFAULT && !g_opts.fancy_graphics)) strength*=.5f;
+    if (!weather_fancy_rain()) strength*=.5f;
     int tries=(int)(100*strength*strength),hits=0;
     if (g_opts.sf_particles==1) tries/=2;
     float sx=0,sy=0,sz=0;
@@ -608,6 +612,9 @@ static int restore_environment(FILE *f,int present,int include_weather) {
         if ((unsigned)w.rain>1 || (unsigned)w.thunder>1 ||
             (unsigned)w.rain_time>=180000 || (unsigned)w.thunder_time>=180000) return 0;
         if (!(w.rain_strength>=0 && w.rain_strength<=1 && w.thunder_strength>=0 && w.thunder_strength<=1)) return 0;
+        /* World.calculateInitialWeather rebuilds the fades from the saved flags. */
+        w.rain_strength=w.rain;
+        w.thunder_strength=w.rain && w.thunder;
         local_weather=w;
         g_local_downfall=w.rain;
     }

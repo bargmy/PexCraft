@@ -2037,59 +2037,90 @@ static void biome_temp_humid_at(int x, int z, float *temp, float *humid) {
     *humid = c->humid[idx];
 }
 
+static void precipitation_uv(int x,int z,int snow,int tick,float partial,float *u,float *v) {
+    /* Java wraps the column hash to signed 32 bits before seeding Random. */
+    uint32_t a=(uint32_t)x*(3121u*x+0x2b24abbu);
+    uint32_t b=(uint32_t)z*(0x66397u*z+13761u);
+    JavaRandom rng;
+    jr_set_seed(&rng,(int32_t)(a^b));
+    if (!snow) {
+        *u=0;
+        *v=(((tick+a+b)&31)+partial)/32.f*(3+jr_next_float(&rng));
+        return;
+    }
+    /* The second Gaussian is cached by Java across the next float draw. */
+    float time=tick+partial;
+    float start=jr_next_float(&rng);
+    double dx,dz,r2;
+    do {
+        dx=2*jr_next_double(&rng)-1;
+        dz=2*jr_next_double(&rng)-1;
+        r2=dx*dx+dz*dz;
+    } while (r2>=1 || !r2);
+    double scale=sqrt(-2*log(r2)/r2);
+    *u=start+time*.01f*(float)(dx*scale);
+    *v=((tick&511)+partial)/512.f+(jr_next_float(&rng)+time*(float)(dz*scale)*.001f);
+}
+
 static void draw_local_downfall(void) {
-    if (!g_opts.sf_weather || g_opts.sf_rain == SF_OFF) return;
-    int cx = (int)floorf(g_player_x), cy = (int)floorf(g_player_y), cz = (int)floorf(g_player_z);
-    /* Recheck roofs once per tick, independent of display refresh rate. */
-    static int tops[13][13], last_x, last_z, last_tick = -1;
-    if (last_tick != g_ingame_ticks || last_x != cx || last_z != cz) {
-        for (int i=0; i<13; ++i) for (int j=0; j<13; ++j) {
-            int y = FLAT_WORLD_Y_MAX;
-            for (; y >= FLAT_WORLD_Y_MIN; --y) {
-                int id = flat_get_block(cx+i-6,y,cz+j-6);
-                if (flat_block_is_solid(id) || block_is_liquid(id)) break;
-            }
-            tops[i][j] = y+1;
+    if (!g_opts.sf_weather || g_opts.sf_rain==SF_OFF) return;
+    int cx=(int)floorf(g_player_x),cy=(int)floorf(g_player_y),cz=(int)floorf(g_player_z);
+    int radius=weather_fancy_rain() ? 10 : 5;
+    /* Cache roofs and biomes per tick. A negative roof marks a dry column. */
+    static struct { int roof,snow; } columns[21][21];
+    static int last_x,last_z,last_radius,last_tick=-1;
+    if (last_tick!=g_ingame_ticks || last_x!=cx || last_z!=cz || last_radius!=radius) {
+        world_biomes_init();
+        for (int i=0;i<=2*radius;i++) for (int j=0;j<=2*radius;j++) {
+            int x=cx+i-radius,z=cz+j-radius;
+            columns[i][j].roof=-1;
+            if ((x==cx && z==cz) || !flat_chunk_generated_at_block(x,z)) continue;
+            WorldBiome *b=&world_biome_list[g_world_type?passive_current_biome_id_at(x,z):BIOME_PLAINS];
+            if (!b->enableSnow && b->rainfall<=0) continue;
+            columns[i][j].snow=b->temperature<.15f;
+            columns[i][j].roof=weather_height(x,z);
         }
-        last_tick = g_ingame_ticks; last_x = cx; last_z = cz;
+        last_tick=g_ingame_ticks; last_x=cx; last_z=cz; last_radius=radius;
     }
     glEnable(GL_TEXTURE_2D);
     glDisable(GL_CULL_FACE);
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+    glAlphaFunc(GL_GREATER,.01f);
     glDepthMask(GL_FALSE);
-    for (int snow = 0; snow <= 1; ++snow) {
-        Texture *tex = snow ? &tex_snow_local : &tex_rain_local;
+    for (int snow=0;snow<=1;snow++) {
+        Texture *tex=snow ? &tex_snow_local : &tex_rain_local;
         if (!tex->id) continue;
         glBindTexture(GL_TEXTURE_2D,tex->id);
         glBegin(GL_QUADS);
-        for (int x = cx-6; x <= cx+6; ++x) for (int z = cz-6; z <= cz+6; ++z) {
-            float dx = x+0.5f-g_player_x, dz = z+0.5f-g_player_z;
-            float dist = sqrtf(dx*dx+dz*dz);
-            if (dist >= 6.5f || dist < 0.01f || !flat_in_bounds(x,cy,z)) continue;
-            float temp, humidity;
-            biome_temp_humid_at(x,z,&temp,&humidity);
-            if ((temp < 0.15f) != snow || (!snow && humidity <= 0)) continue;
-            int lo = cy-6, hi = cy+6;
-            int roof = tops[x-cx+6][z-cz+6];
-            if (lo < roof) lo = roof;
-            if (lo >= hi) continue;
-            float u = dz*0.5f/dist, v = -dx*0.5f/dist;
-            float t = ((g_ingame_ticks & 511)+g_frame_partial)*(snow ? -0.015625f : -0.125f)
-                      + ((x*13u+z*37u)&31)/32.f;
-            float br = flat_light_brightness(x,hi,z);
-            glColor4f(br,br,br,local_weather.rain_strength*0.8f*(1-dist/6.5f));
-            glTexCoord2f(0,t); glVertex3f(x+0.5f-u,hi,z+0.5f-v);
-            glTexCoord2f(1,t); glVertex3f(x+0.5f+u,hi,z+0.5f+v);
-            glTexCoord2f(1,t+(hi-lo)*0.25f); glVertex3f(x+0.5f+u,lo,z+0.5f+v);
-            glTexCoord2f(0,t+(hi-lo)*0.25f); glVertex3f(x+0.5f-u,lo,z+0.5f-v);
+        for (int j=0;j<=2*radius;j++) for (int i=0;i<=2*radius;i++) {
+            int roof=columns[i][j].roof,hi=cy+radius;
+            if (roof<0 || roof>=hi || columns[i][j].snow!=snow) continue;
+            int lo=cy-radius>roof ? cy-radius : roof;
+            int dx=i-radius,dz=j-radius,x=cx+dx,z=cz+dz;
+            float rx=x+.5f-g_player_x,rz=z+.5f-g_player_z;
+            float fade=1-(rx*rx+rz*rz)/(radius*radius);
+            float alpha=(.5f+fade*(snow?.3f:.5f))*local_weather.rain_strength;
+            if (alpha<=0) continue;
+            float half_width=.5f/sqrtf(dx*dx+dz*dz);
+            float vx=-dz*half_width,vz=dx*half_width,u,v;
+            precipitation_uv(x,z,snow,g_ingame_ticks,g_frame_partial,&u,&v);
+            int light=flat_pack_sky_block_light(x,cy>roof?cy:roof,z,0);
+            if (snow) light=(3*light+0xf000f0)/4;
+            float red,green,blue;
+            flat_lightmap_color(light,&red,&green,&blue);
+            glColor4f(red,green,blue,alpha);
+            glTexCoord2f(u,lo*.25f+v); glVertex3f(x+.5f-vx,lo,z+.5f-vz);
+            glTexCoord2f(u+1,lo*.25f+v); glVertex3f(x+.5f+vx,lo,z+.5f+vz);
+            glTexCoord2f(u+1,hi*.25f+v); glVertex3f(x+.5f+vx,hi,z+.5f+vz);
+            glTexCoord2f(u,hi*.25f+v); glVertex3f(x+.5f-vx,hi,z+.5f-vz);
         }
         glEnd();
     }
+    glAlphaFunc(GL_GREATER,.1f);
     glDepthMask(GL_TRUE);
     glColor4f(1,1,1,1);
 }
-
 
 static int java_raw_grass_color_at(int x, int z) {
     WorldBiomeColorCache *c = &g_world_biome_color_cache;
@@ -11966,7 +11997,7 @@ static void draw_item3d_from_atlas(int tile) {
     draw_item3d_from_texture(&tex_items, tile);
 }
 
-static void draw_map_sheet(const ItemStack *held);
+static void draw_map_sheet(const ItemStack *held,float r,float g,float b);
 
 static float held_map_tilt(float pitch) {
     float t=fminf(1,fmaxf(0,1.1f-pitch/45.f));
@@ -12005,7 +12036,7 @@ static void draw_map_in_hands(const ItemStack *held, Texture *skin, int light, f
     glRotatef(180,0,0,1);
     glTranslatef(-1,-1,0);
     glScalef(1.f/64,1.f/64,1.f/64);
-    draw_map_sheet(held);
+    draw_map_sheet(held,r,g,b);
     glPopMatrix();
 }
 

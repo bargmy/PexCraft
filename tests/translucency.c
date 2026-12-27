@@ -813,12 +813,16 @@ int main(void) {
     g_third_person_view=g_selected_hotbar_slot=0;
     g_inventory[0]=make_stack(ITEM_MAP,1,0);
     g_map_data[0]=(PexMapData){.active=1,.scale=3};
-    draw_map_sheet(&g_inventory[0]);
+    draw_map_sheet(&g_inventory[0],1,1,1);
     unsigned char checkers[8];
     glReadPixels(0,0,2,1,GL_RGBA,GL_UNSIGNED_BYTE,checkers);
     assert(checkers[0]<checkers[4] && checkers[4]<224 && checkers[0]>195);
     assert(glIsEnabled(GL_ALPHA_TEST) && glIsEnabled(GL_TEXTURE_2D));
-    puts("Held map checkerboard and GUI alpha cutoff passed");
+    memset(g_map_data[0].colors,34,sizeof(g_map_data[0].colors));
+    draw_map_sheet(&g_inventory[0],.25f,.5f,.75f);
+    glReadPixels(0,0,1,1,GL_RGBA,GL_UNSIGNED_BYTE,checkers);
+    assert(checkers[0]==64 && checkers[1]==128 && checkers[2]==191);
+    puts("Held map checkerboard, colored lighting and GUI alpha cutoff passed");
     if (assets) {
         assert(try_release_texture(&tex_map_bg,"misc/mapbg.png",0));
         Texture skin={0};

@@ -1316,6 +1316,14 @@ static void test_fire_mesh(void) {
 }
 
 static void test_weather_effects(void) {
+    /* java.util.Random reference, including signed overflow in the column seed. */
+    float u,v;
+    precipitation_uv(-37,49,0,1234,.5f,&u,&v);
+    assert(u==0 && fabsf(v-2.9457676f)<1e-6f);
+    precipitation_uv(-37,49,1,1234,.5f,&u,&v);
+    assert(fabsf(u+16.006924f)<1e-5f && fabsf(v+.24991125f)<1e-6f);
+    precipitation_uv(100003,-49999,1,1234,.5f,&u,&v);
+    assert(fabsf(u-9.559178f)<1e-5f && fabsf(v-1.2805395f)<1e-6f);
     fire_reset();
     int x=8,y=180,z=8;
     flat_set_block_raw(x,y,z,BLOCK_STONE);
