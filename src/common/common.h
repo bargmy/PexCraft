@@ -2448,6 +2448,8 @@ static int g_flat_section_skip_pass[FLAT_RENDER_SECTIONS_Y][FLAT_RENDER_CHUNKS][
    whole section just to learn if it is air caused streaming hitches.  This
    mask is the section-existence cache: bit sy is set when local chunk (cx,cz)
    contains any non-air block in that 16-high section. */
+/* Allocated storage survives clearing its last block until the chunk unloads. */
+static unsigned char g_flat_retained_section[FLAT_RENDER_CHUNKS][FLAT_RENDER_CHUNKS];
 static unsigned short g_flat_chunk_section_non_empty_mask[FLAT_RENDER_CHUNKS][FLAT_RENDER_CHUNKS];
 static int g_flat_renderer_sort_dirty = 1;
 static int g_flat_section_geometry_dirty = 1;

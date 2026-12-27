@@ -10694,7 +10694,16 @@ static void draw_biped_held_item_125(int id, int count, int damage, float light_
         glRotatef(45.0f, 0.0f, 1.0f, 0.0f);
         glScalef(s, -s, s);
         glBindTexture(GL_TEXTURE_2D, tex_terrain.id);
+        /* The negative Y scale reverses winding. Cutout cuboids enable
+           culling, so their near faces otherwise disappear in third person. */
+#if defined(GL_CW) && defined(GL_CCW)
+        int mirrored = id==BLOCK_TRAPDOOR || id==BLOCK_GLASS || id==BLOCK_ICE;
+        if (mirrored) glFrontFace(GL_CW);
+#endif
         draw_block_item_model_with_meta(id, damage, -0.5f, -0.5f, -0.5f, item_light);
+#if defined(GL_CW) && defined(GL_CCW)
+        if (mirrored) glFrontFace(GL_CCW);
+#endif
     } else if (id == ITEM_BOW && tex_items.id) {
         float s = 10.0f / 16.0f;
         glTranslatef(0.0f, 2.0f / 16.0f, 5.0f / 16.0f);

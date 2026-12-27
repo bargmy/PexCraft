@@ -2000,6 +2000,8 @@ static void test_breeding_and_spawn_lists(void) {
     assert(passive_mob_air_spawn_base_ok(8,209,8));
     flat_set_block_raw(9,240,8,0);
     flat_set_block_raw(8,208,8,0);
+    assert(passive_spawn_height(8,8)==240);
+    assert(!(g_flat_chunk_section_non_empty_mask[flat_local_chunk_z(8)][flat_local_chunk_x(8)] & (1u<<15)));
 
     int particles=g_opts.sf_particles;
     g_opts.sf_particles=0;
@@ -4037,7 +4039,48 @@ static void test_support_and_monsters(void) {
     puts("Rail and plant support, difficulty, ranged AI and contact damage passed");
 }
 
+static void test_dimension_decorators(void) {
+    /* Supplied MapGenCavesHell on solid netherrack, then with a lava plane. */
+    const uint64_t expected[]={
+        0x264ffdbc2cae9f9bULL,0x6a64b417c6c2bc13ULL,0xacfc8ba8efe99b8dULL,0x152ad9311e8afd40ULL,
+        0x68d3ee3896511740ULL,0x2159f3e507e55b74ULL,0x861da573935bddc0ULL,0xdb9ba447a30d8752ULL,
+        0x52efb0e112021fbfULL,0x1555d0bb3de07013ULL,0x57eda84c67074f8dULL,0xc01bf5d495a8b140ULL,
+        0x13c50adc0d6ecb40ULL,0xcc4b10887f030f74ULL,0x310ec2170a7991c0ULL,0xe4b2ba03b3ac9717ULL,
+    };
+    static unsigned char blocks[32768];
+    for (int mode=0;mode<2;mode++) for (int k=0;k<8;k++) {
+        memset(blocks,BLK_NETHERRACK,sizeof(blocks));
+        if (mode) for (int i=43;i<32768;i+=128) blocks[i]=BLK_STILL_LAVA;
+        nether_caves(31*k-92,k*3-12,7-k*2,blocks);
+        uint64_t h=0;
+        for (int i=0;i<32768;i++) h=h*31+blocks[i];
+        assert(h==expected[mode*8+k]);
+    }
+    int old=g_java_terrain;
+    EndProvider ep;
+    end_provider_init(&ep,42);
+    g_java_terrain=3;
+    /* Radius one, centered exactly on a four-chunk corner. */
+    for (int order=0;order<2;order++) for (int j=0;j<4;j++) {
+        int i=order ? 3-j : j;
+        int cx=(i&1)-1, cz=(i>>1)-2;
+        end_fill_blocks(&ep,cx,cz,blocks);
+        for (int x=-1;x<=1;x++) for (int z=-17;z<=-15;z++) {
+            if (wg_floor_div16(x)!=cx || wg_floor_div16(z)!=cz) continue;
+            for (int y=63;y<81;y++) assert(get_block_local(blocks,x&15,y,z&15)==BLK_OBSIDIAN);
+            assert((get_block_local(blocks,x&15,81,z&15)==BLK_BEDROCK)==(!x && z==-16));
+        }
+    }
+    g_java_terrain=2;
+    end_fill_blocks(&ep,0,-1,blocks);
+    assert(get_block_local(blocks,0,81,0)!=BLK_BEDROCK);
+    end_provider_free(&ep);
+    g_java_terrain=old;
+    puts("16 Nether cave masks and four-chunk End spike replay passed");
+}
+
 static void test_chunk_loading(void) {
+    test_dimension_decorators();
     /* Compare the parallel base pass against serial generation, including
        negative coordinates and a second seed. */
     for (int seed = -1; seed <= 0; ++seed) {

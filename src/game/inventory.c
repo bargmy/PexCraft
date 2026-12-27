@@ -651,7 +651,8 @@ static void flat_update_section_after_block_change(int x, int y, int z, int new_
     if (new_id != 0) {
         g_flat_chunk_section_non_empty_mask[lcz][lcx] |= bit;
     } else if (g_flat_chunk_section_non_empty_mask[lcz][lcx] & bit) {
-        flat_refresh_section_occupancy(lcx, lcz, sy);
+        if (!flat_refresh_section_occupancy(lcx, lcz, sy) && sy>g_flat_retained_section[lcz][lcx])
+            g_flat_retained_section[lcz][lcx]=(unsigned char)sy;
     }
 }
 
@@ -3780,6 +3781,7 @@ static void beta_preview_generate_world(void) {
     FLAT_CLEAR_ARRAY(g_flat_blocks);
     FLAT_CLEAR_ARRAY(g_flat_meta);
     FLAT_CLEAR_ARRAY(g_flat_levels);
+    memset(g_flat_retained_section,0,sizeof(g_flat_retained_section));
     memset(g_flat_chunk_section_non_empty_mask, 0, sizeof(g_flat_chunk_section_non_empty_mask));
 
     int min_cx = floor_div16(g_flat_world_origin_x);
@@ -3956,6 +3958,7 @@ static void flat_prepare_initial_generation(void) {
     memset(g_flat_section_mesh_light_version, 0, sizeof(g_flat_section_mesh_light_version));
     memset(g_flat_section_building_mesh_version, 0, sizeof(g_flat_section_building_mesh_version));
     memset(g_flat_section_building_light_version, 0, sizeof(g_flat_section_building_light_version));
+    memset(g_flat_retained_section,0,sizeof(g_flat_retained_section));
     memset(g_flat_chunk_section_non_empty_mask, 0, sizeof(g_flat_chunk_section_non_empty_mask));
     stream_generation_queue_clear();
     for (int cz = 0; cz < FLAT_RENDER_CHUNKS; cz++) {
@@ -4199,6 +4202,7 @@ static void flat_generate_origin_blocks(void) {
     memset(g_flat_section_mesh_light_version, 0, sizeof(g_flat_section_mesh_light_version));
     memset(g_flat_section_building_mesh_version, 0, sizeof(g_flat_section_building_mesh_version));
     memset(g_flat_section_building_light_version, 0, sizeof(g_flat_section_building_light_version));
+    memset(g_flat_retained_section,0,sizeof(g_flat_retained_section));
     memset(g_flat_chunk_section_non_empty_mask, 0, sizeof(g_flat_chunk_section_non_empty_mask));
     stream_generation_queue_clear();
 
@@ -4264,6 +4268,7 @@ static void flat_generate_traceplace_area(int center_wcx, int center_wcz, int ra
     memset(g_flat_section_mesh_light_version, 0, sizeof(g_flat_section_mesh_light_version));
     memset(g_flat_section_building_mesh_version, 0, sizeof(g_flat_section_building_mesh_version));
     memset(g_flat_section_building_light_version, 0, sizeof(g_flat_section_building_light_version));
+    memset(g_flat_retained_section,0,sizeof(g_flat_retained_section));
     memset(g_flat_chunk_section_non_empty_mask, 0, sizeof(g_flat_chunk_section_non_empty_mask));
     stream_reset_initial_batch();
     stream_generation_queue_clear();
@@ -4371,6 +4376,7 @@ static void flat_world_unload_state(void) {
     memset(g_flat_chunk_light_version, 0, sizeof(g_flat_chunk_light_version));
     memset(g_flat_chunk_initial_preload, 0, sizeof(g_flat_chunk_initial_preload));
     memset(g_flat_chunk_environment_light_due, 0, sizeof(g_flat_chunk_environment_light_due));
+    memset(g_flat_retained_section,0,sizeof(g_flat_retained_section));
     memset(g_flat_chunk_section_non_empty_mask, 0, sizeof(g_flat_chunk_section_non_empty_mask));
     memset(g_flat_section_dirty, 0, sizeof(g_flat_section_dirty));
     memset(g_flat_section_valid, 0, sizeof(g_flat_section_valid));
@@ -13330,6 +13336,7 @@ static void stream_remap_render_chunks(int old_origin_x, int old_origin_z,
     static int old_initial_preload[FLAT_RENDER_CHUNKS][FLAT_RENDER_CHUNKS];
     static int old_modified[FLAT_RENDER_CHUNKS][FLAT_RENDER_CHUNKS];
     static int old_light_due[FLAT_RENDER_CHUNKS][FLAT_RENDER_CHUNKS];
+    static unsigned char old_retained[FLAT_RENDER_CHUNKS][FLAT_RENDER_CHUNKS];
     static unsigned short old_section_masks[FLAT_RENDER_CHUNKS][FLAT_RENDER_CHUNKS];
     static GLuint old_section_lists[FLAT_RENDER_SECTIONS_Y][FLAT_RENDER_CHUNKS][FLAT_RENDER_CHUNKS][2];
     static int old_section_dirty[FLAT_RENDER_SECTIONS_Y][FLAT_RENDER_CHUNKS][FLAT_RENDER_CHUNKS];
@@ -13361,6 +13368,7 @@ static void stream_remap_render_chunks(int old_origin_x, int old_origin_z,
     memcpy(old_initial_preload, g_flat_chunk_initial_preload, sizeof(old_initial_preload));
     memcpy(old_modified, g_flat_world_chunk_modified, sizeof(old_modified));
     memcpy(old_light_due, g_flat_chunk_environment_light_due, sizeof(old_light_due));
+    memcpy(old_retained,g_flat_retained_section,sizeof(old_retained));
     memcpy(old_section_masks, g_flat_chunk_section_non_empty_mask, sizeof(old_section_masks));
     memcpy(old_section_lists, g_flat_section_lists, sizeof(old_section_lists));
     memcpy(old_section_dirty, g_flat_section_dirty, sizeof(old_section_dirty));
@@ -13410,6 +13418,7 @@ static void stream_remap_render_chunks(int old_origin_x, int old_origin_z,
     memset(g_flat_chunk_initial_preload, 0, sizeof(g_flat_chunk_initial_preload));
     memset(g_flat_world_chunk_modified, 0, sizeof(g_flat_world_chunk_modified));
     memset(g_flat_chunk_environment_light_due, 0, sizeof(g_flat_chunk_environment_light_due));
+    memset(g_flat_retained_section,0,sizeof(g_flat_retained_section));
     memset(g_flat_chunk_section_non_empty_mask, 0, sizeof(g_flat_chunk_section_non_empty_mask));
     memset(g_flat_section_lists, 0, sizeof(g_flat_section_lists));
     memset(g_flat_section_direct_mesh, 0, sizeof(g_flat_section_direct_mesh));
@@ -13449,6 +13458,7 @@ static void stream_remap_render_chunks(int old_origin_x, int old_origin_z,
                 g_flat_chunk_initial_preload[ncz][ncx] = old_initial_preload[ocz][ocx];
                 g_flat_world_chunk_modified[ncz][ncx] = old_modified[ocz][ocx];
                 g_flat_chunk_environment_light_due[ncz][ncx] = old_light_due[ocz][ocx];
+                g_flat_retained_section[ncz][ncx]=old_retained[ocz][ocx];
                 g_flat_chunk_section_non_empty_mask[ncz][ncx] = old_section_masks[ocz][ocx];
             } else {
                 if (reusable_index < reusable_count) {

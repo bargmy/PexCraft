@@ -133,13 +133,13 @@ int main(void) {
     strcpy(g_loaded_world_dir,"staging/terrain");
     g_world_type=1;
     g_load_state_skip_terrain_rebuild=1;
-    for (int mode=2; mode>=0; --mode) {
+    for (int mode=3; mode>=0; --mode) {
         g_java_terrain=mode;
         g_world_map_features=0;
         assert(write_level_dat("staging/terrain","staging/terrain",42,-256,64,-124,0));
         int sx,sz;
         world_spawn_center(&sx,&sz);
-        assert(sx==(mode==2 ? -256 : 0) && sz==(mode==2 ? -124 : 0));
+        assert(sx==(mode>=2 ? -256 : 0) && sz==(mode>=2 ? -124 : 0));
         assert(read_java_terrain_for_dir("staging/terrain")==mode);
         PexSaveSnapshot *ss=pex_save_snapshot_metadata(1);
         assert(ss && save_snapshot_world_state(ss));

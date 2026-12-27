@@ -386,7 +386,7 @@ static int passive_biome_allows_creatures(int biome) {
 static int passive_spawn_height(int x, int z) {
     int cx = flat_local_chunk_x(x), cz = flat_local_chunk_z(z);
     if (flat_local_chunk_valid(cx, cz)) {
-        unsigned mask = g_flat_chunk_section_non_empty_mask[cz][cx];
+        unsigned mask = g_flat_chunk_section_non_empty_mask[cz][cx] | (1u << g_flat_retained_section[cz][cx]);
         for (int i = FLAT_RENDER_SECTIONS_Y - 1; i > 8; --i)
             if (mask & (1u << i)) return i * 16;
     }
@@ -4815,12 +4815,12 @@ static int passive_dragon_find_index_125(const PassiveMob *dragon) {
 
 static void passive_dragon_crystals_seed_125(void) {
     if (g_dragon_crystals_seeded_125 || g_current_dimension != PEX_DIM_END || g_passive_dragon_killed_125) return;
-    /* End decoration only attempts spikes in the upper half of each chunk
-       on both axes. Scan those columns once for actual bedrock caps. */
+    /* Version 3 can place a cap in either half of the receiving chunk. */
     int count = 0;
     for (int x = -96; x <= 96 && count < PEX_DRAGON_CRYSTAL_MAX_125; ++x)
     for (int z = -96; z <= 96 && count < PEX_DRAGON_CRYSTAL_MAX_125; ++z) {
-        if ((x&15)<8 || (z&15)<8 || !flat_chunk_has_render_data_at_block(x,z)) continue;
+        if (g_java_terrain<3 && ((x&15)<8 || (z&15)<8)) continue;
+        if (!flat_chunk_has_render_data_at_block(x,z)) continue;
         for (int y = 127; y >= 7; --y) {
             if (flat_get_block(x,y,z) != BLOCK_BEDROCK || flat_get_block(x,y-1,z) != BLOCK_OBSIDIAN) continue;
             PexDragonCrystalRuntime125 *c = &g_dragon_crystals_125[count++];

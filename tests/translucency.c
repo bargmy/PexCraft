@@ -497,6 +497,28 @@ int main(void) {
         free(atlas);
         puts("Clock mask, day/night, compass rotation and adjacent atlas cells passed");
         test_placement_pixels();
+        /* Undo the hand position and rotations to look straight down onto the
+           mirrored trapdoor. Near and far faces differ only in depth. */
+        glMatrixMode(GL_PROJECTION); glLoadIdentity(); glOrtho(-.5,.5,-.5,.5,-1,1);
+        glMatrixMode(GL_MODELVIEW); glLoadIdentity();
+        glRotatef(90,1,0,0);
+        glScalef(8.f/3,8.f/3,8.f/3);
+        glRotatef(-45,0,1,0);
+        glRotatef(-20,1,0,0);
+        glTranslatef(6.f/16,-12.f/16,4.f/16);
+        glEnable(GL_DEPTH_TEST);
+        glDepthMask(GL_TRUE);
+        glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+        draw_biped_held_item_125(BLOCK_TRAPDOOR,1,0,0,64,0,0,0,0,0);
+        float slab[32*32];
+        glReadPixels(0,0,32,32,GL_DEPTH_COMPONENT,GL_FLOAT,slab);
+        int solid=0;
+        for (int i=0;i<32*32;i++) if (slab[i]<1) {
+            assert(fabsf(slab[i]-(.5f-3.f/64))<.001f);
+            solid++;
+        }
+        assert(solid>0 && solid<32*32);
+        puts("Third-person trapdoor outward face and cutouts passed");
         /* Two ticks of translation, sampled halfway through each frame.
            The destination must be absent from static section geometry. */
         glMatrixMode(GL_PROJECTION); glLoadIdentity(); glOrtho(0,2,64,65,-2,2);

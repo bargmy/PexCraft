@@ -1256,7 +1256,7 @@ static void qm_replace_surface(TerrainProvider *tp, int cx, int cz, unsigned cha
 }
 
 /* mp.java / dr.java */
-static void cave_carve_node(TerrainProvider *tp, int64_t nodeSeed, int chunkX, int chunkZ, unsigned char *blocks, double x, double y, double z, float radius, float yaw, float pitch, int step, int maxStep, double heightScale) {
+static void cave_carve_node(TerrainProvider *tp, JavaRandom *hell, int64_t nodeSeed, int chunkX, int chunkZ, unsigned char *blocks, double x, double y, double z, float radius, float yaw, float pitch, int step, int maxStep, double heightScale) {
     double centerX = chunkX * 16 + 8;
     double centerZ = chunkZ * 16 + 8;
     float yawVel=0.0f, pitchVel=0.0f;
@@ -1277,15 +1277,17 @@ static void cave_carve_node(TerrainProvider *tp, int64_t nodeSeed, int chunkX, i
         pitch += pitchVel * 0.1f;
         yaw += yawVel * 0.1f;
         pitchVel *= 0.9f; yawVel *= 0.75f;
-        pitchVel += (jr_next_float(&rand)-jr_next_float(&rand))*jr_next_float(&rand)*2.0f;
-        yawVel += (jr_next_float(&rand)-jr_next_float(&rand))*jr_next_float(&rand)*4.0f;
+        float p1=jr_next_float(&rand), p2=jr_next_float(&rand);
+        pitchVel += (p1-p2)*jr_next_float(&rand)*2.0f;
+        float y1=jr_next_float(&rand), y2=jr_next_float(&rand);
+        yawVel += (y1-y2)*jr_next_float(&rand)*4.0f;
         if(!mainBranch && step == splitStep && radius > 1.0f) {
-            int64_t leftSeed = jr_next_long(&rand);
+            int64_t leftSeed = jr_next_long(hell ? hell : &rand);
             float leftRadius = jr_next_float(&rand)*0.5f+0.5f;
-            cave_carve_node(tp,leftSeed,chunkX,chunkZ,blocks,x,y,z,leftRadius,yaw-(float)(M_PI/2.0),pitch/3.0f,step,maxStep,1.0);
-            int64_t rightSeed = jr_next_long(&rand);
+            cave_carve_node(tp,hell,leftSeed,chunkX,chunkZ,blocks,x,y,z,leftRadius,yaw-(float)(M_PI/2.0),pitch/3.0f,step,maxStep,1.0);
+            int64_t rightSeed = jr_next_long(hell ? hell : &rand);
             float rightRadius = jr_next_float(&rand)*0.5f+0.5f;
-            cave_carve_node(tp,rightSeed,chunkX,chunkZ,blocks,x,y,z,rightRadius,yaw+(float)(M_PI/2.0),pitch/3.0f,step,maxStep,1.0);
+            cave_carve_node(tp,hell,rightSeed,chunkX,chunkZ,blocks,x,y,z,rightRadius,yaw+(float)(M_PI/2.0),pitch/3.0f,step,maxStep,1.0);
             return;
         }
         if(mainBranch || jr_next_int_bound(&rand,4) != 0) {
@@ -1305,7 +1307,8 @@ static void cave_carve_node(TerrainProvider *tp, int64_t nodeSeed, int chunkX, i
                 for(int xx=minX; !foundLiquid && xx<maxX; xx++) for(int zz=minZ; !foundLiquid && zz<maxZ; zz++) for(int yy=maxY+1; !foundLiquid && yy>=minY-1; yy--) {
                     int idx=chunk_index(xx,yy,zz);
                     if(yy>=0 && yy<128) {
-                        if(blocks[idx] == BLK_WATER || blocks[idx] == BLK_STILL_WATER) foundLiquid=1;
+                        if(hell ? (blocks[idx]==BLK_LAVA || blocks[idx]==BLK_STILL_LAVA) :
+                           (blocks[idx]==BLK_WATER || blocks[idx]==BLK_STILL_WATER)) foundLiquid=1;
                         if(yy != minY-1 && xx != minX && xx != maxX-1 && zz != minZ && zz != maxZ-1) yy = minY;
                     }
                 }
@@ -1321,7 +1324,9 @@ static void cave_carve_node(TerrainProvider *tp, int64_t nodeSeed, int chunkX, i
                                 if(ny > -0.7 && nx*nx + ny*ny + nz*nz < 1.0) {
                                     unsigned char id=blocks[idx];
                                     if(id == BLK_GRASS) hitGrass=1;
-                                    if(id == BLK_STONE || id == BLK_DIRT || id == BLK_GRASS) {
+                                    if (hell) {
+                                        if (id==BLK_NETHERRACK || id==BLK_DIRT || id==BLK_GRASS) blocks[idx]=BLK_AIR;
+                                    } else if(id == BLK_STONE || id == BLK_DIRT || id == BLK_GRASS) {
                                         if(yy < 10) blocks[idx] = BLK_LAVA;
                                         else { blocks[idx] = 0; if(hitGrass && blocks[idx-1] == BLK_DIRT) blocks[idx-1] = biome_manager_get(&tp->biomeManager, xx + chunkX*16, zz + chunkZ*16, 1, 1)[0].top; }
                                     }
@@ -1339,7 +1344,7 @@ static void cave_carve_node(TerrainProvider *tp, int64_t nodeSeed, int chunkX, i
 }
 static void cave_big_room(TerrainProvider *tp, JavaRandom *sourceRand, int chunkX, int chunkZ, unsigned char *blocks, double x, double y, double z) {
     int64_t nodeSeed = jr_next_long(sourceRand);
-    cave_carve_node(tp, nodeSeed, chunkX, chunkZ, blocks, x, y, z, 1.0f + jr_next_float(sourceRand) * 6.0f, 0.0f, 0.0f, -1, -1, 0.5);
+    cave_carve_node(tp, NULL, nodeSeed, chunkX, chunkZ, blocks, x, y, z, 1.0f + jr_next_float(sourceRand) * 6.0f, 0.0f, 0.0f, -1, -1, 0.5);
 }
 static void caves_for_source(TerrainProvider *tp, JavaRandom *rand, int srcX, int srcZ, int chunkX, int chunkZ, unsigned char *blocks) {
     int count = jr_next_int_bound(rand, jr_next_int_bound(rand, jr_next_int_bound(rand, 40) + 1) + 1);
@@ -1359,7 +1364,7 @@ static void caves_for_source(TerrainProvider *tp, JavaRandom *rand, int srcX, in
                 float width = jr_next_float(rand);
                 rad *= width * jr_next_float(rand) * 3.0f + 1.0f;
             }
-            cave_carve_node(tp, jr_next_long(rand), chunkX, chunkZ, blocks, x,y,z,rad,yaw,pitch,0,0,1.0);
+            cave_carve_node(tp, NULL, jr_next_long(rand), chunkX, chunkZ, blocks, x,y,z,rad,yaw,pitch,0,0,1.0);
         }
     }
 }
@@ -4604,10 +4609,44 @@ static void nether_place_bridge_debug(unsigned char *blocks, long long seed, int
     chunk_set_world_local(blocks,cx,cz,ox-3,y+1,oz-5,BLK_NETHER_WART);
 }
 
+/* Hell uses the source chunk stream for every branch seed, including
+   recursive splits. Node-local randomness only chooses shape and motion. */
+static void nether_caves(int64_t seed,int cx,int cz,unsigned char *blocks) {
+    JavaRandom r;
+    jr_set_seed(&r,seed);
+    uint64_t ax=jr_next_long(&r), az=jr_next_long(&r);
+    for (int sx=cx-8;sx<=cx+8;sx++) for (int sz=cz-8;sz<=cz+8;sz++) {
+        jr_set_seed(&r,(int64_t)(ax*sx ^ az*sz ^ (uint64_t)seed));
+        int n=jr_next_int_bound(&r,10);
+        n=jr_next_int_bound(&r,n+1);
+        n=jr_next_int_bound(&r,n+1);
+        if (jr_next_int_bound(&r,5)) continue;
+        for (int i=0;i<n;i++) {
+            int x=sx*16+jr_next_int_bound(&r,16);
+            int y=jr_next_int_bound(&r,128);
+            int z=sz*16+jr_next_int_bound(&r,16);
+            int paths=1;
+            if (!jr_next_int_bound(&r,4)) {
+                float size=1+6*jr_next_float(&r);
+                cave_carve_node(NULL,&r,jr_next_long(&r),cx,cz,blocks,x,y,z,size,0,0,-1,-1,.5);
+                paths+=jr_next_int_bound(&r,4);
+            }
+            for (int j=0;j<paths;j++) {
+                float yaw=jr_next_float(&r)*(float)M_PI*2;
+                float pitch=(jr_next_float(&r)-.5f)*.25f;
+                float size=jr_next_float(&r)*2;
+                size=(size+jr_next_float(&r))*2;
+                cave_carve_node(NULL,&r,jr_next_long(&r),cx,cz,blocks,x,y,z,size,yaw,pitch,0,0,.5);
+            }
+        }
+    }
+}
+
 static void nether_fill_blocks(NetherProvider *np, long long seed, int cx, int cz, unsigned char *blocks) {
     jr_set_seed(&np->rand, (int64_t)((uint64_t)(int64_t)cx * UINT64_C(341873128712) + (uint64_t)(int64_t)cz * UINT64_C(132897987541)));
     nether_generate_terrain(np,cx,cz,blocks);
     nether_replace_surface(np,cx,cz,blocks);
+    if (g_java_terrain>=3) nether_caves(seed,cx,cz,blocks);
     nether_place_bridge_debug(blocks,seed,cx,cz);
 
     /* Chunk-local version of ChunkProviderHell.populate feature order. */
@@ -4801,12 +4840,58 @@ static void end_place_spike(unsigned char *blocks, int cx, int cz, JavaRandom *r
     chunk_set_world_local(blocks,cx,cz,wx,y+h,wz,BLK_BEDROCK);
 }
 
+/* The +8 decoration offset and four-block maximum radius limit the
+   contributors to this chunk and its west, north and northwest neighbors.
+   Sample pristine terrain so generation order cannot truncate a foundation. */
+static void end_spike_from(EndProvider *ep,int sx,int sz,int cx,int cz,unsigned char *blocks) {
+    JavaRandom r;
+    jr_set_seed(&r,(int64_t)((uint64_t)sx*341873128712ULL+(uint64_t)sz*132897987541ULL));
+    if (jr_next_int_bound(&r,5)) return;
+    int x=sx*16+8+jr_next_int_bound(&r,16);
+    int z=sz*16+8+jr_next_int_bound(&r,16);
+    int height=6+jr_next_int_bound(&r,32);
+    int radius=1+jr_next_int_bound(&r,4);
+    int x0=cx*16,z0=cz*16;
+    if (x+radius<x0 || x-radius>=x0+16 || z+radius<z0 || z-radius>=z0+16) return;
+    unsigned char *raw=malloc(32768);
+    if (!raw) return;
+    int origin_x=wg_floor_div16(x),origin_z=wg_floor_div16(z);
+    end_generate_terrain(ep,origin_x,origin_z,raw);
+    int y=end_top_solid(raw,x-origin_x*16,z-origin_z*16);
+    if (y<=0 || y>=128) { free(raw); return; }
+    for (int a=wg_floor_div16(x-radius);a<=wg_floor_div16(x+radius);a++)
+    for (int b=wg_floor_div16(z-radius);b<=wg_floor_div16(z+radius);b++) {
+        if (a!=origin_x || b!=origin_z) {
+            end_generate_terrain(ep,a,b,raw);
+            origin_x=a; origin_z=b;
+        }
+        for (int u=0;u<16;u++) for (int v=0;v<16;v++) {
+            int dx=a*16+u-x,dz=b*16+v-z;
+            if (dx*dx+dz*dz<=radius*radius+1 && get_block_local(raw,u,y-1,v)!=BLK_END_STONE) {
+                free(raw);
+                return;
+            }
+        }
+    }
+    free(raw);
+    for (int u=0;u<16;u++) for (int v=0;v<16;v++) {
+        int dx=x0+u-x,dz=z0+v-z;
+        if (dx*dx+dz*dz>radius*radius+1) continue;
+        for (int h=y;h<y+height && h<128;h++) set_block_local(blocks,u,h,v,BLK_OBSIDIAN);
+        if (!dx && !dz && y+height<128) set_block_local(blocks,u,y+height,v,BLK_BEDROCK);
+    }
+}
+
 static void end_fill_blocks(EndProvider *ep, int cx, int cz, unsigned char *blocks) {
     jr_set_seed(&ep->rand, (int64_t)((uint64_t)(int64_t)cx * UINT64_C(341873128712) + (uint64_t)(int64_t)cz * UINT64_C(132897987541)));
     end_generate_terrain(ep,cx,cz,blocks);
 
-    /* BiomeEndDecorator-style spike chance; dragon/crystal entities are not
-       spawned in PexCraft, but the obsidian/bedrock block side effects are. */
+    if (g_java_terrain>=3) {
+        for (int sx=cx-1;sx<=cx;sx++) for (int sz=cz-1;sz<=cz;sz++)
+            end_spike_from(ep,sx,sz,cx,cz,blocks);
+        return;
+    }
+    /* Legacy worlds clipped decorations to their originating chunk. */
     int baseX=cx*16, baseZ=cz*16;
     if(jr_next_int_bound(&ep->rand,5)==0) {
         int wx=baseX+jr_next_int_bound(&ep->rand,16)+8;
