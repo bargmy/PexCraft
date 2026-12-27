@@ -8453,8 +8453,8 @@ static void mine_target(FlatRayHit hit, int pressed) {
 
 static void update_breaking(void) {
     int held = key_down_vk(VK_LBUTTON);
-    if (!held) g_sleep_consumed_attack = g_entity_consumed_attack = 0;
-    if (held && !g_sleep_consumed_attack && !g_entity_consumed_attack) {
+    if (!held) g_sleep_consumed_attack = g_entity_hit_this_frame = 0;
+    if (held && !g_sleep_consumed_attack && !g_entity_hit_this_frame) {
         mine_target(flat_raycast(), 0);
     } else {
         g_break_swing_holding = 0;
@@ -8463,7 +8463,7 @@ static void update_breaking(void) {
     }
 }
 
-static void world_left_mouse_released(void) { g_entity_consumed_attack = 0; reset_breaking_state(); g_block_hit_delay = 0; g_left_click_counter = 0; g_left_click_counter_just_set = 0; g_break_swing_holding = 0; }
+static void world_left_mouse_released(void) { g_entity_hit_this_frame = 0; reset_breaking_state(); g_block_hit_delay = 0; g_left_click_counter = 0; g_left_click_counter_just_set = 0; g_break_swing_holding = 0; }
 
 static int item_is_placeable_block_id(int id) {
     if (id <= 0 || (id == BLOCK_BEDROCK && !player_is_creative())) return 0;

@@ -978,6 +978,8 @@ static void player_render_overlay_live_look(PexPlayerRenderState *s) {
 }
 
 static void player_render_begin_frame(void) {
+    /* A new frame refreshes the crosshair target for held mining. */
+    g_entity_hit_this_frame = 0;
     if (world_quit_is_active() || g_screen == SCREEN_SAVING_QUIT) return;
 #if PEX_ASYNC_INGAME_TICK
     if (g_player_render_frame_from_async_partial) {

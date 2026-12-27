@@ -2353,11 +2353,11 @@ static void test_entity_boxes(void) {
     assert(m->death_time>0 && flat_raycast().hit);
     for (int i=0;i<5;i++) update_breaking();
     assert(flat_get_block(5,120,7)==BLOCK_RED_ROSE && !g_breaking_block);
+    player_render_begin_frame();
+    for (int i=0;i<5;i++) update_breaking();
+    assert(!flat_get_block(5,120,7));
     g_sdl2_mouse_buttons[1]=0;
     mouse_up(0,0);
-    mouse_down(0,0);
-    mouse_up(0,0);
-    assert(!flat_get_block(5,120,7));
     *m=(PassiveMob){0};
     flat_set_block_raw(5,120,7,BLOCK_STONE);
     g_vehicles[0]=(FlatVehicle){.active=1,.type=FLAT_VEHICLE_MINECART_RIDEABLE,.x=5.5f,.y=120.5f,.z=6};

@@ -2633,8 +2633,8 @@ static int passive_mobs_attack_from_player(void) {
     if (local_nonliving_pick(limit, 1, NULL) < limit) return 1;
     if (!m) return 0;
     /* A fresh ray after knockback or death can see through the original
-       target. Keep this press assigned to the entity until release. */
-    g_entity_consumed_attack = 1;
+       target. Keep the entity selection until the next rendered frame. */
+    g_entity_hit_this_frame = 1;
     reset_breaking_state();
     restart_hand_swing();
     if (m->type == PASSIVE_MOB_WOLF && !passive_mob_is_owned_by_player(m)) { m->rideable = 1; m->tame_state = 2; }
@@ -4971,7 +4971,7 @@ static float local_nonliving_pick(float limit, int attack, FlatVehicle **picked)
     } else if (vehicle) {
         damage_vehicle(vehicle,held_damage_vs_mob());
         /* A fresh ray after destruction can now see the block behind the hull. */
-        if (!vehicle->active) g_entity_consumed_attack=1;
+        if (!vehicle->active) g_entity_hit_this_frame=1;
     }
     return best;
 }
