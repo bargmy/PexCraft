@@ -158,6 +158,8 @@ Compared the supplied Fancraft client with PexCraft `b372db9`. The inventory cov
 
 The third-person hand mirrors block models. A GL depth test now verifies that the near trapdoor face and its openings survive culling. Glass and ice use the same correction.
 
+The desktop title panorama keeps Fancraft’s 256-pixel square when it fits. On smaller framebuffers the square shrinks to the shorter edge to avoid copying outside the window. Verified the full blur at 529×213 and uniform coverage at 32×32.
+
 ### Recommended order of work
 
 | Priority | Confirmed difference | Verification target |
@@ -165,7 +167,7 @@ The third-person hand mirrors block models. A GL depth test now verifies that th
 | 2 | [Natural spawning](src/game/mobs.c) retains the highest allocated section when a platform is cleared in a loaded chunk. The rendering mask still clears. | Compare unload/reload and actual spawn rates under matched light, terrain and population caps. |
 | 2 | [Nether fortresses](src/worldgen/fortress.inc) replace the fixed crossing in new normal worlds using terrain version 4. Older saves retain their generators. All 16 cave masks match. Both generation paths retain blaze spawners and stair directions. Fortress spawns use weights 10/10/3 for blazes, pig zombies and magma cubes even with Overworld structures off. | Compare fully populated chunks, lava flow, intersecting pieces and live pack rates. Isolated room checks appear above. |
 | 2 | [End spikes](src/worldgen/level.c) now validate and generate complete foundations across chunk boundaries in terrain version 3. A four-chunk corner and cap pass in both generation orders. | Compare the world random stream after ores, overlapping pillars and live crystal positions. PexCraft uses deterministic per-chunk candidates. |
-| 2 | [Weather](src/game/fire.c) now freezes exposed water edges, deposits snow, strikes and ignites blocks, converts pigs and charges creepers. [Rendering](src/render/world_view.c) includes branched lightning, rain impacts and thunder. | Compare rain and thunder playback, simultaneous strikes, precipitation visuals and reload. Only one bolt is active at a time. |
+| 2 | [Weather](src/game/fire.c) now freezes exposed water edges, deposits snow, strikes and ignites blocks, converts pigs and charges creepers. [Rendering](src/render/world_view.c) includes branched lightning, rain impacts and thunder. | Simultaneous strikes now have independent random streams, damage, expiry and rendering with a shared two-tick sky flash. Compare rain and thunder playback, precipitation visuals and reload. |
 | 2 | [End exit](src/game/dimension_logic.c) awards the achievement and opens the [End roll](src/ui/gui.c) using installed texts. Escape and timeout request Overworld travel. | Compare formatting, obscured words and scroll appearance, then verify the complete return in a disposable world. |
 | 3 | [World creation](src/ui/screen_state_input.c) offers Survival and Creative. The menu reads Hardcore labels but [the writer](src/save/nbt_gzip_save.c) sets Hardcore to zero. | Compare creation, difficulty lock, persistence and death choices only in disposable worlds. |
 | 3 | [Desktop input](src/platform/sdl2_app.c) lacks middle-click pick block, F1 HUD toggle, F2 screenshot, F8 smooth camera and F3+A/F/S/T actions. Fancraft also binds attack, use, player list, pick block and zoom. | Compare `Minecraft.runTick`, `clickMiddleMouseButton` and `GameSettings`. Preserve PexCraft sprint and debug bindings. |

@@ -247,11 +247,12 @@ static void release_title_state_enter(void) {
 #endif
 }
 static int release_panorama_target_size(void) {
-    /* Java GuiMainMenu.renderSkybox always renders and copies a 256x256
-       viewport texture.  Do not scale this with the window size: copying a
-       larger region than the real framebuffer breaks native OpenGL on
-       resizable windows and causes quadrant/split artifacts. */
-    return RELEASE_PANORAMA_TEX_SIZE;
+    /* The feedback copy reads the window backbuffer. Rotating a clipped
+       copy through the blur passes leaves vertical bands on both sides. */
+    int size = RELEASE_PANORAMA_TEX_SIZE;
+    if (g_render_w < size) size = g_render_w;
+    if (g_render_h < size) size = g_render_h;
+    return size > 0 ? size : 1;
 }
 
 
@@ -570,7 +571,7 @@ static void release_panorama_blur_pass(void) {
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE);
 
     /* Java GuiMainMenu.rotateAndBlurSkybox(): draw the blur pass while the
-       viewport is still the 256x256 panorama viewport.  Using the real GUI
+       viewport is still the square panorama viewport.  Using the real GUI
        dimensions here is intentional; Java does the same. */
     glMatrixMode(GL_PROJECTION);
     glPushMatrix();
@@ -621,6 +622,7 @@ static void draw_release_skybox(float partial) {
 #endif
 
     panorama_reset_gl_state();
+    if (!g_release_panorama_viewport_tex) s_have_panorama_frame = 0;
     ensure_panorama_viewport_texture();
 
     /* Java GuiMainMenu.renderSkybox is extremely expensive in this fixed-function
@@ -644,7 +646,7 @@ static void draw_release_skybox(float partial) {
         s_cached_panorama_size = target_size;
     }
 
-    /* Then restore the actual window viewport and draw the cached 256 texture
+    /* Then restore the actual window viewport and draw the cached panorama texture
        through the normal GUI projection, just like the Java ScaledResolution path. */
     glViewport(0, 0, g_render_w, g_render_h);
     setup_gui_projection();

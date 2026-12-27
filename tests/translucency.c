@@ -791,6 +791,28 @@ int main(void) {
     assert(checkers[0]<checkers[4] && checkers[4]<224 && checkers[0]>195);
     assert(glIsEnabled(GL_ALPHA_TEST) && glIsEnabled(GL_TEXTURE_2D));
     puts("Held map checkerboard and GUI alpha cutoff passed");
+    g_render_w=529; g_render_h=213;
+    assert(release_panorama_target_size()==213);
+    g_render_w=150; g_render_h=400;
+    assert(release_panorama_target_size()==150);
+    g_render_w=854; g_render_h=480;
+    assert(release_panorama_target_size()==256);
+    /* A uniform cube must fill even the outer columns after all eight
+       feedback copies on our tiny framebuffer. */
+    g_render_w=g_render_h=32;
+    setup_scale();
+    unsigned char solid[4]={70,140,210,255}, pixels[32*32*4];
+    for (int i=0;i<6;i++) {
+        glGenTextures(1,&tex_panorama[i].id);
+        glBindTexture(GL_TEXTURE_2D,tex_panorama[i].id);
+        glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,1,1,0,GL_RGBA,GL_UNSIGNED_BYTE,solid);
+    }
+    glClearColor(0,0,0,1);
+    draw_release_skybox(0);
+    glReadPixels(0,0,32,32,GL_RGBA,GL_UNSIGNED_BYTE,pixels);
+    for (int i=0;i<32*32;i++) for (int c=0;c<3;c++)
+        assert(abs(pixels[i*4+c]-solid[c])<=2);
+    puts("Small-window panorama edge coverage passed");
     flat_lighting_worker_shutdown();
     SDL_GL_DeleteContext(context);
     SDL_DestroyWindow(window);

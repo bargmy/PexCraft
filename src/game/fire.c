@@ -28,7 +28,14 @@ static void fire_unschedule(int i) {
     fire_next[i]=fire_next[fire_count];
 }
 static unsigned fire_lcg;
-static struct { int active,state,remaining,x,y,z; int64_t seed; } bolt;
+typedef struct LightningBolt {
+    int state,remaining,x,y,z;
+    int64_t seed;
+    JavaRandom random;
+} LightningBolt;
+static LightningBolt *bolts;
+static size_t bolt_count,bolt_capacity;
+static int lightning_flash;
 static int rain_sound_counter;
 
 static const int fire_dirs[6][3] = {
@@ -37,7 +44,10 @@ static const int fire_dirs[6][3] = {
 static int passive_current_biome_id_at(int x, int z);
 
 static void fire_reset(void) {
-    bolt.active=rain_sound_counter=0;
+    free(bolts);
+    bolts=NULL;
+    bolt_count=bolt_capacity=0;
+    lightning_flash=rain_sound_counter=0;
     fire_count = 0;
     memset(fire_heads,0,sizeof(fire_heads));
     fire_lcg=(unsigned)g_world_seed;
@@ -274,45 +284,72 @@ static void lightning_ignite(int x,int y,int z) {
     flat_end_persistent_edit();
 }
 
-static void lightning_tick(void) {
-    if (!bolt.active) return;
-    int x=bolt.x,y=bolt.y,z=bolt.z;
-    if (bolt.state==2) {
-        pex_sound_play_at("ambient.weather.thunder",x,y,z,10000,.8f+.2f*jr_next_float(&fire_clock));
-        pex_sound_play_at("random.explode",x,y,z,2,.5f+.2f*jr_next_float(&fire_clock));
+static int lightning_update(LightningBolt *bolt) {
+    int x=bolt->x,y=bolt->y,z=bolt->z;
+    if (bolt->state==2) {
+        pex_sound_play_at("ambient.weather.thunder",x,y,z,10000,.8f+.2f*jr_next_float(&bolt->random));
+        pex_sound_play_at("random.explode",x,y,z,2,.5f+.2f*jr_next_float(&bolt->random));
     }
-    if (--bolt.state<0) {
-        if (!bolt.remaining) { bolt.active=0; return; }
-        if (bolt.state>=-jr_next_int_bound(&fire_clock,10)) return;
-        --bolt.remaining;
-        bolt.state=1;
-        bolt.seed=jr_next_long(&fire_clock);
+    if (--bolt->state<0) {
+        if (!bolt->remaining) return 0;
+        if (bolt->state>=-jr_next_int_bound(&bolt->random,10)) return 1;
+        --bolt->remaining;
+        bolt->state=1;
+        bolt->seed=jr_next_long(&bolt->random);
         if (fire_region_ready(x,z,10)) lightning_ignite(x,y,z);
     }
     lightning_hit(x,y,z);
+    lightning_flash=2;
+    return 1;
+}
+
+static void lightning_tick(void) {
+    if (lightning_flash>0) --lightning_flash;
+    size_t kept=0;
+    for (size_t i=0;i<bolt_count;i++) {
+        if (!lightning_update(&bolts[i])) continue;
+        if (kept!=i) bolts[kept]=bolts[i];
+        ++kept;
+    }
+    bolt_count=kept;
+}
+
+static void lightning_spawn(int x,int y,int z) {
+    if (bolt_count==bolt_capacity) {
+        size_t capacity=bolt_capacity ? bolt_capacity*2 : 4;
+        LightningBolt *grown=realloc(bolts,capacity*sizeof(*bolts));
+        if (!grown) return;
+        bolts=grown;
+        bolt_capacity=capacity;
+    }
+    LightningBolt *bolt=&bolts[bolt_count++];
+    /* Reflashes and sound pitch belong to this entity, independently
+       of the world tick RNG and any overlapping strikes. */
+    jr_set_seed(&bolt->random,jr_next_long(&fire_clock));
+    bolt->state=2;
+    bolt->x=x; bolt->y=y; bolt->z=z;
+    bolt->seed=jr_next_long(&bolt->random);
+    bolt->remaining=1+jr_next_int_bound(&bolt->random,3);
+    if ((g_opts.difficulty&3)>=2 && fire_region_ready(x,z,10)) {
+        lightning_ignite(x,y,z);
+        for (int i=0;i<4;i++) {
+            int u=x+jr_next_int_bound(&bolt->random,3)-1;
+            int h=y+jr_next_int_bound(&bolt->random,3)-1;
+            lightning_ignite(u,h,z+jr_next_int_bound(&bolt->random,3)-1);
+        }
+    }
 }
 
 static void weather_chunk(int a,int b) {
     if (g_current_dimension) return;
     int raining=local_weather.rain_strength>.2f;
-    if (!jr_next_int_bound(&fire_clock,100000) && !bolt.active && raining &&
+    if (!jr_next_int_bound(&fire_clock,100000) && raining &&
         local_weather.rain_strength*local_weather.thunder_strength>.9f) {
         fire_lcg=fire_lcg*3u+1013904223u;
         int x=a*16+((fire_lcg>>2)&15),z=b*16+((fire_lcg>>10)&15);
         int y=weather_height(x,z);
         if (y>0 && y<=FLAT_WORLD_Y_MAX && fire_rain_at(x,y,z)) {
-            bolt.active=1; bolt.state=2;
-            bolt.x=x; bolt.y=y; bolt.z=z;
-            bolt.seed=jr_next_long(&fire_clock);
-            bolt.remaining=1+jr_next_int_bound(&fire_clock,3);
-            if ((g_opts.difficulty&3)>=2 && fire_region_ready(x,z,10)) {
-                lightning_ignite(x,y,z);
-                for (int i=0;i<4;i++) {
-                    int u=x+jr_next_int_bound(&fire_clock,3)-1;
-                    int h=y+jr_next_int_bound(&fire_clock,3)-1;
-                    lightning_ignite(u,h,z+jr_next_int_bound(&fire_clock,3)-1);
-                }
-            }
+            lightning_spawn(x,y,z);
         }
     }
     if (!jr_next_int_bound(&fire_clock,16) && g_world_type) {

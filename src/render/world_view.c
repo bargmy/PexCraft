@@ -417,8 +417,8 @@ static void draw_sky_only(void) {
        horizon when needed, then translated glSkyList2 lower plane. */
     float sr, sg, sb;
     sky_color_at_time(g_frame_partial, &sr, &sg, &sb);
-    if (bolt.active && bolt.state>=0 && g_opts.sf_weather) {
-        float flash=.45f*fminf(1,bolt.state+1-g_frame_partial);
+    if (lightning_flash>0 && g_opts.sf_weather) {
+        float flash=.45f*fminf(1,lightning_flash-g_frame_partial);
         sr+=(.8f-sr)*flash; sg+=(.8f-sg)*flash; sb+=(1-sb)*flash;
     }
 
@@ -909,11 +909,11 @@ static void draw_source_fancy_clouds(float partial) {
 
 static void draw_local_downfall(void);
 
-static void draw_lightning(void) {
-    if (!bolt.active || bolt.state<0 || !g_opts.sf_weather) return;
+static void draw_lightning(const LightningBolt *bolt) {
+    if (bolt->state<0) return;
     /* Build the trunk from the top, then anchor its foot at the strike. */
     JavaRandom r;
-    jr_set_seed(&r,bolt.seed);
+    jr_set_seed(&r,bolt->seed);
     int dx[9]={0},dz[9]={0};
     for (int h=7;h>=0;h--) {
         dx[h]=dx[h+1]+jr_next_int_bound(&r,11)-5;
@@ -927,7 +927,7 @@ static void draw_lightning(void) {
     glColor4f(.45f,.45f,.5f,.3f);
     for (int branch=0;branch<3;branch++) {
         int start=8-branch,end=branch?start-3:0;
-        float x=bolt.x+.5f+dx[start]-dx[0],z=bolt.z+.5f+dz[start]-dz[0];
+        float x=bolt->x+.5f+dx[start]-dx[0],z=bolt->z+.5f+dz[start]-dz[0];
         for (int h=start-1;h>=end;h--) {
             float u=x+(branch?jr_next_int_bound(&r,31)-15:dx[h]-dx[h+1]);
             float v=z+(branch?jr_next_int_bound(&r,31)-15:dz[h]-dz[h+1]);
@@ -936,8 +936,8 @@ static void draw_lightning(void) {
                 glBegin(GL_TRIANGLE_STRIP);
                 for (int side=0;side<=4;side++) {
                     int a=side==1 || side==2 ? 1 : -1,b=side==2 || side==3 ? 1 : -1;
-                    glVertex3f(u+a*bottom,bolt.y+16*h,v+b*bottom);
-                    glVertex3f(x+a*top,bolt.y+16*(h+1),z+b*top);
+                    glVertex3f(u+a*bottom,bolt->y+16*h,v+b*bottom);
+                    glVertex3f(x+a*top,bolt->y+16*(h+1),z+b*top);
                 }
                 glEnd();
             }
@@ -951,7 +951,8 @@ static void draw_lightning(void) {
 }
 
 static void draw_source_clouds(void) {
-    if (!g_current_dimension) draw_lightning();
+    if (!g_current_dimension && g_opts.sf_weather)
+        for (size_t i=0;i<bolt_count;i++) draw_lightning(&bolts[i]);
     if (g_current_dimension != 0) return;
     if (!g_current_dimension && local_weather.rain_strength>0) draw_local_downfall();
     int mode = stivufine_cloud_mode();
