@@ -613,6 +613,27 @@ int main(void) {
             if (red>brightest) brightest=red;
         }
         assert(brightest>0 && brightest<=26);
+        /* Packing CTM sheets beside terrain must not change the Java
+           overlay crop. Compare the same obsidian view at both sizes. */
+        flat_set_block_raw(8,80,8,BLOCK_OBSIDIAN);
+        assert(player_wall_texture_block()==BLOCK_OBSIDIAN);
+        draw_in_block_overlay();
+        glReadPixels(0,0,32,32,GL_RGBA,GL_UNSIGNED_BYTE,wall[0]);
+        Texture original=tex_terrain;
+        tex_terrain=(Texture){0};
+        unsigned char *packed=calloc(512*512,4);
+        assert(packed && original.w==256 && original.h==256);
+        for (int row=0;row<256;row++)
+            memcpy(packed+row*512*4,original.rgba+row*256*4,256*4);
+        stivufine_terrain_cells_per_row=2;
+        assert(upload_rgba_texture(&tex_terrain,512,512,packed,1));
+        draw_in_block_overlay();
+        glReadPixels(0,0,32,32,GL_RGBA,GL_UNSIGNED_BYTE,wall[1]);
+        assert(!memcmp(wall[0],wall[1],sizeof(wall[0])));
+        free_texture(&tex_terrain);
+        tex_terrain=original;
+        stivufine_terrain_cells_per_row=1;
+        puts("Obsidian overlay matches with and without connected textures");
         flat_set_block_raw(8,80,8,BLOCK_GLASS);
         assert(!player_wall_texture_block());
         flat_set_block_raw(8,80,8,0);

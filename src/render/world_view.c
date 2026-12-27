@@ -11140,11 +11140,14 @@ static void draw_in_block_overlay(void) {
         if (tile<0) world_face_style(id,2,&tile);
         /* Fancraft addresses the atlas in 256ths, with a two-texel margin.
            Blending stays off even though the source color has half alpha. */
-        float u=(tile%16)/256.f,v=(tile/16)/256.f;
+        /* CTM packs the original sheet into the top-left atlas cell.
+           Scale the margin as well as the origin and span. */
+        float unit=1.f/(256.f*stivufine_terrain_cells_per_row);
+        float u=(tile%16)*unit,v=(tile/16)*unit;
         glBindTexture(GL_TEXTURE_2D,tex_terrain.id);
         glDisable(GL_BLEND);
         glColor4f(.1f,.1f,.1f,.5f);
-        draw_eye_quad(u+17.99f/256,v-2.f/256,u-2.f/256,v+17.99f/256);
+        draw_eye_quad(u+17.99f*unit,v-2.f*unit,u-2.f*unit,v+17.99f*unit);
     }
     if (water) {
         float u=-g_player_render_frame.yaw/64.f,v=g_player_render_frame.pitch/64.f;
