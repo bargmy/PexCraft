@@ -42,7 +42,7 @@ static void fort_link(Fortress *f,FortPiece *p,int side,int offset,int dy,int in
     int x=dir==1?p->x-1:dir==3?p->X+1:p->x+offset;
     int z=dir==2?p->z-1:dir==0?p->Z+1:p->z+offset;
     int y=p->y+dy,depth=p->depth+1;
-    int far=abs(x-f->p->x)>112 || abs(z-f->p->z)>112;
+    int outside_radius=abs(x-f->p->x)>112 || abs(z-f->p->z)>112;
     int first=indoor?NF_HALL:NF_BRIDGE,limit=indoor?NF_END:NF_HALL;
     int total=0,limited=0;
     for (int i=first;i<limit;i++) {
@@ -51,7 +51,7 @@ static void fort_link(Fortress *f,FortPiece *p,int side,int offset,int dy,int in
         total+=r->weight;
         limited+=r->limit;
     }
-    for (int trial=0;!far && limited && depth<=30 && trial<5;trial++) {
+    for (int trial=0;!outside_radius && limited && depth<=30 && trial<5;trial++) {
         int ticket=jr_next_int_bound(&f->rng,total);
         for (int i=first;i<limit;i++) {
             const FortRule *r=fort_rules+i;
@@ -64,7 +64,7 @@ static void fort_link(Fortress *f,FortPiece *p,int side,int offset,int dy,int in
             return;
         }
     }
-    fort_candidate(f,NF_END,dir,x,y,z,depth,far);
+    fort_candidate(f,NF_END,dir,x,y,z,depth,outside_radius);
 }
 
 static int fort_layout(Fortress *f,int64_t seed,int a,int b) {

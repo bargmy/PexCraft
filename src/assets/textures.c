@@ -75,7 +75,7 @@ static int stivufine_texture_is_gui(const Texture *t) {
     if (!t) return 0;
     return t == &tex_bg || t == &tex_gui || t == &tex_icons || t == &tex_xinput ||
            t == &tex_inventory || t == &tex_allitems ||
-           t == &tex_table_book || t == &tex_enchant || t == &tex_runes || t == &tex_map_icons || t == &tex_workbench || t == &tex_furnace_gui ||
+           t == &tex_table_book || t == &tex_enchant || t == &tex_runes || t == &tex_map_bg || t == &tex_roll_vignette || t == &tex_map_icons || t == &tex_workbench || t == &tex_furnace_gui ||
            t == &tex_chest_gui || t == &tex_dispenser_gui || t == &tex_items ||
            t == &tex_achievement || t == &tex_stat_slot ||
            t == &tex_title_logo || t == &tex_pack ||
@@ -905,6 +905,8 @@ static void psp_drop_gui_texture_cpu_copies(void) {
     psp_drop_texture_cpu_copy(&tex_table_book);
     psp_drop_texture_cpu_copy(&tex_runes);
     psp_drop_texture_cpu_copy(&tex_map_icons);
+    psp_drop_texture_cpu_copy(&tex_map_bg);
+    psp_drop_texture_cpu_copy(&tex_roll_vignette);
     psp_drop_texture_cpu_copy(&tex_furnace_gui);
     psp_drop_texture_cpu_copy(&tex_chest_gui);
     psp_drop_texture_cpu_copy(&tex_dispenser_gui);
@@ -1715,6 +1717,8 @@ static int load_release_textures_from_pack(void) {
     try_release_texture(&tex_table_book, "item\\book.png", 0);
     try_release_texture(&tex_runes, "font\\alternate.png", 0);
     try_release_texture(&tex_map_icons, "misc\\mapicons.png", 0);
+    try_release_texture(&tex_map_bg, "misc\\mapbg.png", 0);
+    try_release_texture(&tex_roll_vignette, "misc\\vignette.png", 0);
     try_release_texture(&tex_furnace_gui, "gui\\furnace.png", 0);
     try_release_texture(&tex_chest_gui, "gui\\container.png", 0);
     try_release_texture(&tex_dispenser_gui, "gui\\trap.png", 0);
@@ -2224,6 +2228,8 @@ static void apply_texture_pack_index(int index) {
         try_pack_texture(e, &tex_table_book, "item\\book.png", 0);
         try_pack_texture(e, &tex_runes, "font\\alternate.png", 0);
         try_pack_texture(e, &tex_map_icons, "misc\\mapicons.png", 0);
+        try_pack_texture(e, &tex_map_bg, "misc\\mapbg.png", 0);
+        try_pack_texture(e, &tex_roll_vignette, "misc\\vignette.png", 0);
         try_pack_texture(e, &tex_furnace_gui, "gui\\furnace.png", 0);
         try_pack_texture(e, &tex_chest_gui, "gui\\container.png", 0);
         try_pack_texture(e, &tex_dispenser_gui, "gui\\trap.png", 0);

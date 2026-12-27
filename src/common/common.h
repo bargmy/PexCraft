@@ -3151,7 +3151,7 @@ static Texture tex_bg, tex_gui, tex_font, tex_terrain, tex_black, tex_pack, tex_
 static Texture tex_font_glyph[256];
 static unsigned char font_glyph_widths[65536];
 static int font_glyph_widths_loaded = 0;
-static Texture tex_enchant, tex_table_book, tex_runes, tex_map_icons;
+static Texture tex_enchant, tex_table_book, tex_runes, tex_map_icons, tex_map_bg, tex_roll_vignette;
 static Texture tex_icons, tex_inventory, tex_allitems, tex_workbench, tex_furnace_gui, tex_chest_gui, tex_dispenser_gui, tex_items, tex_achievement, tex_stat_slot, tex_steve, tex_xinput;
 static Texture tex_armor[5][2];
 static Texture tex_mob_pig, tex_mob_sheep, tex_mob_sheep_fur, tex_mob_cow, tex_mob_chicken, tex_mob_saddle;
@@ -3169,7 +3169,7 @@ static Texture tex_pinecolor, tex_birchcolor, tex_swampgrasscolor, tex_swampfoli
 static int stivufine_lilypad_color = -1;
 static Texture tex_particles;
 static Texture tex_title_logo, tex_mojang, tex_panorama[6];
-static int font_widths[256];
+static int font_widths[256], rune_widths[26];
 
 static const char *TITLE_BLOCKS[5] = {
     "    *** *** * * *** **   *  *** ***    ",
@@ -3355,6 +3355,7 @@ static int ingame_tick_async_dropped_count(void);
 static double ingame_tick_async_last_ms(void);
 static double ingame_tick_async_avg_ms(void);
 static void hud_add_chat(const char *msg);
+static size_t text_continuation_prefix(const char *text,char *prefix,size_t cap);
 static void reset_flat_player_spawn(void);
 static void start_air_swing_once(void);
 static void set_mouse_grabbed(int grabbed);

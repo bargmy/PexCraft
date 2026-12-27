@@ -412,7 +412,6 @@ int main(void) {
     }
     flat_set_block_raw(0,64,0,0);
     flat_set_block_raw(0,63,0,0);
-    flat_end_persistent_edit();
     g_opts.fancy_graphics = 0;
     g_opts.sf_ao_level = 0;
     puts("Ice over water passed with Fast/Fancy and smooth lighting on/off");
@@ -447,14 +446,22 @@ int main(void) {
         snprintf(g_mc_dir, sizeof(g_mc_dir), "%s", assets);
         snprintf(g_texpack_dir, sizeof(g_texpack_dir), "%s/texturepacks", assets);
         snprintf(g_opts.username,sizeof(g_opts.username),"RollTest");
+        assert(try_release_texture(&tex_font,"font/default.png",0));
+        assert(try_release_texture(&tex_runes,"font/alternate.png",0));
+        assert(try_release_texture(&tex_table_book,"item/book.png",0));
+        init_font_widths();
+        assert(rune_widths[0]>1);
         end_roll_file("title/win.txt");
-        int poem=end_roll.count,personalized=0;
+        int poem=end_roll.count,personalized=0,hidden=0;
         for (int i=0;i<poem;i++) {
             const char *line=end_roll.text+end_roll.offset[i];
             assert(!strstr(line,"PLAYERNAME"));
             if (strstr(line,"RollTest")) personalized=1;
+            assert(!strstr(line,"§f§k§a§b"));
+            if (strstr(line,"§kXXX")) hidden++;
+            assert(text_width(line)<=274);
         }
-        assert(personalized);
+        assert(personalized && hidden);
         end_roll_file("title/credits.txt");
         assert(end_roll.count>poem && end_roll.count<ARRAY_COUNT(end_roll.offset));
         int before=g_screen,dim=g_current_dimension;
@@ -806,12 +813,40 @@ int main(void) {
     g_third_person_view=g_selected_hotbar_slot=0;
     g_inventory[0]=make_stack(ITEM_MAP,1,0);
     g_map_data[0]=(PexMapData){.active=1,.scale=3};
-    draw_held_map_overlay();
+    draw_map_sheet(&g_inventory[0]);
     unsigned char checkers[8];
     glReadPixels(0,0,2,1,GL_RGBA,GL_UNSIGNED_BYTE,checkers);
     assert(checkers[0]<checkers[4] && checkers[4]<224 && checkers[0]>195);
     assert(glIsEnabled(GL_ALPHA_TEST) && glIsEnabled(GL_TEXTURE_2D));
     puts("Held map checkerboard and GUI alpha cutoff passed");
+    if (assets) {
+        assert(try_release_texture(&tex_map_bg,"misc/mapbg.png",0));
+        Texture skin={0};
+        assert(try_release_texture(&skin,"mob/char.png",0));
+        setup_player_projection(1);
+        glEnable(GL_DEPTH_TEST);
+        glDepthFunc(GL_LEQUAL);
+        for (int down=0;down<2;down++) {
+            g_player_render_frame.pitch=g_player_render_frame.prev_pitch=down*90;
+            glClear(GL_DEPTH_BUFFER_BIT);
+            draw_map_in_hands(g_inventory,&skin,0,1,0);
+            float center;
+            glReadPixels(16,16,1,1,GL_DEPTH_COMPONENT,GL_FLOAT,&center);
+            assert(down ? center<1 : center==1);
+        }
+        g_gui_scale=1;
+        /* Offset the centered 320x240 viewport to sample the book in our 32x32 buffer. */
+        g_gui_w=140; g_gui_h=32-2*(28+25);
+        setup_gui_projection();
+        g_enchant.open=g_enchant.open_prev=1;
+        draw_enchant_book(16,10);
+        float depth[32*32];
+        glReadPixels(0,0,32,32,GL_DEPTH_COMPONENT,GL_FLOAT,depth);
+        int pixels=0;
+        for (int i=0;i<32*32;i++) pixels+=depth[i]<1;
+        assert(pixels>100 && !glIsEnabled(GL_DEPTH_TEST));
+        puts("Map view pitch and enchantment book depth passed");
+    }
     g_render_w=529; g_render_h=213;
     assert(release_panorama_target_size()==213);
     g_render_w=150; g_render_h=400;
@@ -834,6 +869,9 @@ int main(void) {
     for (int i=0;i<32*32;i++) for (int c=0;c<3;c++)
         assert(abs(pixels[i*4+c]-solid[c])<=2);
     puts("Small-window panorama edge coverage passed");
+    /* Do not let the light worker relight the jack-o-lantern between
+       preview and final mesh readbacks. */
+    flat_end_persistent_edit();
     flat_lighting_worker_shutdown();
     SDL_GL_DeleteContext(context);
     SDL_DestroyWindow(window);

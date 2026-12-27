@@ -561,6 +561,14 @@ static void test_enchanting_and_maps(void) {
         assert(height==201);
     }
     for (int xx=0;xx<8;xx++) for (int z=0;z<16;z++) for (int h=190;h<=201;h++) flat_set_block_raw(xx,h,z,0);
+    assert(held_map_tilt(0)==1 && held_map_tilt(90)==0);
+    assert(fabsf(held_map_tilt(27)-.5f)<.00001f);
+    JavaRandom names;
+    jr_set_seed(&names,12345);
+    char phrase[48];
+    enchant_phrase(&names,phrase); assert(!strcmp(phrase,"beast xyzzy grow"));
+    enchant_phrase(&names,phrase); assert(!strcmp(phrase,"stale ball cold sphere"));
+    enchant_phrase(&names,phrase); assert(!strcmp(phrase,"undead undead inside"));
     float px,pz;
     int rotation;
     g_player_x=4; g_player_z=-8; g_player_yaw=90;
@@ -3148,6 +3156,14 @@ static void test_sleep_and_portals(void) {
     player_respawn();
     assert(!g_player_dead && g_player_health==20 && fabsf(g_player_y-81.62f)<.001f);
     assert(!flat_player_aabb_collides(g_player_x,g_player_y,g_player_z));
+    g_dimension_loading=TRAVEL_HOME;
+    dimension_spawn_arrival=1;
+    g_player_health=13;
+    g_player_xp_level=17;
+    g_player_x=100;
+    dimension_finish_destination();
+    assert(g_home_bed.valid && g_player_x<10 && fabsf(g_player_y-81.62f)<.001f);
+    assert(g_player_health==13 && g_player_xp_level==17);
     for (int z=7;z<=10;z++) for (int x=7;x<=9;x++) flat_set_block_raw(x,81,z,BLOCK_STONE);
     float bx,by,bz;
     assert(!bed_exit(g_home_bed,&bx,&by,&bz));
@@ -3277,7 +3293,31 @@ static void test_sleep_and_portals(void) {
         assert(flat_get_block(x,51,z)==BLOCK_OBSIDIAN);
         for (int y=52;y<=54;y++) assert(!flat_get_block(x,y,z));
     }
-    puts("Beds, portal activation, End landing and respawn screen passed");
+    flat_set_block_raw(100,52,0,BLOCK_END_PORTAL);
+    g_portal_cooldown=0;
+    g_inventory[0]=make_stack(ITEM_DIAMOND,7,0);
+    g_player_health=12;
+    g_player_xp_level=19;
+    g_home_bed=(BedPosition){1,2400,80,2400};
+    g_opts.render_distance=2;
+    dimension_tick_portal_collision();
+    dimension_begin_loading();
+    assert(g_screen==SCREEN_END_ROLL);
+    handle_keydown(VK_ESCAPE);
+    dimension_begin_loading();
+    assert(g_dimension_loading==TRAVEL_HOME);
+    start=now_seconds();
+    while (g_worldgen.active && now_seconds()-start<45) {
+        worldgen_tick();
+        Sleep(5);
+    }
+    assert(g_current_dimension==PEX_DIM_OVERWORLD && g_screen==SCREEN_INGAME);
+    assert(!g_dimension_loading && !g_worldgen.active && !g_player_dead);
+    assert(g_player_health==12 && g_player_xp_level==19 && !g_home_bed.valid);
+    assert(g_inventory[0].id==ITEM_DIAMOND && g_inventory[0].count==7);
+    assert(flat_chunk_generated_at_block((int)g_player_x,(int)g_player_z));
+    world_stream_service_shutdown();
+    puts("Beds, portal activation, End landing, credits and Overworld return passed");
 }
 
 static void test_light_removal(void) {

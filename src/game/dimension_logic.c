@@ -458,7 +458,7 @@ static void dimension_prepare_destination(void) {
         /* End -> Overworld: return to original overworld spawn */
         int spawn_x,spawn_z;
         world_spawn_center(&spawn_x,&spawn_z);
-        int use_bed=g_home_bed.valid && g_dimension_loading==TRAVEL_RESPAWN;
+        int use_bed=g_home_bed.valid;
         nx=(use_bed ? g_home_bed.x : spawn_x)+.5f;
         nz=(use_bed ? g_home_bed.z : spawn_z)+.5f;
         ny = 65.62f;
@@ -495,7 +495,32 @@ static void dimension_finish_destination(void) {
     float nx = g_player_x, ny = g_player_y, nz = g_player_z;
     if (dimension_spawn_arrival) {
         if (g_dimension_loading == TRAVEL_RESPAWN) player_respawn();
-        else reset_flat_player_spawn();
+        else if (bed_exit(g_home_bed,&nx,&ny,&nz)) {
+            reset_player_at_spawn(nx,ny,nz);
+        } else {
+            if (g_home_bed.valid) {
+                g_home_bed.valid=0;
+                hud_add_chat(tr_key_default("tile.bed.notValid","Your home bed was missing or obstructed"));
+                int sx,sz;
+                world_spawn_center(&sx,&sz);
+                if (!flat_chunk_generated_at_block(sx,sz)) {
+                    /* A distant missing bed needs a second terrain pass. Keep
+                       the live player's inventory, health and experience. */
+                    world_stream_service_shutdown();
+                    async_section_mesh_shutdown();
+                    flat_world_render_resources_release();
+                    g_player_x=g_player_prev_x=sx+.5f;
+                    g_player_z=g_player_prev_z=sz+.5f;
+                    flat_center_origin_near(g_player_x,g_player_z);
+                    flat_prepare_initial_generation();
+                    flat_begin_initial_generation();
+                    g_worldgen.phase=1;
+                    g_worldgen.progress=5;
+                    return;
+                }
+            }
+            reset_flat_player_spawn();
+        }
     } else if (target_dim == PEX_DIM_END) {
         /* Client calls setLocationAndAngles twice before Teleporter uses
            floor(posY)-1 for the feet. Its 5x5 floor spans both sides of Z=0. */

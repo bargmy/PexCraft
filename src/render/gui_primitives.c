@@ -719,6 +719,17 @@ static void init_font_color_codes(void) {
 }
 
 static void init_font_widths(void) {
+    for (int c='a';c<='z';c++) {
+        int width=6;
+        if (tex_runes.rgba && tex_runes.w==128 && tex_runes.h==128) {
+            width=1;
+            for (int y=0;y<8;y++) for (int x=0;x<8;x++) {
+                int pos=(c/16*8+y)*128+c%16*8+x;
+                if (tex_runes.rgba[4*pos+2] && width<x+2) width=x+2;
+            }
+        }
+        rune_widths[c-'a']=width;
+    }
     font_unload_unicode_pages();
     memset(font_widths, 0, sizeof(font_widths));
     for (int i = 0; i < 256; i++) {
@@ -864,6 +875,9 @@ static int font_format_index(unsigned int cp) {
     return -1;
 }
 
+/* End poem seeds both passes identically so each changing glyph keeps its shadow. */
+static JavaRandom *end_font_rng;
+
 static void draw_text_raw_impl(const char *s, int x, int y, int color, int force_bidi, int shadow_pass) {
     char render_buf[4096];
     int unicode_flag = pex_current_language_is_unicode();
@@ -908,10 +922,14 @@ static void draw_text_raw_impl(const char *s, int x, int y, int color, int force
         adv_i = font_codepoint_width(cp, unicode_flag);
         if (adv_i <= 0) continue;
         if (obfuscated && glyph >= 0) {
-            /* Deterministic, cheap stand-in for Java's per-frame Random width-matched obfuscation. */
-            int start = glyph;
-            do { glyph = 32 + ((glyph * 1103515245u + 12345u) % 224u); }
-            while (font_widths[glyph] != font_widths[start]);
+            int start=glyph;
+            if (end_font_rng && font_allowed_count>0 && font_allowed_count<=224) {
+                do { glyph=32+jr_next_int_bound(end_font_rng,font_allowed_count); }
+                while (font_widths[glyph]!=font_widths[start]);
+            } else {
+                do { glyph=32+((glyph*1103515245u+12345u)%224u); }
+                while (font_widths[glyph]!=font_widths[start]);
+            }
         }
         if (glyph >= 0) adv = draw_default_glyph_java(glyph, cx, (float)y, cur_color, italic);
         else adv = draw_unicode_glyph_java(cp, cx, (float)y, cur_color, italic);

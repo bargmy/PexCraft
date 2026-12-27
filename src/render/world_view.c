@@ -11966,6 +11966,49 @@ static void draw_item3d_from_atlas(int tile) {
     draw_item3d_from_texture(&tex_items, tile);
 }
 
+static void draw_map_sheet(const ItemStack *held);
+
+static float held_map_tilt(float pitch) {
+    float t=fminf(1,fmaxf(0,1.1f-pitch/45.f));
+    return .5f-.5f*cosf(t*(float)M_PI);
+}
+
+static void draw_map_in_hands(const ItemStack *held, Texture *skin, int light, float equip, float swing) {
+    float arc=sqrtf(swing)*(float)M_PI;
+    const PexPlayerRenderState *pr=&g_player_render_frame;
+    float tilt=held_map_tilt(pr->prev_pitch+(pr->pitch-pr->prev_pitch)*g_frame_partial);
+    glPushMatrix();
+    glTranslatef(-.4f*sinf(arc),.2f*sinf(2*arc)+.04f-1.2f*(1-equip)-.5f*tilt,
+                 -.72f-.2f*sinf(swing*(float)M_PI));
+    glRotatef(90,0,1,0);
+    glRotatef(-85*tilt,0,0,1);
+    float r,g,b;
+    flat_lightmap_color(light,&r,&g,&b);
+    steve_set_tint(r,g,b);
+    glBindTexture(GL_TEXTURE_2D,skin->id);
+    steve_set_texture_dims(skin);
+    for (int side=-1;side<=1;side+=2) {
+        glPushMatrix();
+        glTranslatef(0,-.6f,1.1f*side);
+        glRotatef(-45*side,1,0,0);
+        glRotatef(-31,0,0,1);
+        glRotatef(-65*side,0,1,0);
+        steve_part(40,16,-5,2,0,-3,-2,-2,4,12,4,0,0,0,0,5.729578f);
+        glPopMatrix();
+    }
+    steve_set_tint(1,1,1);
+    glRotatef(-20*sinf(swing*swing*(float)M_PI),0,1,0);
+    glRotatef(-20*sinf(arc),0,0,1);
+    glRotatef(-80*sinf(arc),1,0,0);
+    glScalef(.38f,.38f,.38f);
+    glRotatef(90,0,1,0);
+    glRotatef(180,0,0,1);
+    glTranslatef(-1,-1,0);
+    glScalef(1.f/64,1.f/64,1.f/64);
+    draw_map_sheet(held);
+    glPopMatrix();
+}
+
 static void draw_first_person_hand(void) {
     Texture *local_skin = pex_java47_local_skin_texture();
     if (!local_skin || !local_skin->id) return;
@@ -12019,7 +12062,9 @@ static void draw_first_person_hand(void) {
 
     int item_light = entity_item_light_prepare(g_player_x, player_pick_y(), g_player_z);
 
-    if (!stack_empty(held) && render_item_as_block_id(held->id) && tex_terrain.id) {
+    if (!stack_empty(held) && held->id==ITEM_MAP) {
+        draw_map_in_hands(held,local_skin,item_light,equip,swing);
+    } else if (!stack_empty(held) && render_item_as_block_id(held->id) && tex_terrain.id) {
         /* ItemRenderer held-block branch: when a block is selected Java renders the
            3D block in-hand, not the empty player arm.  This also makes the right
            click/use swing look different from mining with an empty hand. */

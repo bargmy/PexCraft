@@ -90,6 +90,18 @@ static void hud_chat_begin_wrapped_line(char *line, size_t cap, size_t *line_len
     if (state->italic) hud_chat_append_format_code(line, cap, line_len, 'o');
 }
 
+static size_t text_continuation_prefix(const char *text,char *prefix,size_t cap) {
+    HudChatFormatState state={0};
+    for (const unsigned char *q=(const unsigned char *)text;*q;) {
+        int n=hud_chat_format_token_len(q);
+        if (n) hud_chat_format_state_apply(&state,q[n-1]);
+        q+=n ? n : hud_chat_utf8_len(q);
+    }
+    size_t len;
+    hud_chat_begin_wrapped_line(prefix,cap,&len,&state);
+    return len;
+}
+
 static void hud_chat_emit_wrapped_line(char *line, size_t *line_len) {
     while (*line_len > 0 && (line[*line_len - 1] == ' ' || line[*line_len - 1] == '\t')) {
         line[--(*line_len)] = 0;

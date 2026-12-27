@@ -387,16 +387,17 @@ static int map_marker(const PexMapData *m, float *x, float *z, int *rotation) {
     return 1;
 }
 
-static void draw_held_map_overlay(void) {
-    if (g_third_person_view) return;
-    ItemStack *held = &g_inventory[g_selected_hotbar_slot];
-    if (stack_empty(held) || held->id != ITEM_MAP) return;
+static void draw_map_sheet(const ItemStack *held) {
     PexMapData *m = pex_map_find(held->damage, 0);
+    if (tex_map_bg.id)
+        draw_textured_rect_part_scaled(&tex_map_bg,-7,-7,142,142,0,0,256,256,0xffffff);
+    else {
+        draw_rect(-7,-7,135,135,0xFFB69D73);
+        draw_rect(0,0,128,128,0xFFE0D8B0);
+    }
     if (!m || !m->active) return;
-    int x0 = g_gui_w / 2 - 64;
-    int y0 = g_gui_h / 2 - 64;
-    draw_rect(x0 - 4, y0 - 4, x0 + 132, y0 + 132, 0xFFB69D73);
-    draw_rect(x0, y0, x0 + 128, y0 + 128, 0xFFE0D8B0);
+    glPushMatrix();
+    glTranslatef(0,0,-.01f);
     /* Unexplored pixels use alpha 16 or 24, below the GUI cutoff. */
     glDisable(GL_ALPHA_TEST);
     glDisable(GL_TEXTURE_2D);
@@ -408,10 +409,10 @@ static void draw_held_map_overlay(void) {
             unsigned char v = m->colors[x + z * 128];
             int color=v<4 ? (((x+z)&1) ? 0x18000000 : 0x10000000) : (0xFF000000 | pex_map_gui_color(v));
             set_color_int(color);
-            glVertex3f(x0+x,y0+z+1,0);
-            glVertex3f(x0+x+1,y0+z+1,0);
-            glVertex3f(x0+x+1,y0+z,0);
-            glVertex3f(x0+x,y0+z,0);
+            glVertex3f(x,z+1,0);
+            glVertex3f(x+1,z+1,0);
+            glVertex3f(x+1,z,0);
+            glVertex3f(x,z,0);
         }
         if ((z&15)==15) glEnd();
     }
@@ -421,7 +422,7 @@ static void draw_held_map_overlay(void) {
     int rotation;
     if (map_marker(m,&px,&pz,&rotation)) {
         glPushMatrix();
-        glTranslatef(x0+px,y0+pz,0);
+        glTranslatef(px,pz,-.01f);
         glRotatef(rotation*22.5f,0,0,1);
         glTranslatef(-.5f,.5f,0);
         if (tex_map_icons.id) {
@@ -435,7 +436,9 @@ static void draw_held_map_overlay(void) {
     }
     char label[32];
     snprintf(label,sizeof(label),"map_%d",m->id);
-    draw_text_no_shadow(label,x0,y0,0);
+    glTranslatef(0,0,-.03f);
+    draw_text_no_shadow(label,0,0,0);
+    glPopMatrix();
 
 }
 
@@ -735,7 +738,6 @@ static void draw_hud(void) {
         }
     }
 
-    draw_held_map_overlay();
     draw_record_playing_overlay();
 
     for (int i = 0; i < 9; i++) draw_item_stack_gui_animated(&g_inventory[i], hotbar_x + 3 + i * 20, hotbar_y + 3);
@@ -1387,26 +1389,82 @@ static void draw_enchant_book(int x,int y) {
         draw_item_stack_gui(&book,x-8,y-8);
         return;
     }
+    /* The book has its own centered 320x240 perspective viewport. */
+    glViewport(((g_gui_w-320)/2)*g_gui_scale,((g_gui_h-240)/2)*g_gui_scale,
+               320*g_gui_scale,240*g_gui_scale);
+    glMatrixMode(GL_PROJECTION);
     glPushMatrix();
-    glTranslatef(x-6*(1-open),y,0);
+    glLoadIdentity();
+    glTranslatef(-.34f,.23f,0);
+    gluPerspective(90,4.0/3,9,80);
+    glMatrixMode(GL_MODELVIEW);
+    glPushMatrix();
+    glLoadIdentity();
+    glClear(GL_DEPTH_BUFFER_BIT);
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LEQUAL);
+    glTranslatef(0,3.3f,-16);
+    glScalef(5,5,5);
+    glRotatef(180,0,0,1);
     glRotatef(20,1,0,0);
-    for (int side=-1;side<=1;side+=2) {
-        glPushMatrix();
-        glRotatef((1-open)*90+side*open*18,0,1,0);
-        int left=side<0 ? -15 : 0;
-        draw_textured_rect_part_scaled(&tex_table_book,left,-12,15,24,side<0?0:64,0,24,80,0xffffff);
-        if (open>.05f)
-            draw_textured_rect_part_scaled(&tex_table_book,side<0?-13:0,-10,13,20,side<0?4:52,88,20,64,0xffffff);
-        glPopMatrix();
+    float closed=1-open;
+    glTranslatef(.2f*closed,.1f*closed,.25f*closed);
+    glRotatef(-90*(closed+1),0,1,0);
+    glRotatef(180,1,0,0);
+    glBindTexture(GL_TEXTURE_2D,tex_table_book.id);
+    steve_set_texture_dims(NULL); /* Logical 64x32 model UVs. */
+    float angle=1.25f*open, degrees=angle*180.f/(float)M_PI, hinge=sinf(angle);
+    steve_part(0,0,0,0,-1,-6,-5,0,6,10,0,0,0,0,180+degrees,0);
+    steve_part(16,0,0,0,1,0,-5,0,6,10,0,0,0,0,-degrees,0);
+    steve_part(12,0,0,0,0,-1,-5,0,2,10,0,0,0,0,90,0);
+    steve_part(0,10,hinge,0,0,0,-4,-.99f,5,8,1,0,0,0,degrees,0);
+    steve_part(12,10,hinge,0,0,0,-4,-.01f,5,8,1,0,0,0,-degrees,0);
+    for (int i=0;i<2;i++) {
+        float t=phase+.25f+.5f*i;
+        t=fminf(1,fmaxf(0,(t-floorf(t))*1.6f-.3f));
+        steve_part(24,10,hinge,0,0,0,-4,0,5,8,0,0,0,0,degrees*(1-2*t),0);
     }
-    if (open>.05f) {
-        float turn=phase-floorf(phase);
-        glPushMatrix();
-        glRotatef(18+144*turn,0,1,0);
-        draw_textured_rect_part_scaled(&tex_table_book,0,-10,13,20,96,80,20,64,0xffffff);
-        glPopMatrix();
-    } else draw_textured_rect_part_scaled(&tex_table_book,-7,-12,15,24,0,0,24,80,0xffffff);
     glPopMatrix();
+    glMatrixMode(GL_PROJECTION);
+    glPopMatrix();
+    glMatrixMode(GL_MODELVIEW);
+    glViewport(0,0,g_render_w,g_render_h);
+    glDisable(GL_DEPTH_TEST);
+    glColor4f(1,1,1,1);
+}
+
+static void enchant_phrase(JavaRandom *rng,char out[48]) {
+    static const char *const words[]={
+        "the","elder","scrolls","klaatu","berata","niktu","xyzzy","bless","curse","light",
+        "darkness","fire","air","earth","water","hot","dry","cold","wet","ignite","snuff",
+        "embiggen","twist","shorten","stretch","fiddle","destroy","imbue","galvanize",
+        "enchant","free","limited","range","of","towards","inside","sphere","cube","self",
+        "other","ball","mental","physical","grow","shrink","demon","elemental","spirit",
+        "animal","creature","beast","humanoid","undead","fresh","stale"
+    };
+    int count=3+jr_next_int_bound(rng,2), used=0;
+    for (int i=0;i<count;i++) {
+        const char *word=words[jr_next_int_bound(rng,ARRAY_COUNT(words))];
+        used+=snprintf(out+used,48-used,"%s%s",i?" ":"",word);
+    }
+}
+
+static void draw_enchant_phrase(const char *s,int x,int y,int color) {
+    int offset=0;
+    while (*s) {
+        int width=0;
+        const char *end=s;
+        while (*end && *end!=' ') width+=rune_widths[*end++-'a'];
+        if (offset && offset+width>104) { offset=0; y+=9; }
+        while (s<end) {
+            int c=*s++;
+            if (tex_runes.id)
+                draw_textured_rect_part_scaled(&tex_runes,x+offset,y,8,8,(c%16)*16,(c/16)*16,16,16,color);
+            else draw_text_no_shadow((char[]){(char)c,0},x+offset,y,color);
+            offset+=rune_widths[c-'a'];
+        }
+        if (*s) { s++; offset+=4; }
+    }
 }
 
 static void draw_enchant_panel(int x,int y) {
@@ -1430,21 +1488,11 @@ static void draw_enchant_panel(int x,int y) {
         int hover=enabled && g_mouse_x>=bx && g_mouse_x<bx+108 && g_mouse_y>=by && g_mouse_y<by+19;
         if (tex_enchant.id) draw_textured_rect_tex(&tex_enchant,bx,by,0,!enabled?185:hover?204:166,108,19,0xffffff);
         else draw_rect(bx,by,bx+108,by+18,!enabled?0xff888888:hover?0xffffe7a0:0xffdbc495);
+        char phrase[48];
+        enchant_phrase(&names,phrase);
         if (!cost) continue;
         int color=hover ? 0xffff80 : enabled ? 0x685e4a : 0x342f25;
-        int words=3+jr_next_int_bound(&names,2), offset=0, line=0;
-        for (int w=0;w<words;w++) {
-            int len=3+jr_next_int_bound(&names,4);
-            if (offset+len*6>88) { line=1; offset=0; }
-            for (int j=0;j<len;j++) {
-                int c='a'+jr_next_int_bound(&names,26);
-                if (tex_runes.id)
-                    draw_textured_rect_part_scaled(&tex_runes,bx+2+offset,by+2+line*8,8,8,(c%16)*16,(c/16)*16,16,16,color);
-                else draw_text_no_shadow((char[]){(char)c,0},bx+2+offset,by+2+line*8,color);
-                offset+=6;
-            }
-            offset+=4;
-        }
+        draw_enchant_phrase(phrase,bx+2,by+2,color);
         char label[12];
         snprintf(label,sizeof(label),"%d",cost);
         draw_text(label,bx+106-text_width(label),by+9,enabled?0x80ff20:0x407f10);
@@ -1602,6 +1650,9 @@ static void end_roll_file(const char *name) {
     path_join(path,sizeof(path),dir,name);
     FILE *f=fopen(path,"rb");
     if (!f) return;
+    JavaRandom gaps;
+    jr_set_seed(&gaps,0x7bf7d3);
+    int poem=!strcmp(name,"title/win.txt");
     while (fgets(line,sizeof(line),f)) {
         line[strcspn(line,"\r\n")]=0;
         char expanded[4096];
@@ -1609,7 +1660,11 @@ static void end_roll_file(const char *name) {
         for (char *p=line;*p && used<(int)sizeof(expanded)-1;) {
             const char *insert=NULL;
             if (!strncmp(p,"PLAYERNAME",10)) { insert=g_opts.username[0]?g_opts.username:"Player"; p+=10; }
-            else if (*p=='\t') { insert="    "; p++; }
+            else if (poem && !strncmp(p,"§f§k§a§b",12)) {
+                static const char *const hidden[]={"§f§kXXX","§f§kXXXX","§f§kXXXXX","§f§kXXXXXX"};
+                insert=hidden[jr_next_int_bound(&gaps,4)];
+                p+=12;
+            } else if (*p=='\t') { insert="    "; p++; }
             if (!insert) expanded[used++]=*p++;
             else {
                 int n=(int)strlen(insert);
@@ -1632,7 +1687,13 @@ static void end_roll_file(const char *name) {
             if (!split || split==start) break;
             *split=0;
             end_roll_line(start);
-            start=split+1;
+            char prefix[24];
+            size_t len=text_continuation_prefix(start,prefix,sizeof(prefix));
+            size_t rest=strlen(split+1)+1;
+            if (rest+len>sizeof(expanded)) break;
+            memmove(expanded+len,split+1,rest);
+            memcpy(expanded,prefix,len);
+            start=expanded;
         }
         end_roll_line(start);
         end_roll_line("");
@@ -1651,20 +1712,58 @@ static void draw_end_roll(void) {
     }
     float scroll=(float)(now_seconds()-end_roll_started)*10.f;
     if (scroll>end_roll.count*12+2*g_gui_h+24) { end_roll_finish(); return; }
-    draw_tiled_background_tint(0x404040,(int)(scroll*.5f));
-    int x=g_gui_w/2-137,y=g_gui_h+50-(int)scroll;
+    float remaining=end_roll.count*12+2*g_gui_h+24-scroll;
+    float fade=fminf(1,fminf(scroll*.04f,(remaining-10)*.01f));
+    float tint=fade*fade*96.f/255.f;
+    float top=(g_gui_h-scroll*.5f)/64.f, bottom=-scroll/128.f, u=g_gui_w/64.f;
+    glBindTexture(GL_TEXTURE_2D,tex_bg.id);
+    glColor4f(tint,tint,tint,1);
+    glBegin(GL_QUADS);
+    glTexCoord2f(0,bottom); glVertex3f(0,g_gui_h,0);
+    glTexCoord2f(u,bottom); glVertex3f(g_gui_w,g_gui_h,0);
+    glTexCoord2f(u,top); glVertex3f(g_gui_w,0,0);
+    glTexCoord2f(0,top); glVertex3f(0,0,0);
+    glEnd();
+    glColor4f(1,1,1,1);
+    glPushMatrix();
+    glTranslatef(0,-scroll,0);
+    int x=g_gui_w/2-137,y=g_gui_h+50;
     if (tex_title_logo.id) {
         draw_textured_modal_rect(&tex_title_logo,x,y,0,0,155,44,0xffffff);
         draw_textured_modal_rect(&tex_title_logo,x+155,y,0,45,155,44,0xffffff);
     }
     y+=200;
     for (int i=0;i<end_roll.count;i++,y+=12) {
-        if (i==end_roll.count-1 && y<g_gui_h/2-6) y=g_gui_h/2-6;
-        if (y<-12 || y>=g_gui_h) continue;
+        if (y-scroll<=-20 || y-scroll>=g_gui_h) continue;
+        if (i==end_roll.count-1 && y-scroll<g_gui_h/2-6)
+            glTranslatef(0,g_gui_h/2-6-y+scroll,0);
         const char *s=end_roll.text+end_roll.offset[i];
         if (!strncmp(s,"[C]",3)) draw_text(s+3,x+(274-text_width(s+3))/2,y,0xffffff);
-        else draw_text(s,x,y,0xffffff);
+        else {
+            JavaRandom glyphs;
+            int64_t seed=i*0xfca99533LL+(int)(scroll*.5f);
+            end_font_rng=&glyphs;
+            jr_set_seed(&glyphs,seed);
+            draw_text_raw_impl(s,x+1,y+1,shadow_color(0xffffff),0,1);
+            jr_set_seed(&glyphs,seed);
+            draw_text_no_shadow(s,x,y,0xffffff);
+            end_font_rng=NULL;
+        }
     }
+    glPopMatrix();
+#if defined(GL_ONE_MINUS_SRC_COLOR) && defined(GL_ZERO)
+    if (tex_roll_vignette.id) {
+        glBindTexture(GL_TEXTURE_2D,tex_roll_vignette.id);
+        glBlendFunc(GL_ZERO,GL_ONE_MINUS_SRC_COLOR);
+        glBegin(GL_QUADS);
+        glTexCoord2f(0,0); glVertex3f(0,g_gui_h,0);
+        glTexCoord2f(1,0); glVertex3f(g_gui_w,g_gui_h,0);
+        glTexCoord2f(1,1); glVertex3f(g_gui_w,0,0);
+        glTexCoord2f(0,1); glVertex3f(0,0,0);
+        glEnd();
+        glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+    }
+#endif
 }
 
 static void draw_death_screen(void) {

@@ -117,7 +117,8 @@ static int apply_enchanted_protection(int damage, PexDamageSource source) {
    Only slot 300 is exposed while the table is active. */
 static struct {
     int active,x,y,z,cost[3];
-    JavaRandom rng;
+    JavaRandom rng, page_rng;
+    ItemStack last_stack;
     int64_t name_seed;
     float open,open_prev,page,page_prev,page_target,page_speed;
 } g_enchant;
@@ -142,7 +143,6 @@ static void enchant_refresh(void) {
     int category;
     memset(g_enchant.cost,0,sizeof(g_enchant.cost));
     if (stack_empty(s) || item_stack_has_enchants_125(s) || !enchantability(s->id,&category)) return;
-    g_enchant.page_target+=2;
     g_enchant.name_seed=jr_next_long(&g_enchant.rng);
     int shelves=enchant_shelves(g_enchant.x,g_enchant.y,g_enchant.z);
     for (int i=0;i<3;i++) g_enchant.cost[i]=enchant_cost(&g_enchant.rng,i,shelves);
@@ -158,6 +158,7 @@ static void enchant_open(int x,int y,int z) {
     g_enchant.active=1;
     g_enchant.x=x; g_enchant.y=y; g_enchant.z=z;
     jr_set_seed(&g_enchant.rng,((int64_t)rand()<<32) | rand());
+    jr_set_seed(&g_enchant.page_rng,(int64_t)(now_seconds()*1000000));
     enchant_refresh();
     set_screen(SCREEN_WORKBENCH);
 }
@@ -175,8 +176,17 @@ static int enchant_select(int row) {
 
 static void enchant_tick(void) {
     if (!enchant_in_range()) { set_screen(SCREEN_INGAME); return; }
+    ItemStack *last=&g_enchant.last_stack, *slot=g_workbench_grid;
+    if (stack_empty(last)!=stack_empty(slot) ||
+        (!stack_empty(slot) && (slot->count!=last->count || !stack_same_item(last,slot)))) {
+        *last=*slot;
+        do {
+            int advance=jr_next_int_bound(&g_enchant.page_rng,4);
+            g_enchant.page_target+=advance-jr_next_int_bound(&g_enchant.page_rng,4);
+        } while (fabsf(g_enchant.page_target-g_enchant.page)<=1);
+    }
     g_enchant.open_prev=g_enchant.open;
-    g_enchant.open=fmaxf(0,fminf(1,g_enchant.open+(g_enchant.cost[0] ? .2f : -.2f)));
+    g_enchant.open=fmaxf(0,fminf(1,g_enchant.open+((g_enchant.cost[0] || g_enchant.cost[1] || g_enchant.cost[2]) ? .2f : -.2f)));
     g_enchant.page_prev=g_enchant.page;
     float speed=fmaxf(-.2f,fminf(.2f,(g_enchant.page_target-g_enchant.page)*.4f));
     g_enchant.page_speed+=(speed-g_enchant.page_speed)*.9f;
