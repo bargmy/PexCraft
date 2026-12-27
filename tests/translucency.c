@@ -707,6 +707,48 @@ int main(void) {
         }
         assert(!memcmp(logo[0],logo[1],4096) && memcmp(logo[0],logo[2],4096));
         puts("Normal and rare title lettering passed");
+
+        /* 854x480 at GUI scale 2 leaves 140 pixels for 36-pixel slots.
+           The fourth slot starts at 144 and must survive the lower fade. */
+        assert(try_release_texture(&tex_bg,"gui/background.png",1));
+        g_gui_w=427; g_gui_h=240;
+        g_screen=SCREEN_WORLD_SELECT;
+        g_world_save_count=11;
+        g_selected_world_index=3;
+        g_world_save_scroll=0;
+        clear_buttons();
+        world_save_buttons();
+        assert(world_save_row_y(3)==144 && world_save_list_bottom()==176);
+        assert(g_buttons[3].id==WORLD_ROW_BUTTON_BASE+3);
+        assert(button_hover(&g_buttons[3],213,175) && !button_hover(&g_buttons[3],213,177));
+        glMatrixMode(GL_PROJECTION); glLoadIdentity();
+        glOrtho(100,132,180,148,-1,1);
+        glMatrixMode(GL_MODELVIEW); glLoadIdentity();
+        glClear(GL_COLOR_BUFFER_BIT);
+        draw_world_slot_rows();
+        unsigned char border[4];
+        glReadPixels(3,20,1,1,GL_RGBA,GL_UNSIGNED_BYTE,border);
+        assert(border[0]==128 && border[1]==128 && border[2]==128);
+        world_save_scroll_by(1);
+        assert(g_world_save_scroll==18 && world_save_row_y(0)==18);
+        assert(g_buttons[0].y==32 && g_buttons[0].h==22);
+        assert(g_buttons[4].id==WORLD_ROW_BUTTON_BASE+4 && g_buttons[4].y==162);
+        world_save_mouse_down(213,100);
+        world_save_drag_scroll(-7);
+        assert(g_world_save_scroll==25);
+        world_save_mouse_up();
+        world_save_mouse_down(337,50);
+        world_save_drag_scroll(144-world_save_thumb_height());
+        assert(g_world_save_scroll==256 && world_save_row_y(10)==140);
+        world_save_mouse_up();
+        world_save_select_index(0);
+        assert(g_world_save_scroll==0);
+        world_save_select_index(10);
+        assert(g_world_save_scroll==256);
+        g_world_save_count=2;
+        clamp_world_save_scroll();
+        assert(g_world_save_scroll==-34 && world_save_row_y(0)==70);
+        puts("World list fourth row, clipped hits, wheel, dragging and centering passed");
     }
     /* Read the last batch of unexplored pixels with the normal GUI cutoff. */
     g_render_w=g_render_h=32;

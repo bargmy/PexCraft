@@ -118,7 +118,8 @@ static void set_screen(ScreenId s) {
     if (s == SCREEN_WORLD_SELECT || s == SCREEN_WORLD_DELETE) {
         g_selected_world_index = -1;
         g_world_save_scroll = 0;
-        g_world_drag_scroll_pixels = 0;
+        g_world_drag_mode = -1;
+        g_world_last_click_index = -1;
     }
     if (s == SCREEN_LANGUAGE && old_screen != SCREEN_LANGUAGE) language_ensure_selected_visible();
     if (s == SCREEN_SET_NAME && old_screen != SCREEN_SET_NAME && !g_name_edit_text[0])
@@ -614,18 +615,30 @@ static int world_save_list_bottom(void) {
     return bottom;
 }
 
-static int world_save_visible_rows(void) {
-    int rows = (world_save_list_bottom() - world_save_list_top() - 4) / 36;
-    if (rows < 1) rows = 1;
-    return rows;
+enum { WORLD_SLOT_HEIGHT = 36 };
+
+static int world_save_row_y(int index) {
+    return world_save_list_top()+4+index*WORLD_SLOT_HEIGHT-(int)g_world_save_scroll;
+}
+
+static int world_save_scroll_range(void) {
+    return g_world_save_count*WORLD_SLOT_HEIGHT-(world_save_list_bottom()-world_save_list_top()-4);
+}
+
+static int world_save_thumb_height(void) {
+    int view=world_save_list_bottom()-world_save_list_top();
+    int content=g_world_save_count*WORLD_SLOT_HEIGHT;
+    int thumb=content ? view*view/content : view;
+    if (thumb<32) thumb=32;
+    return thumb>view-8 ? view-8 : thumb;
 }
 
 static void clamp_world_save_scroll(void) {
-    int visible_rows = world_save_visible_rows();
-    int max_scroll = g_world_save_count - visible_rows;
-    if (max_scroll < 0) max_scroll = 0;
-    if (g_world_save_scroll < 0) g_world_save_scroll = 0;
-    if (g_world_save_scroll > max_scroll) g_world_save_scroll = max_scroll;
+    int range=world_save_scroll_range();
+    /* GuiSlot centers content shorter than the viewport. */
+    if (range<0) g_world_save_scroll=range/2;
+    else if (g_world_save_scroll<0) g_world_save_scroll=0;
+    else if (g_world_save_scroll>range) g_world_save_scroll=range;
 }
 
 /* Binary level.dat contains the full player state and has no name field.
@@ -710,18 +723,54 @@ static void scan_world_saves(void) {
     clamp_world_save_scroll();
 }
 
-static void world_save_scroll_by(int rows) {
-    if (g_screen != SCREEN_WORLD_SELECT && g_screen != SCREEN_WORLD_DELETE) return;
-    g_world_save_scroll += rows;
+static void world_save_buttons(void) {
+    int top=world_save_list_top(),bottom=world_save_list_bottom();
+    for (int i=0;i<g_world_save_count && g_button_count<MAX_BUTTONS-5;i++) {
+        int y=world_save_row_y(i),end=y+WORLD_SLOT_HEIGHT;
+        if (y>bottom) break;
+        if (y<top) y=top;
+        if (end>bottom+1) end=bottom+1;
+        if (end>y) add_button_full(WORLD_ROW_BUTTON_BASE+i,g_gui_w/2-110,y,221,end-y,"",BUTTON_HITBOX);
+    }
+    if (g_screen == SCREEN_WORLD_SELECT) {
+        Button *select = add_button_full(10, g_gui_w / 2 - 154, g_gui_h - 52, 150, 20, tr_key2_default("selectWorld.select", "selectWorld.play", "Play Selected World"), BUTTON_NORMAL);
+        Button *rename = add_button_full(12, g_gui_w / 2 - 154, g_gui_h - 28, 70, 20, tr_key2_default("selectWorld.rename", "selectWorld.renameButton", "Rename"), BUTTON_NORMAL);
+        Button *delete = add_button_full(5, g_gui_w / 2 - 74, g_gui_h - 28, 70, 20, tr_key2_default("selectWorld.delete", "selectWorld.deleteButton", "Delete"), BUTTON_NORMAL);
+        add_button_full(11, g_gui_w / 2 + 4, g_gui_h - 52, 150, 20, tr_key_default("selectWorld.create", "Create New World"), BUTTON_NORMAL);
+        add_button_full(6, g_gui_w / 2 + 4, g_gui_h - 28, 150, 20, tr_key_default("gui.cancel", "Cancel"), BUTTON_NORMAL);
+        int has_world = g_selected_world_index >= 0 && g_selected_world_index < g_world_save_count;
+        select->enabled = has_world;
+        rename->enabled = has_world;
+        delete->enabled = has_world;
+    } else {
+        Button *delete = add_button_full(10, g_gui_w / 2 - 154, g_gui_h - 52, 150, 20, tr_key2_default("selectWorld.delete", "selectWorld.deleteButton", "Delete"), BUTTON_NORMAL);
+        add_button_full(6, g_gui_w / 2 + 4, g_gui_h - 52, 150, 20, tr_key_default("gui.cancel", "Cancel"), BUTTON_NORMAL);
+        delete->enabled = g_selected_world_index >= 0 && g_selected_world_index < g_world_save_count;
+    }
+}
+
+/* Scrolling only moves hitboxes. Avoid reading every save on each mouse event. */
+static void world_save_move(float pixels) {
+    int old=(int)g_world_save_scroll;
+    g_world_save_scroll+=pixels;
     clamp_world_save_scroll();
-    rebuild_screen();
+    if ((int)g_world_save_scroll!=old) {
+        clear_buttons();
+        world_save_buttons();
+    }
+}
+
+static void world_save_scroll_by(int steps) {
+    if (g_screen != SCREEN_WORLD_SELECT && g_screen != SCREEN_WORLD_DELETE) return;
+    world_save_move(steps*(WORLD_SLOT_HEIGHT/2));
 }
 
 static void world_save_ensure_selected_visible(void) {
     if (g_selected_world_index < 0 || g_selected_world_index >= g_world_save_count) return;
-    int visible = world_save_visible_rows();
-    if (g_selected_world_index < g_world_save_scroll) g_world_save_scroll = g_selected_world_index;
-    if (g_selected_world_index >= g_world_save_scroll + visible) g_world_save_scroll = g_selected_world_index - visible + 1;
+    int y=world_save_row_y(g_selected_world_index);
+    if (y<world_save_list_top()+4) g_world_save_scroll=g_selected_world_index*WORLD_SLOT_HEIGHT;
+    else if (y+WORLD_SLOT_HEIGHT>world_save_list_bottom())
+        g_world_save_scroll=(g_selected_world_index+1)*WORLD_SLOT_HEIGHT-(world_save_list_bottom()-world_save_list_top()-4);
     clamp_world_save_scroll();
 }
 
@@ -748,10 +797,8 @@ static void world_save_select_relative(int delta) {
 static int world_save_selected_row_center(int *out_x, int *out_y) {
     if (g_selected_world_index < 0 || g_selected_world_index >= g_world_save_count) return 0;
     world_save_ensure_selected_visible();
-    int row = g_selected_world_index - g_world_save_scroll;
-    if (row < 0 || row >= world_save_visible_rows()) return 0;
     if (out_x) *out_x = g_gui_w / 2;
-    if (out_y) *out_y = world_save_list_top() + 4 + row * 36 + 16;
+    if (out_y) *out_y = world_save_row_y(g_selected_world_index)+16;
     return 1;
 }
 
@@ -875,51 +922,26 @@ static void rename_selected_world_save(void) {
 }
 
 static void world_save_mouse_down(int mx, int my) {
-    int top = 32;
-    int bottom = g_gui_h - 64;
-    int max_scroll = g_world_save_count - world_save_visible_rows();
-    int bar_x0 = g_gui_w / 2 + 124;
-    g_world_drag_mode = 0;
-    g_world_drag_start_y = my;
-    g_world_drag_start_scroll = g_world_save_scroll;
-    g_world_drag_scroll_pixels = 0;
-    if (max_scroll > 0 && my >= top && my <= bottom && mx >= bar_x0 - 3 && mx <= bar_x0 + 9) g_world_drag_mode = 1;
+    int bar=g_gui_w/2+124;
+    g_world_drag_mode=-1;
+    if (my<world_save_list_top() || my>world_save_list_bottom()) return;
+    if (mx>=bar && mx<=bar+6) g_world_drag_mode=1;
+    else if (mx<g_gui_w/2-110 || mx>g_gui_w/2+110 || my>=world_save_row_y(0)) g_world_drag_mode=0;
 }
 
 static void world_save_mouse_up(void) {
-    g_world_drag_mode = 0;
-    g_world_drag_scroll_pixels = 0;
+    g_world_drag_mode=-1;
 }
 
 static void world_save_drag_scroll(int delta_y) {
     if (g_screen != SCREEN_WORLD_SELECT && g_screen != SCREEN_WORLD_DELETE) return;
-    if (delta_y == 0) return;
-    if (g_world_drag_mode) {
-        int top = 32;
-        int bottom = g_gui_h - 64;
-        int view_h = bottom - top;
-        int content_h = g_world_save_count * 36;
-        int max_scroll = g_world_save_count - world_save_visible_rows();
-        int thumb_h = content_h > 0 ? (view_h * view_h / content_h) : view_h;
-        if (thumb_h < 32) thumb_h = 32;
-        if (thumb_h > view_h - 8) thumb_h = view_h - 8;
-        if (max_scroll < 0) max_scroll = 0;
-        if (view_h - thumb_h > 0) g_world_save_scroll = g_world_drag_start_scroll + (g_mouse_y - g_world_drag_start_y) * max_scroll / (view_h - thumb_h);
-        clamp_world_save_scroll();
-        rebuild_screen();
-        return;
+    if (!delta_y || g_world_drag_mode<0) return;
+    if (!g_world_drag_mode) world_save_move(-delta_y);
+    else {
+        int travel=world_save_list_bottom()-world_save_list_top()-world_save_thumb_height();
+        int range=world_save_scroll_range();
+        if (range>0) world_save_move((float)delta_y*range/travel);
     }
-    g_world_drag_scroll_pixels -= delta_y;
-    int rows = 0;
-    while (g_world_drag_scroll_pixels >= 36) {
-        rows++;
-        g_world_drag_scroll_pixels -= 36;
-    }
-    while (g_world_drag_scroll_pixels <= -36) {
-        rows--;
-        g_world_drag_scroll_pixels += 36;
-    }
-    if (rows) world_save_scroll_by(rows);
 }
 
 static void rebuild_screen(void) {
@@ -1185,31 +1207,7 @@ static void rebuild_screen(void) {
         add_button_full(2, g_gui_w / 2 - 100, g_gui_h / 4 + 108, 200, 20, tr_key_default("gui.cancel", "Cancel"), BUTTON_NORMAL);
     } else if (g_screen == SCREEN_WORLD_SELECT || g_screen == SCREEN_WORLD_DELETE) {
         scan_world_saves();
-        int visible_rows = world_save_visible_rows();
-        if (visible_rows > g_world_save_count - g_world_save_scroll) visible_rows = g_world_save_count - g_world_save_scroll;
-        if (visible_rows < 0) visible_rows = 0;
-        int bottom = world_save_list_bottom();
-        for (int i = 0; i < visible_rows; i++) {
-            int y = world_save_list_top() + 4 + i * 36;
-            int h = 32;
-            if (y + h > bottom) h = bottom - y;
-            if (h > 0) add_button_full(WORLD_ROW_BUTTON_BASE + g_world_save_scroll + i, g_gui_w / 2 - 110, y, 220, h, "", BUTTON_HITBOX);
-        }
-        if (g_screen == SCREEN_WORLD_SELECT) {
-            Button *select = add_button_full(10, g_gui_w / 2 - 154, g_gui_h - 52, 150, 20, tr_key2_default("selectWorld.select", "selectWorld.play", "Play Selected World"), BUTTON_NORMAL);
-            Button *rename = add_button_full(12, g_gui_w / 2 - 154, g_gui_h - 28, 70, 20, tr_key2_default("selectWorld.rename", "selectWorld.renameButton", "Rename"), BUTTON_NORMAL);
-            Button *delete = add_button_full(5, g_gui_w / 2 - 74, g_gui_h - 28, 70, 20, tr_key2_default("selectWorld.delete", "selectWorld.deleteButton", "Delete"), BUTTON_NORMAL);
-            add_button_full(11, g_gui_w / 2 + 4, g_gui_h - 52, 150, 20, tr_key_default("selectWorld.create", "Create New World"), BUTTON_NORMAL);
-            add_button_full(6, g_gui_w / 2 + 4, g_gui_h - 28, 150, 20, tr_key_default("gui.cancel", "Cancel"), BUTTON_NORMAL);
-            int has_world = g_selected_world_index >= 0 && g_selected_world_index < g_world_save_count;
-            select->enabled = has_world;
-            rename->enabled = has_world;
-            delete->enabled = has_world;
-        } else {
-            Button *delete = add_button_full(10, g_gui_w / 2 - 154, g_gui_h - 52, 150, 20, tr_key2_default("selectWorld.delete", "selectWorld.deleteButton", "Delete"), BUTTON_NORMAL);
-            add_button_full(6, g_gui_w / 2 + 4, g_gui_h - 52, 150, 20, tr_key_default("gui.cancel", "Cancel"), BUTTON_NORMAL);
-            delete->enabled = g_selected_world_index >= 0 && g_selected_world_index < g_world_save_count;
-        }
+        world_save_buttons();
     } else if (g_screen == SCREEN_CONFIRM_DELETE) {
         add_button_full(0, g_gui_w / 2 - 155 + 0, g_gui_h / 6 + 96, 150, 20, tr_key_default("gui.yes", "Yes"), BUTTON_NORMAL);
         add_button_full(1, g_gui_w / 2 - 155 + 160, g_gui_h / 6 + 96, 150, 20, tr_key_default("gui.no", "No"), BUTTON_NORMAL);

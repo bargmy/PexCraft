@@ -958,16 +958,11 @@ static void draw_world_slot_rows(void) {
     int left = g_gui_w / 2 - 110;
     int right = g_gui_w / 2 + 110;
 
-    draw_tiled_rect_tint(0, top, g_gui_w, bottom, 0x202020, 0);
+    draw_tiled_rect_tint(0, top, g_gui_w, bottom, 0x202020, (int)g_world_save_scroll);
 
-    int visible_rows = world_save_visible_rows();
-    if (visible_rows > g_world_save_count - g_world_save_scroll) visible_rows = g_world_save_count - g_world_save_scroll;
-    if (visible_rows < 0) visible_rows = 0;
-
-    for (int i = 0; i < visible_rows; i++) {
-        int save_index = g_world_save_scroll + i;
+    for (int save_index=0;save_index<g_world_save_count;save_index++) {
         WorldSaveEntry *e = &g_world_saves[save_index];
-        int row_y = top + 4 + i * 36;
+        int row_y = world_save_row_y(save_index);
         int row_h = 32;
         if (row_y > bottom || row_y + row_h < top) continue;
         if (save_index == g_selected_world_index) {
@@ -980,36 +975,33 @@ static void draw_world_slot_rows(void) {
 
         char file_line[128];
         snprintf(file_line, sizeof(file_line), "%s (%s)", e->dir_name, date);
-        const char *mode_line = "Survival Mode";
-        if (e->requires_conversion) mode_line = "Must be converted!";
-        else if (e->hardcore) mode_line = "Hardcore Mode!";
-        else if (e->game_mode == 1) mode_line = "Creative Mode";
-        draw_text(e->display_name[0] ? e->display_name : e->dir_name, left + 2, row_y + 1, 16777215);
-        draw_text(file_line, left + 2, row_y + 12, 8421504);
-        draw_text(mode_line, left + 2, row_y + 22, e->hardcore ? 16733525 : 8421504);
+        const char *mode_line = tr_key_default("gameMode.survival","Survival Mode");
+        if (e->requires_conversion) mode_line = tr_key_default("selectWorld.conversion","Must be converted!");
+        else if (e->hardcore) mode_line = tr_key_default("gameMode.hardcore","Hardcore Mode!");
+        else if (e->game_mode == 1) mode_line = tr_key_default("gameMode.creative","Creative Mode");
+        draw_text(e->display_name[0] ? e->display_name : e->dir_name, left + 4, row_y + 1, 16777215);
+        draw_text(file_line, left + 4, row_y + 12, 8421504);
+        draw_text(mode_line, left + 4, row_y + 22, e->hardcore && !e->requires_conversion ? 0xAA0000 : 0x808080);
     }
 
     if (g_world_save_count == 0) draw_centered_text(tr_key_default("selectWorld.empty", "No worlds found"), g_gui_w / 2, top + 24, 8421504);
-
-    int max_scroll = g_world_save_count - world_save_visible_rows();
-    if (max_scroll > 0) {
-        int content_h = g_world_save_count * 36;
-        int bar_x0 = g_gui_w / 2 + 124;
-        int bar_x1 = bar_x0 + 6;
-        int thumb_h = (bottom - top) * (bottom - top) / content_h;
-        if (thumb_h < 32) thumb_h = 32;
-        if (thumb_h > bottom - top - 8) thumb_h = bottom - top - 8;
-        int thumb_y = top + g_world_save_scroll * (bottom - top - thumb_h) / max_scroll;
-        if (thumb_y < top) thumb_y = top;
-        draw_rect(bar_x0, top, bar_x1, bottom, 0);
-        draw_rect(bar_x0, thumb_y, bar_x1, thumb_y + thumb_h, 8421504);
-        draw_rect(bar_x0, thumb_y, bar_x1 - 1, thumb_y + thumb_h - 1, 12632256);
-    }
 
     draw_tiled_rect_tint(0, 0, g_gui_w, top, 0x404040, 0);
     draw_tiled_rect_tint(0, bottom, g_gui_w, g_gui_h, 0x404040, 0);
     draw_gradient(0, top, g_gui_w, top + 4, 0xFF000000, 0x00000000);
     draw_gradient(0, bottom - 4, g_gui_w, bottom, 0x00000000, 0xFF000000);
+
+    int max_scroll = world_save_scroll_range();
+    if (max_scroll > 0) {
+        int bar_x0 = g_gui_w / 2 + 124;
+        int bar_x1 = bar_x0 + 6;
+        int thumb_h = world_save_thumb_height();
+        int thumb_y = top + (int)g_world_save_scroll * (bottom - top - thumb_h) / max_scroll;
+        if (thumb_y < top) thumb_y = top;
+        draw_rect(bar_x0, top, bar_x1, bottom, 0);
+        draw_rect(bar_x0, thumb_y, bar_x1, thumb_y + thumb_h, 8421504);
+        draw_rect(bar_x0, thumb_y, bar_x1 - 1, thumb_y + thumb_h - 1, 12632256);
+    }
 }
 
 static void draw_world_screen(void) {

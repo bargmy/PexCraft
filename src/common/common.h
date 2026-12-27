@@ -1335,11 +1335,8 @@ static char g_rename_world_text[MAX_LABEL] = "";
 static WorldSaveEntry g_world_saves[MAX_WORLD_SAVES];
 static int g_world_save_count = 0;
 static int g_selected_world_index = -1;
-static int g_world_save_scroll = 0;
-static int g_world_drag_scroll_pixels = 0;
-static int g_world_drag_mode = 0; /* 0=list swipe, 1=scrollbar thumb */
-static int g_world_drag_start_y = 0;
-static int g_world_drag_start_scroll = 0;
+static float g_world_save_scroll; /* GUI pixels, including fractional thumb movement */
+static int g_world_drag_mode = -1; /* -1=idle, 0=list, 1=thumb */
 #define PEX_WORLD_DEBUG 2
 /* Unedited chunks are regenerated on load. Untagged worlds keep their old generator. */
 static int g_java_terrain = 1;
